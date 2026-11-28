@@ -1,0 +1,121 @@
+# Detector de IA para textos literarios: diseño
+
+Fecha: 2026-11-28
+Estado: borrador pendiente de aprobación
+
+## 1. Intención
+
+El autor es escritor (novela y textos con mucha ironía y humor surrealista) y quiere una herramienta propia para revisar textos en español con dos fines:
+
+- **Sus propios textos.** Comprobar que un capítulo no lo marque como IA un editor, un concurso o un detector como Pangram, y localizar las frases que suenan a máquina para reescribirlas él.
+- **Textos ajenos.** Juzgar si un texto de otra persona parece escrito con IA, con un informe de pruebas que pueda enseñar a un tercero.
+
+La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pangram**, y la herramienta tiene que **explicar por qué** cree que un texto es IA: qué fragmentos concretos y qué rasgos los delatan. Pangram apenas da explicaciones, y eso es lo que esta herramienta añade.
+
+## 2. Objetivos
+
+1. Veredicto global (porcentaje de IA) con la fiabilidad de Pangram, que se obtiene usando la propia API de Pangram.
+2. Explicación por fragmentos: cada pasaje sospechoso aparece subrayado en el texto, con los rasgos concretos que lo delatan y la puntuación de Pangram de la ventana que lo contiene.
+3. Dos modos de uso sobre el mismo motor:
+   - **Modo corrector**: texto subrayado, explicación por frase y una sugerencia de por dónde reescribir. Nunca reescribe el texto entero por el autor.
+   - **Modo juez**: veredicto global, porcentaje, informe de pruebas con citas literales y razones, exportable a PDF.
+4. Respaldo sin Pangram: si no hay clave de Pangram, si falla o si se acaba el saldo, el análisis sigue con Claude y métricas propias, con un aviso visible de que la fiabilidad es menor.
+5. Funciona en español de España como idioma principal.
+
+## 3. No objetivos
+
+- Entrenar un clasificador propio.
+- Cuentas de usuario, multiusuario o compartir informes por enlace.
+- Despliegue en internet. Es local (ver §5).
+- Detección de plagio, aunque Pangram la ofrezca.
+- Reescritura automática del texto completo («humanizador»).
+
+## 4. Antiobjetivos (cosas que la harían un fracaso aunque funcione)
+
+- **Explicaciones inventadas.** Si Claude señala un rasgo, la cita tiene que existir literalmente en el texto y el rasgo tiene que ser comprobable. Una explicación que suene convincente sin base es peor que ninguna, sobre todo en el modo juez, donde se acusa a alguien.
+- **Contradicción silenciosa.** Si Pangram dice «humano» y Claude dice «IA» (o al revés), la herramienta no puede elegir uno en silencio: muestra ambos y explica la discrepancia. Manda Pangram.
+- **Castigar el estilo del autor.** La ironía, las enumeraciones absurdas y las frases cortas deliberadas no son rasgos de IA. Los rasgos usados deben ser los documentados (ver §7), no «escribe raro».
+- **Ocultar la bajada de fiabilidad.** En modo respaldo, el aviso tiene que estar en el veredicto mismo, no en letra pequeña.
+- **Fugas de texto inédito.** Los textos no se guardan en ningún servidor propio ni se envían a ningún sitio salvo Pangram y Anthropic.
+
+## 5. Restricciones (decididas)
+
+- **Se ejecuta en local** en el portátil del autor (ThinkPad con Windows). Se abre en el navegador (`http://localhost:...`), pero el servidor corre en su máquina. Arranque con un doble clic o un comando sencillo, porque el autor no es programador.
+- **Repositorio aparte**, no dentro de `el-otro-reel-factory`. El autor creará el repositorio en GitHub y se conectará a la sesión.
+- **Claves en un archivo local** (`.env`) que nunca se sube a GitHub: `PANGRAM_API_KEY` y `ANTHROPIC_API_KEY`. La aplicación funciona solo con la de Anthropic (modo respaldo) y se niega a arrancar sin ninguna de las dos, con un mensaje claro.
+- **Interfaz en español.**
+- **Coste**: Pangram es de pago por uso (tiene plan gratuito limitado, unas 2.000 palabras al día según reseñas de terceros); Claude cuesta céntimos por texto. La aplicación muestra antes de analizar cuántas palabras va a enviar.
+
+## 6. Enfoques considerados
+
+| | Enfoque | Ventajas | Inconvenientes |
+|---|---|---|---|
+| **1** | **API de Pangram para el veredicto + capa propia de explicaciones** | Máxima fiabilidad: es Pangram | De pago; dependencia de un tercero; idioma español no confirmado en su documentación |
+| **2** | Claude como lector + métricas medibles | Explica muy bien; barato; propio | Como juez, claramente menos fiable |
+| 3 | Detector abierto (Binoculars, clasificadores de Hugging Face) + Claude | Gratis, sin dependencias | Entrenados sobre todo en inglés; fallan en español; requieren máquina potente |
+
+**Elegido por el autor: 1, con 2 como respaldo.** Pangram dicta el veredicto. Claude más las métricas explican, sugieren correcciones y sustituyen a Pangram cuando no está disponible. El 3 se descarta por su rendimiento en español y por el hardware que pide.
+
+## 7. Cómo funciona
+
+### 7.1 Flujo de un análisis
+
+1. El autor pega texto o sube un archivo (`.txt`, `.docx`, `.md`) y elige el modo (corrector o juez).
+2. **Pangram**: se usa el SDK oficial `pangram-sdk` (`PangramText(api_key).predict(texto, model="default")`; errores como `PangramRequestError`, asíncrono por debajo contra `https://text.external-api.pangram.com`). Devuelve `fraction_ai`, `fraction_ai_assisted`, `fraction_human`, `prediction_short` («AI», «Human», «Mixed») y `windows`. Pangram puede normalizar el texto: las posiciones de las ventanas se refieren al `text` devuelto y hay que recolocarlas sobre el original.
+3. **Métricas locales** (sin red, deterministas), calculadas por párrafo y por frase:
+   - variación de la longitud de frase («burstiness»): la IA tiende a frases de longitud uniforme;
+   - riqueza léxica (tipo/ocurrencia normalizada por longitud);
+   - densidad de muletillas y giros típicos de IA en español, de una lista editable (`rasgos.yaml`): «no solo… sino también», «en definitiva», «cabe destacar», «en un mundo donde», «un tapiz de», tríos de adjetivos, cierres con moraleja, etc.;
+   - repetición de estructuras sintácticas al inicio de frase.
+4. **Claude**: recibe el texto, las puntuaciones de Pangram por tramo, las métricas y la lista de rasgos (basada en el artículo de Wikipedia *Wikipedia:Signs of AI writing*, adaptado al español). Devuelve JSON estructurado: fragmentos sospechosos con cita literal, rasgos detectados de la lista, explicación breve y, en modo corrector, una sugerencia de reescritura orientativa.
+5. **Verificación**: cada cita de Claude se busca literalmente en el texto. Las que no aparecen se descartan. Los rasgos que no están en la lista se descartan o se marcan como «opinión del modelo».
+6. **Presentación**: texto subrayado por intensidad, panel lateral con la explicación del fragmento seleccionado y veredicto arriba.
+
+### 7.2 Reglas del veredicto
+
+- Con Pangram: el porcentaje mostrado es el de Pangram. Claude no lo modifica.
+- Sin Pangram: el veredicto lo estima Claude a partir de métricas y rasgos, se muestra como rango aproximado («probablemente IA», «mixto», «probablemente humano») en lugar de porcentaje exacto, con el aviso de fiabilidad reducida.
+- Claude da siempre su propia lectura global en tres categorías («probablemente IA», «mixto», «probablemente humano»), también cuando hay Pangram. *(Decisión del constructor.)*
+- «Discrepancia» se activa solo cuando las lecturas están en extremos opuestos: Pangram ≥ 70 % IA y Claude «probablemente humano», o Pangram ≤ 30 % y Claude «probablemente IA». Se muestra un bloque con ambas lecturas. *(Decisión del constructor.)*
+- En modo corrector, un pasaje que Pangram puntúa como humano pero que Claude señala se subraya igualmente, con la marca «solo Claude» y la intensidad más baja. En modo juez esos pasajes van en un apartado aparte, «Indicios no confirmados por Pangram». *(Decisión del constructor.)*
+
+### 7.3 Modo corrector
+
+- Subrayado por frase o fragmento, con tres intensidades.
+- Al pulsar un fragmento: rasgos detectados, por qué, y una sugerencia de por dónde atacarlo («rompe el trío de adjetivos», «quita el cierre moralizante»). La sugerencia es una pista, no un párrafo reescrito.
+- Posibilidad de reanalizar tras editar el texto en la propia página.
+
+### 7.4 Modo juez
+
+- Veredicto global y porcentaje, fuente del veredicto (Pangram o respaldo), fecha, número de palabras.
+- Lista de pruebas: cita literal, rasgo, explicación y puntuación del tramo.
+- Nota de límites: ningún detector es infalible y el informe es un indicio, no una prueba concluyente.
+- Exportación a PDF.
+
+### 7.5 Textos largos
+
+Los capítulos o novelas enteras se trocean por párrafos en bloques que respeten los límites de cada API. Los resultados se recomponen sobre el texto original. Antes de enviar, se muestra el número de palabras y una estimación de coste.
+
+## 8. Decisiones tomadas por el autor
+
+- Las dos funciones: corrector y juez.
+- Enfoque 1 (Pangram) con 2 (Claude + métricas) de respaldo.
+- Aplicación local en su ThinkPad, sin servidor en internet.
+- Proyecto en un repositorio aparte.
+- ~~Nota global vs. por párrafo~~: resuelto al consultar el SDK oficial (`pangram-sdk` 1.2.0). Una sola llamada a Pangram devuelve el porcentaje global **y** una lista de ventanas (`windows`) con su texto, `ai_assistance_score`, `label`, `confidence` y posiciones `start_index`/`end_index`. La nota por tramo sale gratis; no hace falta trocear para obtenerla.
+- El autor tiene cuenta en Pangram: la integración real se hace desde el principio, no con simulaciones.
+- Corpus humano para la prueba de español: la novela del autor *No quiero ir a trabajar* (PDF, 174 páginas).
+
+## 9. Decisiones del constructor (propuestas, corregibles)
+
+- Lenguaje y pila: Python con un servidor web ligero (FastAPI) y una página HTML sencilla, sin framework de frontend pesado. El autor ya tiene Python instalado por la fábrica de reels.
+- Modelo de Claude: el más capaz disponible para el análisis; configurable en `.env`.
+- Arranque en Windows con un `iniciar.bat` que instala dependencias la primera vez y abre el navegador.
+- No se guarda historial de análisis en disco salvo que el autor exporte el PDF.
+- Lista de rasgos en un archivo editable para que el autor añada los que descubra.
+- Tests: métricas con textos de ejemplo; verificación de citas; llamadas a Pangram y Claude simuladas en los tests.
+
+## 10. Riesgos y puntos abiertos
+
+- **Soporte de español en Pangram**: su documentación no lo confirma. Es lo primero que se construye, como prueba de sí o no antes del resto: un script que envía a Pangram un corpus etiquetado y mide aciertos. Corpus propuesto: capítulos del autor (humanos, incluido su estilo irónico y surrealista, que es donde más preocupan los falsos positivos) y textos generados con IA sobre temas parecidos (los genera el constructor). Umbral propuesto: ningún capítulo del autor por encima del 30 % de IA y al menos el 80 % de los textos de IA por encima del 70 %. Si no se cumple, se para y se replantea con el autor. El mismo corpus sirve después como datos de prueba y para calibrar las métricas. *(Umbral: decisión del constructor, corregible.)*
+- **Coste por novela entera**: pendiente de los precios reales del plan que contrate el autor.
