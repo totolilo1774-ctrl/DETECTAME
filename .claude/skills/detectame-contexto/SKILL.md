@@ -11,7 +11,10 @@ Esta skill resume la conversación en la que se diseñó Detectame y se construy
 
 - Es escritor y novelista en español de España. Es muy cuidadoso con la ortografía, usa mucha ironía y tiene un humor surrealista, en la línea de Groucho Marx, José Luis Cuerda o Berto Romero.
 - Escríbele en un español directo y natural, que no suene a IA. Nada de entusiasmo de folleto, tríos de adjetivos, cierres con moraleja ni «cabe destacar». Una pizca de ironía es bienvenida.
-- No es programador. Explica los términos técnicos en una línea y da instrucciones paso a paso cuando tenga que hacer algo él (GitHub, claves, Windows).
+- **No sabe nada de programación ni de jerga técnica** (API, MCP, repositorio, rama, terminal… le cuestan «horrores», en sus palabras). Pidió expresamente:
+  1. que se le explique todo **muy mascado**: sin siglas, con comparaciones de la vida diaria y, si hace falta una palabra técnica, traducida en la misma frase;
+  2. que **hagas tú todo lo que puedas hacer tú** (conectarte, descargar, configurar, subir a GitHub, buscar en su Drive…) en vez de pedirle pasos;
+  3. que, cuando haya algo que solo pueda hacer él (crear una cuenta, poner una tarjeta, aprobar un permiso, pegar una clave), se lo des en pasos numerados muy cortos, uno por acción, diciéndole exactamente qué botón pulsar y qué verá.
 - Prefiere decidir lo que afecta al resultado y que tú decidas lo técnico. Cuando haya una decisión suya, preséntale opciones concretas con tu recomendación.
 
 ## 2. Qué es Detectame
