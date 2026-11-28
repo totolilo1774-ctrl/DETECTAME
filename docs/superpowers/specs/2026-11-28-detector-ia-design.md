@@ -102,6 +102,7 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
 1. *Clásicos* en dominio público (Galdós, Clarín, Pardo Bazán, Baroja, Valle-Inclán, Cervantes…), descargados legalmente de la Biblioteca Virtual Miguel de Cervantes o de Project Gutenberg.
 2. *Moderna*: novela publicada antes de 2022 (año 2021 o anterior), libre de IA con garantía por fecha; ChatGPT apareció en noviembre de 2022.
 3. *Propia*: los libros del autor.
+4. *Traducida*: novela traducida al español, con la traducción publicada antes de 2022 (decisión del autor: entran marcadas aparte). Cuenta como humana, porque es prosa del traductor, y en las cifras se muestra por separado como «traducciones».
 
 **Garantía de origen.** La aplicación pide el año de publicación de cada libro y rechaza los de 2022 en adelante en las capas «clásicos» y «moderna» (decisión del autor). Un libro de 2022 en adelante solo se admite en la capa «propia».
 
