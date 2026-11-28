@@ -272,3 +272,18 @@ def test_mediana_por_capa(base_con_dos_capas):
     assert base_con_dos_capas.mediana("longitud_media_frase", capa="propia") is None
     with pytest.raises(ValueError):
         base_con_dos_capas.mediana("no_existe")
+
+
+def test_traducida_es_capa_humana_con_regla_de_anio(base, libro_txt):
+    from detectame.referencia import CAPAS_HUMANAS, CAPAS_ORIGINALES
+    assert "traducida" in CAPAS_HUMANAS and "traducida" not in CAPAS_ORIGINALES
+    with pytest.raises(LibroRechazado, match='Para la capa "traducida" la traducción tiene que ser anterior a 2022.'):
+        base.alimentar(libro_txt, "X", "Y", 2022, "traducida")
+    assert base.alimentar(libro_txt, "X", "Y", 1999, "traducida").capa == "traducida"
+    assert base.palabras() == 0 and base.palabras(CAPAS_HUMANAS) > 0
+
+
+@pytest.mark.parametrize("fecha", ["0101", "1399", "2999"])
+def test_epub_con_fecha_imposible(fecha):
+    p = proponer_metadatos("miau.epub", epub_con_fecha(fecha))
+    assert p.anio is None and p.aviso == "Fecha del EPUB no válida; pon el año de la obra."

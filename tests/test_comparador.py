@@ -85,32 +85,122 @@ def test_metrica_extrema_da_evidencia_con_cifras(base_grande):
 
 
 def test_metrica_alta_usa_el_complemento(base_grande):
-    [e] = comparar(_metricas(base_grande, riqueza_lexica=5.0), [], [], 300, base_grande)[0]
+    # inicios_repetidos: la IA va hacia «alto»; el extremo alto es evidencia y se cuenta desde arriba
+    [e] = comparar(_metricas(base_grande, inicios_repetidos=5.0), [], [], 300, base_grande)[0]
     assert e.percentil == 100.0
-    assert "Ningún párrafo humano de tu base tiene un vocabulario tan rico (" in e.texto
+    assert "Ningún párrafo humano de tu base empieza tantas frases igual que la anterior (" in e.texto
     assert "Solo el 0 %" not in e.texto
+
+
+def test_extremo_humano_no_es_evidencia(base_grande):
+    assert comparar(_metricas(base_grande, riqueza_lexica=5.0), [], [], 300, base_grande)[0] == []
+    assert comparar(_metricas(base_grande, variacion_frases=5.0), [], [], 300, base_grande)[0] == []
+    assert comparar(_metricas(base_grande, inicios_repetidos=0.0), [], [], 300, base_grande)[0] == []
+    [e] = comparar(_metricas(base_grande, riqueza_lexica=0.0), [], [], 300, base_grande)[0]
+    assert e.clave == "riqueza_lexica" and "tan pobre" in e.texto
+
+
+def test_umbral_es_el_uno_por_ciento(base_grande):
+    from detectame.comparador import UMBRAL_PERCENTIL
+    assert UMBRAL_PERCENTIL == 1.0
+    v3 = MEDIOS["riqueza_lexica"] * (0.5 + 8 / 99) + 1e-9  # 9 de 300 párrafos: 3 %
+    assert comparar(_metricas(base_grande, riqueza_lexica=v3), [], [], 300, base_grande)[0] == []
+    v05 = MEDIOS["riqueza_lexica"] * 0.5 + 1e-9  # 3 de 300 párrafos: 1 %
+    [e] = comparar(_metricas(base_grande, riqueza_lexica=v05), [], [], 300, base_grande)[0]
+    assert e.percentil <= 1
+
+
+def test_direccion_fija_sin_control(base_grande):
+    from detectame.comparador import DIRECCIONES_FIJAS, direccion_ia
+    assert DIRECCIONES_FIJAS == {
+        "variacion_frases": "bajo", "riqueza_lexica": "bajo", "inicios_repetidos": "alto", "longitud_media_frase": "ambos",
+    }
+    for m, d in DIRECCIONES_FIJAS.items():
+        assert direccion_ia(base_grande, m) == d
+
+
+def _control(base, valores, autores=("A", "B", "C"), palabras=12_000):
+    con = base._con
+    with con:
+        for a in autores:
+            cur = con.execute(
+                "INSERT INTO libros (autor, titulo, anio, capa, ruta, palabras, huella) VALUES (?,?,?,?,?,?,?)",
+                (a, f"t{a}", 2024, "ia_control", "x", palabras, f"hc{a}"),
+            )
+            for _ in range(5):
+                v = dict(MEDIOS, **valores)
+                con.execute(
+                    f"INSERT INTO parrafos (libro_id, palabras, {', '.join(METRICAS)}) VALUES (?, 50, {', '.join('?' * 4)})",
+                    (cur.lastrowid, *(v[m] for m in METRICAS)),
+                )
+    base._cache.clear()
+
+
+def test_direccion_desde_el_control(base_grande):
+    from detectame.comparador import direccion_ia
+    _control(base_grande, {"riqueza_lexica": 5.0, "variacion_frases": 0.0})
+    assert direccion_ia(base_grande, "riqueza_lexica") == "alto"
+    assert direccion_ia(base_grande, "variacion_frases") == "bajo"
+    # el extremo alto de riqueza léxica ahora sí es evidencia, y el bajo ya no
+    [e] = comparar(_metricas(base_grande, riqueza_lexica=5.0), [], [], 300, base_grande)[0]
+    assert "tan rico" in e.texto
+    assert comparar(_metricas(base_grande, riqueza_lexica=0.0), [], [], 300, base_grande)[0] == []
+
+
+def test_control_insuficiente_usa_direccion_fija(base_grande):
+    from detectame.comparador import direccion_ia
+    _control(base_grande, {"riqueza_lexica": 5.0}, autores=("A", "B"), palabras=20_000)  # 2 fuentes
+    assert direccion_ia(base_grande, "riqueza_lexica") == "bajo"
+    _control(base_grande, {"riqueza_lexica": 5.0}, autores=("C", "D", "E"), palabras=5_000)  # 15.000 + 40.000: ya basta
+    assert direccion_ia(base_grande, "riqueza_lexica") == "alto"
+
+
+def test_control_con_pocas_palabras_usa_direccion_fija(base):
+    from detectame.comparador import direccion_ia
+    _libro(base, "clasicos", 120_000)
+    _control(base, {"riqueza_lexica": 5.0}, palabras=9_000)  # 27.000 < 30.000
+    assert direccion_ia(base, "riqueza_lexica") == "bajo"
+
+
+def test_ambos_cuenta_las_dos_colas(base_grande):
+    [e] = comparar(_metricas(base_grande, longitud_media_frase=0.1), [], [], 300, base_grande)[0]
+    assert "tan cortas" in e.texto
+    [e] = comparar(_metricas(base_grande, longitud_media_frase=99.0), [], [], 300, base_grande)[0]
+    assert "tan largas" in e.texto
+
+
+def test_traducciones_se_nombra_asi(base_grande):
+    _libro(base_grande, "traducida", 40_000)
+    [e] = comparar(metricas_uniformes(), [], [], 300, base_grande)[0]
+    assert "traducciones 0 %" in e.texto
 
 
 def test_formato_espanol(base_grande):
     [e] = comparar(_metricas(base_grande, longitud_media_frase=0.1), [], [], 300, base_grande)[0]
     assert "0,1 palabras" in e.texto and "tiene las frases tan cortas" in e.texto
-    [e] = comparar(_metricas(base_grande, inicios_repetidos=0.0), [], [], 300, base_grande)[0]
-    assert e.texto.startswith("Frases que empiezan igual que la anterior: 0 %. Ningún párrafo humano de tu base empieza tan pocas frases")
+    [e] = comparar(_metricas(base_grande, inicios_repetidos=1.0), [], [], 300, base_grande)[0]
+    assert e.texto.startswith("Frases que empiezan igual que la anterior: 100 %. Ningún párrafo humano de tu base empieza tantas frases")
 
 
 @pytest.mark.parametrize("metrica,bajo,alto", [
-    ("variacion_frases", "tiene las frases tan uniformes en longitud", "tiene las frases tan variadas en longitud"),
-    ("riqueza_lexica", "tiene un vocabulario tan pobre", "tiene un vocabulario tan rico"),
-    ("inicios_repetidos", "empieza tan pocas frases igual que la anterior", "empieza tantas frases igual que la anterior"),
+    ("variacion_frases", "tiene las frases tan uniformes en longitud", None),
+    ("riqueza_lexica", "tiene un vocabulario tan pobre", None),
+    ("inicios_repetidos", None, "empieza tantas frases igual que la anterior"),
     ("longitud_media_frase", "tiene las frases tan cortas", "tiene las frases tan largas"),
 ])
 def test_cada_metrica_y_direccion_es_gramatical(base_grande, metrica, bajo, alto):
     v_bajo = MEDIOS[metrica] * 0.5 + 1e-9  # 3 de 300 párrafos: 1 %
-    [e] = comparar(_metricas(base_grande, **{metrica: v_bajo}), [], [], 300, base_grande)[0]
-    assert f"Solo el 1 % de los párrafos humanos de tu base {bajo} (clásicos 1 %, moderna 1 %, tus libros 1 %)." in e.texto
+    ev = comparar(_metricas(base_grande, **{metrica: v_bajo}), [], [], 300, base_grande)[0]
+    if bajo:
+        assert f"Solo el 1 % de los párrafos humanos de tu base {bajo} (clásicos 1 %, moderna 1 %, tus libros 1 %)." in ev[0].texto
+    else:
+        assert ev == []
     v_alto = MEDIOS[metrica] * (1.5 - 1 / 99) + 1e-9  # 297 de 300: queda el 1 %
-    [e] = comparar(_metricas(base_grande, **{metrica: v_alto}), [], [], 300, base_grande)[0]
-    assert f"Solo el 1 % de los párrafos humanos de tu base {alto} (" in e.texto
+    ev = comparar(_metricas(base_grande, **{metrica: v_alto}), [], [], 300, base_grande)[0]
+    if alto:
+        assert f"Solo el 1 % de los párrafos humanos de tu base {alto} (" in ev[0].texto
+    else:
+        assert ev == []
 
 
 @pytest.mark.parametrize("p,esperado", [
@@ -179,3 +269,14 @@ def test_rasgo_ausente_de_la_base(base):
 def test_inicios_repetidos_no_sale_de_coincidencias(base_donde_no_solo_es_raro):
     c = [Coincidencia("inicios_repetidos", Tramo(0, 10, "x"))]
     assert comparar([], c, cargar_rasgos(), 300, base_donde_no_solo_es_raro)[0] == []
+
+
+def test_traducida_grande_no_mueve_el_percentil_de_titular(base_grande):
+    antes = base_grande.percentil("riqueza_lexica", 0.6), base_grande.mediana("riqueza_lexica"), base_grande.palabras()
+    antes_f = base_grande.frecuencia("no_solo_sino")
+    _libro(base_grande, "traducida", 1_400_000, n_parrafos=100, valores={"riqueza_lexica": 0.0}, rasgos={"no_solo_sino": 999})
+    despues = base_grande.percentil("riqueza_lexica", 0.6), base_grande.mediana("riqueza_lexica"), base_grande.palabras()
+    assert antes == despues
+    assert base_grande.frecuencia("no_solo_sino") == antes_f
+    # pero sí cuenta en su propia capa
+    assert base_grande.percentil("riqueza_lexica", 0.6, "traducida") == 100.0

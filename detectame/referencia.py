@@ -12,12 +12,16 @@ import xml.etree.ElementTree as ET
 import zipfile
 import io
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from detectame.metricas import METRICAS, buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.textos import contar_palabras, leer_archivo
 
-CAPAS_HUMANAS = ("clasicos", "moderna", "propia")
+CAPAS_HUMANAS = ("clasicos", "moderna", "propia", "traducida")
+# Las que fijan la referencia de titular (percentil, frecuencia, mediana): español original.
+# Las traducciones suman mucho texto y su prosa no es la del autor, así que no pesan ahí.
+CAPAS_ORIGINALES = ("clasicos", "moderna", "propia")
 CAPA_CONTROL = "ia_control"
 CAPAS = CAPAS_HUMANAS + (CAPA_CONTROL,)
 ANIO_CORTE = 2022
@@ -173,6 +177,8 @@ class BaseReferencia:
             raise LibroRechazado(f"Capa desconocida: {capa}.")
         if capa in ("clasicos", "moderna") and anio >= ANIO_CORTE:
             raise LibroRechazado(f'Para la capa "{capa}" el libro tiene que ser anterior a {ANIO_CORTE}.')
+        if capa == "traducida" and anio >= ANIO_CORTE:
+            raise LibroRechazado(f'Para la capa "{capa}" la traducción tiene que ser anterior a {ANIO_CORTE}.')
         ruta_archivo = Path(ruta_archivo)
         texto = leer_archivo(ruta_archivo.name, ruta_archivo.read_bytes())
         palabras = contar_palabras(texto)
@@ -237,7 +243,7 @@ class BaseReferencia:
     def _marcadores(capas: tuple[str, ...]) -> str:
         return ", ".join("?" * len(capas))
 
-    def palabras(self, capas: tuple[str, ...] = CAPAS_HUMANAS) -> int:
+    def palabras(self, capas: tuple[str, ...] = CAPAS_ORIGINALES) -> int:
         capas = tuple(capas)
         if not capas:
             return 0
@@ -249,7 +255,7 @@ class BaseReferencia:
     def _valores_ordenados(self, metrica: str, capa: str | None) -> list[float]:
         if metrica not in METRICAS:
             raise ValueError(f"Métrica desconocida: {metrica}.")
-        capas = CAPAS_HUMANAS if capa is None else (capa,)
+        capas = CAPAS_ORIGINALES if capa is None else (capa,)
         clave = (metrica, capas)
         valores = self._cache.get(clave)
         if valores is None:
@@ -278,7 +284,7 @@ class BaseReferencia:
         return valores[n // 2] if n % 2 else (valores[n // 2 - 1] + valores[n // 2]) / 2
 
     def frecuencia(self, rasgo_id: str, capa: str | None = None) -> tuple[int, int] | None:
-        capas = CAPAS_HUMANAS if capa is None else (capa,)
+        capas = CAPAS_ORIGINALES if capa is None else (capa,)
         marcas = self._marcadores(capas)
         n_libros = self._con.execute(f"SELECT COUNT(*) FROM libros WHERE capa IN ({marcas})", capas).fetchone()[0]
         if not n_libros:
@@ -323,6 +329,8 @@ class BaseReferencia:
 
 _NOMBRE = re.compile(r"^\s*(?P<autor>.+?)\s*-\s*(?P<titulo>.+?)\s*(?:\((?P<anio>\d{4})\))?\s*$")
 _SOLO_TITULO_ANIO = re.compile(r"^\s*(?P<titulo>.+?)\s*\((?P<anio>\d{4})\)\s*$")
+ANIO_MINIMO = 1400
+_AVISO_FECHA_NO_VALIDA = "Fecha del EPUB no válida; pon el año de la obra."
 _AVISO_EDICION = "La fecha del EPUB puede ser la de la edición digital; pon el año de la obra."
 
 
@@ -370,7 +378,11 @@ def proponer_metadatos(nombre_archivo: str, datos: bytes) -> Propuesta:
         a, t, y = _desde_epub(datos)
         autor, titulo = a or autor, t or titulo
         if y is not None:
-            anio = y
-            if y >= ANIO_CORTE:
-                aviso = _AVISO_EDICION
+            if y < ANIO_MINIMO or y > date.today().year:
+                anio = None
+                aviso = _AVISO_FECHA_NO_VALIDA
+            else:
+                anio = y
+                if y >= ANIO_CORTE:
+                    aviso = _AVISO_EDICION
     return Propuesta(nombre_archivo, autor, titulo, anio, aviso)

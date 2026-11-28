@@ -12,13 +12,22 @@ from detectame.metricas import METRICAS, Coincidencia, MetricasParrafo, Rasgo
 from detectame.referencia import CAPA_CONTROL, CAPAS_HUMANAS, PALABRAS_MINIMAS, BaseReferencia
 from detectame.textos import Tramo
 
-UMBRAL_PERCENTIL = 5.0
+UMBRAL_PERCENTIL = 1.0
+PALABRAS_CONTROL_DIRECCION = 30_000
+FUENTES_CONTROL_DIRECCION = 3
+# Hacia dónde empuja la IA cada métrica; solo ese lado cuenta como indicio.
+DIRECCIONES_FIJAS = {
+    "variacion_frases": "bajo",
+    "riqueza_lexica": "bajo",
+    "inicios_repetidos": "alto",
+    "longitud_media_frase": "ambos",
+}
 FACTOR_RASGO = 3.0
 
 AVISO_BASE_PEQUENA = "Base de referencia pequeña: las comparaciones aún no son fiables."
 FRASE_CONTROL = " Se parece más a la capa de IA de control que a la humana."
 
-NOMBRES_CAPA = {"clasicos": "clásicos", "moderna": "moderna", "propia": "tus libros"}
+NOMBRES_CAPA = {"clasicos": "clásicos", "moderna": "moderna", "propia": "tus libros", "traducida": "traducciones"}
 
 # métrica -> (nombre, cola de la frase si es bajo, cola si es alto, formato del valor)
 # La cola sigue a «… de los párrafos humanos de tu base» y concuerda con «tiene/empieza/repite».
@@ -81,13 +90,30 @@ def _valor_legible(metrica: str, v: float) -> str:
     return _num(v, 2)
 
 
+def direccion_ia(base: BaseReferencia, metrica: str) -> Literal["bajo", "alto", "ambos"]:
+    """Lado de la métrica donde está la IA: el del control si hay control suficiente; si no, el fijo."""
+    if (
+        base.palabras((CAPA_CONTROL,)) >= PALABRAS_CONTROL_DIRECCION
+        and len(base.fuentes_control()) >= FUENTES_CONTROL_DIRECCION
+    ):
+        control = base.mediana(metrica, CAPA_CONTROL)
+        humana = base.mediana(metrica)
+        if control is not None and humana is not None:
+            return "bajo" if control < humana else "alto"
+    return DIRECCIONES_FIJAS[metrica]
+
+
 def _evidencia_metrica(m: MetricasParrafo, metrica: str, base: BaseReferencia) -> Evidencia | None:
     valor = m.valores[metrica]
     p = base.percentil(metrica, valor)
-    if p is None or not (p <= UMBRAL_PERCENTIL or p >= 100 - UMBRAL_PERCENTIL):
+    if p is None:
+        return None
+    direccion = direccion_ia(base, metrica)
+    es_bajo = p <= UMBRAL_PERCENTIL and direccion in ("bajo", "ambos")
+    es_alto = p >= 100 - UMBRAL_PERCENTIL and direccion in ("alto", "ambos")
+    if not (es_bajo or es_alto):
         return None
     nombre, bajo, alto, _ = _METRICAS_TEXTO[metrica]
-    es_bajo = p <= UMBRAL_PERCENTIL
     por_capa = {c: base.percentil(metrica, valor, c) for c in CAPAS_HUMANAS}
     partes = []
     for c in CAPAS_HUMANAS:
