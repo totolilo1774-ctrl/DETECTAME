@@ -5,11 +5,16 @@ y `texto` nunca tiene espacios al principio ni al final.
 """
 
 import io
+import posixpath
 import re
 import statistics
+import zipfile
+import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import PurePath
+from urllib.parse import unquote
 
 ABREVIATURAS = {"sr", "sra", "srta", "dr", "dra", "d", "dña", "etc", "pág", "págs", "núm", "av", "ud", "uds"}
 
@@ -35,6 +40,8 @@ def leer_archivo(nombre: str, datos: bytes) -> str:
         return _leer_docx(datos)
     if extension == ".pdf":
         return _leer_pdf(datos)
+    if extension == ".epub":
+        return _leer_epub(datos)
     raise ValueError(f"Formato no admitido: {extension or nombre}")
 
 
@@ -51,6 +58,89 @@ def _leer_docx(datos: bytes) -> str:
 
     documento = Document(io.BytesIO(datos))
     return "\n\n".join(p.text.strip() for p in documento.paragraphs if p.text.strip())
+
+
+_BLOQUES_HTML = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "br", "section", "article", "tr"}
+_OMITIR_ETIQUETAS = {"head", "style", "script", "nav"}
+_OMITIR_TIPOS = {"footnote", "footnotes", "endnote", "endnotes", "rearnote", "rearnotes", "noteref", "toc", "doc-footnote", "doc-endnote", "doc-toc"}
+
+
+class _ExtractorXhtml(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parrafos: list[str] = []
+        self._actual: list[str] = []
+        self._omitir: str | None = None
+        self._profundidad = 0
+
+    def _cerrar(self) -> None:
+        texto = " ".join("".join(self._actual).split())
+        if texto:
+            self.parrafos.append(texto)
+        self._actual = []
+
+    def handle_starttag(self, tag, attrs):
+        if self._omitir:
+            if tag == self._omitir:
+                self._profundidad += 1
+            return
+        tipos = set()
+        for nombre, valor in attrs:
+            if nombre in ("epub:type", "role") and valor:
+                tipos.update(valor.split())
+        if tag in _OMITIR_ETIQUETAS or tipos & _OMITIR_TIPOS:
+            self._cerrar()
+            self._omitir, self._profundidad = tag, 1
+        elif tag in _BLOQUES_HTML:
+            self._cerrar()
+
+    def handle_startendtag(self, tag, attrs):
+        if not self._omitir and tag in _BLOQUES_HTML:
+            self._cerrar()
+
+    def handle_endtag(self, tag):
+        if self._omitir:
+            if tag == self._omitir:
+                self._profundidad -= 1
+                if self._profundidad == 0:
+                    self._omitir = None
+            return
+        if tag in _BLOQUES_HTML:
+            self._cerrar()
+
+    def handle_data(self, data):
+        if not self._omitir:
+            self._actual.append(data)
+
+
+def _etiqueta(elemento: ET.Element) -> str:
+    return elemento.tag.rsplit("}", 1)[-1]
+
+
+def _leer_epub(datos: bytes) -> str:
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            contenedor = ET.fromstring(z.read("META-INF/container.xml"))
+            ruta_opf = next(e.get("full-path") for e in contenedor.iter() if _etiqueta(e) == "rootfile")
+            opf = ET.fromstring(z.read(ruta_opf))
+            carpeta = posixpath.dirname(ruta_opf)
+            manifiesto = {e.get("id"): e for e in opf.iter() if _etiqueta(e) == "item"}
+            parrafos: list[str] = []
+            for ref in (e for e in opf.iter() if _etiqueta(e) == "itemref"):
+                item = manifiesto.get(ref.get("idref"))
+                if item is None or "nav" in (item.get("properties") or "").split():
+                    continue
+                if "html" not in (item.get("media-type") or ""):
+                    continue
+                ruta = posixpath.normpath(posixpath.join(carpeta, unquote(item.get("href", "").split("#")[0])))
+                extractor = _ExtractorXhtml()
+                extractor.feed(z.read(ruta).decode("utf-8", errors="replace"))
+                extractor.close()
+                extractor._cerrar()
+                parrafos.extend(extractor.parrafos)
+    except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, ValueError, OSError) as error:
+        raise ValueError("No he podido leer el EPUB: el archivo está dañado o no es un EPUB válido.") from error
+    return "\n\n".join(parrafos)
 
 
 _FIN_DE_FRASE = (".", "?", "!", "…", ":", "»", '"', "”", ")")

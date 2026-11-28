@@ -107,3 +107,22 @@ def test_formato_no_admitido():
 def test_tramo_es_inmutable():
     with pytest.raises(Exception):
         Tramo(0, 1, "a").inicio = 3  # type: ignore[misc]
+
+
+def test_epub_respeta_orden_y_parrafos(epub_minimo):  # spine: cap2 antes que cap1
+    t = leer_archivo("libro.epub", epub_minimo)
+    assert t.index("Segundo capítulo") < t.index("Primer capítulo")
+    assert "\n\n" in t and "<p>" not in t
+    assert "con espacios raros y & entidades." in t
+    assert "«así»" in t
+
+
+def test_epub_sin_notas_ni_indice(epub_minimo):
+    t = leer_archivo("libro.epub", epub_minimo)
+    assert "Nota del editor" not in t and "Índice" not in t
+    assert "Otro párrafo del primero." in t
+
+
+def test_epub_corrupto():
+    with pytest.raises(ValueError, match="No he podido leer el EPUB"):
+        leer_archivo("roto.epub", b"no es un zip")

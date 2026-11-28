@@ -64,3 +64,30 @@ def docx_sencillo() -> bytes:
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+@pytest.fixture
+def epub_minimo() -> bytes:
+    import zipfile
+
+    xhtml = '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>t</title><style>p{}</style></head><body>{}</body></html>'
+    cap1 = xhtml.replace("{}", '<h1>Capítulo 1</h1><p>Primer capítulo, con   espacios\n  raros y &amp; entidades.</p><p>Otro párrafo del primero.</p><aside epub:type="footnote"><p>Nota del editor: ver edición.</p></aside>')
+    cap2 = xhtml.replace("{}", "<div>Segundo capítulo empieza aquí.</div><p>Y sigue &laquo;así&raquo;.</p>")
+    nav = xhtml.replace("{}", '<nav epub:type="toc"><h1>Índice</h1><ol><li>Capítulo 1</li></ol></nav>')
+    container = '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'
+    opf = (
+        '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest>'
+        '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+        '<item id="c1" href="cap1.xhtml" media-type="application/xhtml+xml"/>'
+        '<item id="c2" href="cap2.xhtml" media-type="application/xhtml+xml"/>'
+        '</manifest><spine><itemref idref="nav"/><itemref idref="c2"/><itemref idref="c1"/></spine></package>'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", container)
+        z.writestr("OEBPS/content.opf", opf)
+        z.writestr("OEBPS/nav.xhtml", nav)
+        z.writestr("OEBPS/cap1.xhtml", cap1)
+        z.writestr("OEBPS/cap2.xhtml", cap2)
+    return buf.getvalue()
