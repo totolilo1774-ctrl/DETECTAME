@@ -1,0 +1,84 @@
+from detectame.claude_lector import LecturaVerificada
+from detectame.detector import Medicion, Prediccion
+from detectame.pangram_cliente import ResultadoPangram
+from detectame.textos import Tramo
+from detectame.veredicto import componer_veredicto
+
+
+def pangram(f, pred=None):
+    pred = pred or ("AI" if f >= 0.7 else "Human" if f <= 0.3 else "Mixed")
+    return ResultadoPangram(fraccion_ia=f, fraccion_asistida=0.0, fraccion_humana=1 - f, prediccion=pred)
+
+
+def lectura(g):
+    return LecturaVerificada(lectura_global=g, resumen="r", hallazgos=[], descartados=0)
+
+
+def pred(p, palabras):
+    t = " ".join(["palabra"] * palabras)
+    return Prediccion(tramo=Tramo(0, len(t), t), probabilidad_ia=p, contribuciones=[], texto=t)
+
+
+def medicion(fp_h=0.03, fp_p=0.05):
+    return Medicion(0.9, fp_h, fp_p, 0.85, 100, "2026-01-01", 300000)
+
+
+def test_propio_manda_y_pondera_por_palabras():
+    v = componer_veredicto([pred(0.9, 30), pred(0.3, 10)], None, lectura("probablemente humano"), None)
+    assert v.fuente == "propio"
+    assert abs(v.porcentaje_ia - 0.75) < 1e-9
+    assert v.categoria == "probablemente IA"
+    assert v.segunda_opinion is None and v.discrepancia is None
+
+
+def test_categorias_del_propio():
+    assert componer_veredicto([pred(0.3, 5)], None, lectura("x"), None).categoria == "probablemente humano"
+    assert componer_veredicto([pred(0.5, 5)], None, lectura("x"), None).categoria == "mixto"
+
+
+def test_pangram_solo_segunda_opinion():
+    v = componer_veredicto([pred(0.5, 10)], pangram(0.6), lectura("x"), None)
+    assert v.fuente == "propio" and v.segunda_opinion == 0.6 and v.discrepancia is None
+
+
+def test_discrepancia_en_extremos():
+    assert componer_veredicto([pred(0.70, 10)], pangram(0.30), lectura("x"), None).discrepancia
+    assert componer_veredicto([pred(0.30, 10)], pangram(0.70), lectura("x"), None).discrepancia
+    assert componer_veredicto([pred(0.69, 10)], pangram(0.30), lectura("x"), None).discrepancia is None
+
+
+def test_claude_no_fija_ni_discrepa():
+    v = componer_veredicto([pred(0.8, 10)], None, lectura("probablemente humano"), None)
+    assert v.discrepancia is None and v.lectura_claude == "probablemente humano"
+
+
+def test_sin_propio_manda_pangram():
+    v = componer_veredicto(None, pangram(0.82, "AI"), lectura("probablemente humano"), None)
+    assert v.fuente == "pangram" and v.porcentaje_ia == 0.82
+    assert v.categoria == "probablemente IA" and v.segunda_opinion is None and v.discrepancia is None
+    assert componer_veredicto([], pangram(0.5, "Mixed"), lectura("x"), None).categoria == "mixto"
+    assert componer_veredicto(None, pangram(0.1, "Human"), lectura("x"), None).categoria == "probablemente humano"
+
+
+def test_respaldo_sin_nada():
+    for propio in (None, []):
+        v = componer_veredicto(propio, None, lectura("mixto"), None)
+        assert v.fuente == "respaldo" and v.porcentaje_ia is None and v.categoria == "mixto"
+        assert "fiabilidad" in v.aviso
+
+
+def test_nota_parcial_va_en_el_aviso():
+    v = componer_veredicto(None, None, lectura("mixto"), None, nota_parcial="Pangram analizó 4 de 10 bloques")
+    assert "4 de 10" in v.aviso
+    v = componer_veredicto(None, pangram(0.5), lectura("mixto"), None, nota_parcial="Pangram analizó 4 de 10 bloques")
+    assert "4 de 10" in v.aviso
+
+
+def test_fiabilidad():
+    v = componer_veredicto([pred(0.5, 5)], None, lectura("x"), medicion())
+    assert v.fiabilidad == "Este detector confunde el 3 % de los párrafos humanos con IA (el 5 % de los tuyos)."
+    v = componer_veredicto([pred(0.5, 5)], None, lectura("x"), medicion(fp_p=None))
+    assert v.fiabilidad == "Este detector confunde el 3 % de los párrafos humanos con IA."
+    v = componer_veredicto([pred(0.5, 5)], None, lectura("x"), medicion(fp_h=None))
+    assert v.fiabilidad == "Este detector todavía no tiene una medición de fiabilidad."
+    assert componer_veredicto([pred(0.5, 5)], None, lectura("x"), None).fiabilidad is None
