@@ -59,7 +59,9 @@ const S = {
   seleccion: null, // {tipo: "m"|"g", id}
   sospechosos: [],
   puntero: -1,
-  editado: false,
+  ediciones: { corrector: {}, juez: {} }, // capítulo → texto tal como lo ha dejado el autor
+  sucio: false, // el capítulo pintado tiene cambios aún sin guardar en `ediciones`
+  pintado: null, // {modo, capitulo} que hay ahora mismo en #texto
   pendiente: null, // {texto, nivel} a la espera de confirmar
 };
 
@@ -69,6 +71,7 @@ const informe = () => S.informes[S.vista];
 // --- Pestañas ----------------------------------------------------------------------------
 
 function mostrarVista(vista) {
+  capturarEdicion();
   S.vista = vista;
   for (const b of document.querySelectorAll(".pestanas button")) b.setAttribute("aria-selected", String(b.dataset.vista === vista));
   const alimentar = vista === "alimentar";
@@ -130,6 +133,7 @@ function mostrarError(mensaje) {
     // Reanalizar ha fallado: se vuelve a la entrada con el texto, para corregirlo.
     $("#texto-entrada").value = componerTexto();
     S.informes[S.vista] = null;
+    S.ediciones[S.vista] = {};
     pintarAnalisis();
   }
 }
@@ -153,7 +157,8 @@ async function lanzar(texto, nivel) {
     const r = await api("/api/analizar", json({ texto, modo, nivel }));
     S.tareas[modo] = r.tarea;
     S.informes[modo] = null;
-    S.editado = false;
+    S.ediciones[modo] = {};
+    if (S.pintado && S.pintado.modo === modo) S.sucio = false;
     guardar(clave_tarea(modo), r.tarea);
     $("#texto-entrada").value = texto;
     $("#progreso-texto").textContent = "Preparando el análisis…";
@@ -207,7 +212,8 @@ function pintarResultado() {
   const juez = S.vista === "juez";
   if (S.capitulo >= inf.capitulos.length) S.capitulo = 0;
   $("#hueco-pdf").hidden = !juez;
-  $("#editado").hidden = !S.editado;
+  $("#editado").hidden = !hayEdiciones();
+  pintarResumen(inf);
   pintarVeredicto(inf);
   pintarIndice(inf);
   S.sospechosos = [
@@ -220,6 +226,24 @@ function pintarResultado() {
   if (S.seleccion) seleccionar(S.seleccion.tipo, S.seleccion.id, false);
   else vaciar($("#fragmento-cuerpo"), el("p", { class: "tenue" }, "Pulsa un subrayado o un porcentaje del margen para ver por qué."));
   actualizarNavegacion();
+}
+
+function pintarResumen(inf) {
+  const r = inf.resumen_libro;
+  const caja = $("#resumen-libro");
+  const libro = inf.capitulos.length > 1;
+  caja.hidden = !(libro || r.rasgos_frecuentes.length);
+  if (caja.hidden) return;
+  const partes = [el("h3", {}, libro ? "Resumen del libro" : "Resumen"), el("p", { class: "resumen-veredicto" }, r.veredicto_texto)];
+  if (libro && r.capitulos_sospechosos.length) {
+    partes.push(el("div", {}, el("h4", {}, "Capítulos más sospechosos"), el("ol", {}, r.capitulos_sospechosos.map((c) => el("li", {},
+      el("button", { type: "button", class: "enlace", onclick: () => { S.capitulo = c.indice; pintarCapitulo(c.indice); } }, c.titulo),
+      ` · ${c.porcentaje_texto}`)))));
+  }
+  if (r.rasgos_frecuentes.length) {
+    partes.push(el("div", {}, el("h4", {}, "Rasgos más frecuentes frente a la base"), el("ul", {}, r.rasgos_frecuentes.map((t) => el("li", {}, t)))));
+  }
+  vaciar(caja, partes);
 }
 
 function pintarVeredicto(inf) {
@@ -237,7 +261,7 @@ function pintarVeredicto(inf) {
   if (v.discrepancia) partes.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
   if (v.aviso) partes.push(el("p", { class: "aviso" }, v.aviso));
   if (v.fiabilidad) partes.push(el("p", { class: "tenue" }, v.fiabilidad));
-  if (v.lectura_claude) partes.push(el("p", { class: "tenue" }, `Lectura de Claude: ${v.lectura_claude}.`));
+  if (v.lectura_claude_texto) partes.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
   const avisos = inf.avisos.filter((a) => a !== v.aviso && !(v.aviso || "").includes(a));
   if (avisos.length) partes.push(el("ul", { class: "avisos" }, avisos.map((a) => el("li", {}, a))));
   if (S.vista === "juez") {
@@ -283,12 +307,23 @@ function parrafos(texto, a, b) {
 }
 
 function pintarCapitulo(i) {
+  capturarEdicion(); // nunca se repinta encima de lo que el autor acaba de escribir
   const inf = informe();
   const cap = inf.capitulos[i];
   const a = cap.tramo.inicio, b = cap.tramo.fin;
   S.capitulo = i;
+  S.pintado = { modo: S.vista, capitulo: i };
+  const editado = S.ediciones[S.vista][i];
   const cabecera = $("#cabecera-capitulo");
-  vaciar(cabecera, inf.capitulos.length > 1 ? `${cap.titulo} · ${i + 1} de ${inf.capitulos.length}` : "");
+  const titulo = inf.capitulos.length > 1 ? `${cap.titulo} · ${i + 1} de ${inf.capitulos.length}` : "";
+  vaciar(cabecera, [titulo, editado !== undefined ? "Editado: las marcas vuelven al reanalizar." : ""].filter(Boolean).join(" · "));
+  if (editado !== undefined) {
+    vaciar($("#texto"), parrafos(editado, 0, editado.length).map(([pa, pb]) =>
+      el("div", { class: "parrafo" }, el("p", { class: "cuerpo" }, editado.slice(pa, pb)))));
+    prepararContenedor();
+    pintarIndiceActual();
+    return;
+  }
   const marcas = inf.marcas.filter((m) => solapa(a, b, m.inicio, m.fin));
   const grupos = inf.grupos.filter((g) => solapa(a, b, g.inicio, g.fin));
   const conMargen = new Set();
@@ -306,12 +341,16 @@ function pintarCapitulo(i) {
     div.append(el("p", { class: "cuerpo" }, segmentos(inf.texto, pa, pb, marcas)));
     return div;
   });
-  const contenedor = $("#texto");
-  vaciar(contenedor, nodos);
-  contenedor.setAttribute("contenteditable", S.vista === "corrector" ? "true" : "false");
-  contenedor.setAttribute("aria-label", S.vista === "corrector" ? "Texto analizado (editable)" : "Texto analizado");
+  vaciar($("#texto"), nodos);
+  prepararContenedor();
   pintarIndiceActual();
   if (S.seleccion) marcarActiva();
+}
+
+function prepararContenedor() {
+  const contenedor = $("#texto");
+  contenedor.setAttribute("contenteditable", S.vista === "corrector" ? "true" : "false");
+  contenedor.setAttribute("aria-label", S.vista === "corrector" ? "Texto analizado (editable)" : "Texto analizado");
 }
 
 function segmentos(texto, a, b, marcas) {
@@ -404,7 +443,7 @@ function pintarFragmento(inf, tipo, obj) {
 
 function actualizarNavegacion() {
   const n = S.sospechosos.length;
-  $("#boton-anterior").disabled = n === 0 || S.puntero <= 0;
+  $("#boton-anterior").disabled = n === 0 || S.puntero === 0;
   $("#boton-siguiente").disabled = n === 0 || S.puntero >= n - 1;
 }
 
@@ -488,12 +527,32 @@ function pintarSueltas(inf) {
     m.evidencias_texto.map((t) => el("p", { class: "cifra-linea" }, t)))));
 }
 
-/** Texto completo con el capítulo a la vista tal como lo ha dejado el autor. */
+const hayEdiciones = () => S.sucio || Object.keys(S.ediciones[S.vista] || {}).length > 0;
+
+/** Guarda en `ediciones` lo que el autor ha cambiado en el capítulo pintado, antes de repintar. */
+function capturarEdicion() {
+  if (!S.sucio || !S.pintado) return;
+  S.ediciones[S.pintado.modo][S.pintado.capitulo] = leerPintado();
+  S.sucio = false;
+}
+
+/** Texto completo con todos los capítulos editados tal como los ha dejado el autor. */
 function componerTexto() {
   const inf = informe();
   if (!inf) return $("#texto-entrada").value;
-  if (!S.editado) return inf.texto;
-  const cap = inf.capitulos[S.capitulo];
+  capturarEdicion();
+  const ediciones = S.ediciones[S.vista];
+  let texto = inf.texto;
+  // De atrás adelante, para que las posiciones de los capítulos anteriores sigan valiendo.
+  for (let i = inf.capitulos.length - 1; i >= 0; i--) {
+    if (ediciones[i] === undefined) continue;
+    const t = inf.capitulos[i].tramo;
+    texto = texto.slice(0, t.inicio) + ediciones[i] + texto.slice(t.fin);
+  }
+  return texto;
+}
+
+function leerPintado() {
   const contenedor = $("#texto");
   contenedor.classList.add("componiendo");
   const margenes = [...contenedor.querySelectorAll(".margen")];
@@ -501,7 +560,7 @@ function componerTexto() {
   const nuevo = contenedor.innerText.replace(/ /g, " ").replace(/\n{3,}/g, "\n\n").trim();
   margenes.forEach((m) => { m.hidden = false; });
   contenedor.classList.remove("componiendo");
-  return inf.texto.slice(0, cap.tramo.inicio) + nuevo + inf.texto.slice(cap.tramo.fin);
+  return nuevo;
 }
 
 function textoNuevo() {
@@ -510,7 +569,8 @@ function textoNuevo() {
   S.informes[S.vista] = null;
   S.tareas[S.vista] = null;
   S.seleccion = null;
-  S.editado = false;
+  S.ediciones[S.vista] = {};
+  S.sucio = false;
   guardar(clave_tarea(S.vista), null);
   pintarAnalisis();
   pedirPresupuesto();
@@ -519,11 +579,14 @@ function textoNuevo() {
 
 // --- Alimentar ---------------------------------------------------------------------------
 
+/** Tras dos puntos va minúscula, salvo siglas («IA»). */
+const minusculaInicial = (t) => (t && !/^\p{Lu}{2}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+
 const CAPAS = [
-  ["clasicos", "Clásicos", "Dominio público (Galdós, Clarín, Pardo Bazán…). Solo obras anteriores a 2022."],
-  ["moderna", "Moderna", "Novela publicada antes de 2022: libre de IA por fecha, porque ChatGPT salió en noviembre de 2022."],
-  ["propia", "Tus libros", "Lo que has escrito tú. Admite cualquier año."],
-  ["traducida", "Traducciones", "Novela traducida al español, con la traducción publicada antes de 2022. Cuenta como humana, pero aparte."],
+  ["clasicos", "clásicos", "Dominio público (Galdós, Clarín, Pardo Bazán…). Solo obras anteriores a 2022."],
+  ["moderna", "moderna", "Novela publicada antes de 2022: libre de IA por fecha, porque ChatGPT salió en noviembre de 2022."],
+  ["propia", "tus libros", "Lo que has escrito tú. Admite cualquier año."],
+  ["traducida", "traducciones", "Novela traducida al español, con la traducción publicada antes de 2022. Cuenta como humana, pero aparte."],
   ["ia_control", "IA de control", "Textos generados por IA para contrastar. En «Autor» va el modelo (ChatGPT, Gemini, Claude…); hacen falta al menos tres distintos."],
 ];
 const nombreCapa = (id) => (CAPAS.find((c) => c[0] === id) || [id, id])[1];
@@ -567,10 +630,20 @@ async function recibirArchivos(lista) {
   $("#progreso-lote").textContent = "Leyendo metadatos…";
   $("#propuestas").hidden = false;
   const propuestas = [];
-  for (let i = 0; i < utiles.length; i += 25) {
+  // Tandas de 25 archivos o de unos 80 MB, por debajo del límite del servidor por petición.
+  const tandas = [];
+  let tanda = [], bytes = 0;
+  for (const u of utiles) {
+    // Solo los EPUB necesitan el contenido para proponer; de los demás basta el nombre.
+    const peso = u.nombre.toLowerCase().endsWith(".epub") ? u.archivo.size : 0;
+    if (tanda.length && (tanda.length >= 25 || bytes + peso > 80 * 1024 * 1024)) { tandas.push(tanda); tanda = []; bytes = 0; }
+    tanda.push(u);
+    bytes += peso;
+  }
+  if (tanda.length) tandas.push(tanda);
+  for (const grupo of tandas) {
     const datos = new FormData();
-    for (const { archivo, nombre } of utiles.slice(i, i + 25)) {
-      // Solo los EPUB necesitan el contenido para proponer; de los demás basta el nombre.
+    for (const { archivo, nombre } of grupo) {
       const epub = nombre.toLowerCase().endsWith(".epub");
       datos.append("archivos", epub ? archivo : new Blob([]), nombre);
     }
@@ -586,7 +659,7 @@ async function recibirArchivos(lista) {
     L.filas.push(crearFila(p, utiles[i]));
   });
   vaciar(cuerpo, L.filas.map((f) => f.tr));
-  vaciar($("#saltados"), saltados.length ? [el("li", {}, saltados.length === 1 ? "Se salta este archivo:" : "Se saltan estos archivos:"), ...saltados.map((s) => el("li", {}, s))] : []);
+  vaciar($("#saltados"), saltados.length ? [el("p", {}, saltados.length === 1 ? "Se salta este archivo:" : "Se saltan estos archivos:"), el("ul", {}, saltados.map((s) => el("li", {}, s)))] : []);
   explicarCapa();
   $("#progreso-lote").textContent = L.filas.length ? "" : "Ningún archivo admitido.";
   $("#boton-alimentar").disabled = !L.filas.length;
@@ -677,7 +750,7 @@ async function cargarLibros() {
   vaciar($("#avisos-apertura"), d.avisos_apertura.map((a) => el("li", {}, a)));
   pintarMedicion(d.medicion);
   $("#boton-entrenar").disabled = !d.puede_entrenar;
-  $("#motivo-entrenar").textContent = d.puede_entrenar ? "" : `Para entrenar: ${d.motivo_entrenar}`;
+  $("#motivo-entrenar").textContent = d.puede_entrenar ? "" : `Para entrenar: ${minusculaInicial(d.motivo_entrenar)}`;
   $("#reentrenar").hidden = !d.necesita_reentreno;
 }
 
@@ -756,7 +829,7 @@ function enlazar() {
     const marca = e.target.closest && e.target.closest("mark.m");
     if (marca && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); seleccionar("m", Number(marca.dataset.marca), false); }
   });
-  texto.addEventListener("input", () => { S.editado = true; $("#editado").hidden = false; });
+  texto.addEventListener("input", () => { S.sucio = true; $("#editado").hidden = false; });
   document.addEventListener("keydown", (e) => {
     if (e.target.closest && e.target.closest("textarea, input, select, [contenteditable='true']")) return;
     if (e.key === "j") mover(1);

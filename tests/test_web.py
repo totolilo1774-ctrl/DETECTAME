@@ -16,6 +16,8 @@ from detectame.web import Rutas, crear_app, nombre_seguro
 from tests.conftest import texto_de_prueba
 from tests.test_analisis import DetectorFalso, parrafos
 
+HOSTS_PRUEBA = {"testserver"}  # el Host por defecto de TestClient
+LOCAL = "http://127.0.0.1:8765"
 AJUSTES = Ajustes(clave_anthropic="x", clave_pangram=None, modelo="claude-opus-5-5", palabras_bloque=3000)
 
 
@@ -25,6 +27,10 @@ def deps(**cambios):
     return Dependencias(**datos)
 
 
+def app_prueba(d, rutas, **opciones):
+    return crear_app(d, rutas, hosts=HOSTS_PRUEBA, **opciones)
+
+
 @pytest.fixture
 def rutas(tmp_path):
     return Rutas(datos=tmp_path / "datos", biblioteca=tmp_path / "biblioteca")
@@ -32,7 +38,7 @@ def rutas(tmp_path):
 
 @pytest.fixture
 def cliente(rutas):
-    return TestClient(crear_app(deps(), rutas))
+    return TestClient(app_prueba(deps(), rutas))
 
 
 @pytest.fixture
@@ -124,7 +130,7 @@ def test_rapido_sin_detector_da_sin_veredicto(cliente):
 
 
 def test_rapido_con_detector(rutas):
-    cliente = TestClient(crear_app(deps(detector=DetectorFalso(0.9)), rutas))
+    cliente = TestClient(app_prueba(deps(detector=DetectorFalso(0.9)), rutas))
     inf = esperar(cliente, analizar(cliente, nivel="rapido").json()["tarea"])["informe"]
     assert inf["veredicto"]["porcentaje_texto"] == "90 %" and inf["grupos"]
 
@@ -150,7 +156,7 @@ def test_cuerpo_mal_formado_422_en_espanol(cliente):
 
 
 def test_completo_sin_clave_422_y_rapido_funciona(rutas):
-    cliente = TestClient(crear_app(deps(claude=None), rutas))
+    cliente = TestClient(app_prueba(deps(claude=None), rutas))
     r = analizar(cliente)
     assert r.status_code == 422 and r.json()["error"].startswith("Falta la clave de Anthropic")
     assert esperar(cliente, analizar(cliente, nivel="rapido").json()["tarea"])["estado"] == "hecho"
@@ -162,7 +168,7 @@ def test_error_del_analisis_en_espanol(rutas):
         raise RuntimeError("se ha roto el cable")
 
     claude = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=romper)))
-    cliente = TestClient(crear_app(deps(claude=claude), rutas))
+    cliente = TestClient(app_prueba(deps(claude=claude), rutas))
     estado = esperar(cliente, analizar(cliente).json()["tarea"])
     assert estado["estado"] == "error" and "informe" not in estado
     assert estado["error"] == "No se ha podido terminar el análisis: se ha roto el cable"
@@ -176,7 +182,7 @@ def test_tarea_desconocida_404(cliente):
 def test_libro_entero_con_pangram_y_capitulos(rutas):
     texto = "\n\n".join(f"Capítulo {i}\n\n{parrafos(3, 60, primero=10 * i)}" for i in range(1, 4))
     ajustes = Ajustes("x", "p", "claude-opus-5-5", 200)
-    cliente = TestClient(crear_app(deps(pangram=PangramDemo(), ajustes=ajustes, detector=DetectorFalso(0.7)), rutas))
+    cliente = TestClient(app_prueba(deps(pangram=PangramDemo(), ajustes=ajustes, detector=DetectorFalso(0.7)), rutas))
     estado = esperar(cliente, analizar(cliente, texto=texto, modo="juez").json()["tarea"])
     inf = estado["informe"]
     assert estado["total"] > 1 and [c["titulo"] for c in inf["capitulos"]] == ["Capítulo 1", "Capítulo 2", "Capítulo 3"]
@@ -208,6 +214,7 @@ def test_alimentar_y_listar(cliente, txt_ejemplo, rutas):
     assert (rutas.biblioteca / "a.txt").read_bytes() == txt_ejemplo
     datos = cliente.get("/api/libros").json()
     assert [lb["titulo"] for lb in datos["libros"]] == ["Miau"]
+    assert datos["libros"][0]["capa_texto"] == "clásicos"
     assert datos["palabras_por_capa"]["clasicos"] > 0 and "200.000" in datos["aviso_base"]
     assert datos["puede_entrenar"] is False and datos["motivo_entrenar"].startswith("Faltan")
     assert datos["necesita_reentreno"] is False and datos["medicion"] is None
@@ -295,7 +302,7 @@ def test_entrenar_devuelve_medicion_y_recarga(cliente, rutas, monkeypatch):
 # --- Arranque desde el entorno ---------------------------------------------------------
 
 def test_app_sin_clave_arranca(tmp_path):
-    cliente = TestClient(web.app_desde_entorno({"DETECTAME_DATOS": str(tmp_path / "d")}))
+    cliente = TestClient(base_url=LOCAL, app=web.app_desde_entorno({"DETECTAME_DATOS": str(tmp_path / "d")}))
     assert cliente.get("/").status_code == 200
     r = analizar(cliente)
     assert r.status_code == 422 and "Falta la clave de Anthropic" in r.json()["error"]
@@ -303,7 +310,7 @@ def test_app_sin_clave_arranca(tmp_path):
 
 
 def test_app_demo(tmp_path):
-    cliente = TestClient(web.app_desde_entorno({"DETECTAME_DATOS": str(tmp_path / "d"), "DETECTAME_FALSO": "1"}))
+    cliente = TestClient(base_url=LOCAL, app=web.app_desde_entorno({"DETECTAME_DATOS": str(tmp_path / "d"), "DETECTAME_FALSO": "1"}))
     assert cliente.get("/api/estado").json()["demo"] is True
     estado = esperar(cliente, analizar(cliente, modo="juez").json()["tarea"])
     assert estado["estado"] == "hecho" and estado["informe"]["hallazgos"]
@@ -316,3 +323,103 @@ def test_rutas_por_defecto(tmp_path, monkeypatch):
     r = Rutas.desde_entorno({"DETECTAME_DATOS": str(tmp_path / "x")})
     assert (r.datos, r.biblioteca) == (tmp_path / "x", tmp_path / "x" / "biblioteca")
     assert r.base == tmp_path / "x" / "referencia.sqlite" and r.modelo == tmp_path / "x" / "modelo.joblib"
+
+
+# --- Seguridad: solo la página local -----------------------------------------------------
+
+MALO = {"Origin": "https://malo.example"}
+
+
+def test_host_ajeno_403(rutas):
+    cliente = TestClient(crear_app(deps(), rutas), base_url=LOCAL)  # hosts por defecto
+    assert cliente.get("/api/libros").status_code == 200
+    assert cliente.get("/api/libros", headers={"Host": "localhost:8765"}).status_code == 200
+    for host in ("atacante.example:8765", "127.0.0.1:9999", "testserver"):
+        r = cliente.get("/api/libros", headers={"Host": host})
+        assert r.status_code == 403 and "este ordenador" in r.json()["error"]
+
+
+def test_hosts_siguen_el_puerto(rutas):
+    cliente = TestClient(crear_app(deps(), rutas, puerto=9000), base_url="http://localhost:9000")
+    assert cliente.get("/api/estado").status_code == 200
+    assert cliente.get("/api/estado", headers={"Host": "localhost:8765"}).status_code == 403
+
+
+@pytest.mark.parametrize("peticion", [
+    lambda c, h: c.post("/api/alimentar", files={"archivo": ("x.txt", texto_de_prueba(1).encode())},
+                        data={"autor": "A", "titulo": "T", "anio": "1900", "capa": "clasicos"}, headers=h),
+    lambda c, h: c.post("/api/recalcular", headers=h),
+    lambda c, h: c.post("/api/entrenar", headers=h),
+    lambda c, h: c.post("/api/analizar", json={"texto": parrafos(3, 60), "modo": "juez"}, headers=h),
+    lambda c, h: c.post("/api/analizar", content=b'{"texto": "x", "modo": "juez"}', headers=h),
+    lambda c, h: c.delete("/api/libros/1", headers=h),
+], ids=["alimentar-multipart", "recalcular", "entrenar", "analizar-json", "analizar-sin-tipo", "quitar"])
+@pytest.mark.parametrize("cabeceras", [MALO, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"}], ids=["origen", "null", "fetch-site"])
+def test_origen_ajeno_403(cliente, rutas, peticion, cabeceras):
+    r = peticion(cliente, cabeceras)
+    assert r.status_code == 403 and "este ordenador" in r.json()["error"]
+    assert not any(rutas.biblioteca.iterdir())
+
+
+def test_mismo_origen_y_lecturas_pasan(cliente):
+    assert cliente.post("/api/recalcular", headers={"Origin": "http://testserver"}).status_code == 200
+    assert cliente.post("/api/recalcular", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+    assert cliente.get("/api/estado", headers=MALO).status_code == 200  # sin CORS, el navegador no deja leerla
+
+
+# --- Límites de tamaño ---------------------------------------------------------------------
+
+def test_archivo_demasiado_grande_413(cliente, rutas, monkeypatch):
+    monkeypatch.setattr(web, "LIMITE_ARCHIVO", 1000)
+    grande = texto_de_prueba(1).encode()
+    assert len(grande) > 1000
+    r = cliente.post("/api/leer", files={"archivo": ("a.txt", grande)})
+    assert r.status_code == 413 and "demasiado grande" in r.json()["error"]
+    r = alimentar(cliente, grande)
+    assert r.status_code == 413 and "demasiado grande" in r.json()["error"]
+    assert not any(rutas.biblioteca.iterdir())
+    r = cliente.post("/api/proponer", files=[("archivos", ("a.epub", grande))])
+    assert r.status_code == 413
+
+
+def test_peticion_demasiado_grande_413_por_content_length(cliente, monkeypatch):
+    monkeypatch.setattr(web, "LIMITE_PETICION", 500)
+    r = cliente.post("/api/analizar", json={"texto": parrafos(3, 60), "modo": "juez"})
+    assert r.status_code == 413 and "demasiado grande" in r.json()["error"]
+
+
+def test_texto_demasiado_largo_413(cliente, monkeypatch):
+    monkeypatch.setattr(web, "LIMITE_CARACTERES", 500)
+    for ruta in ("/api/analizar", "/api/presupuesto"):
+        r = cliente.post(ruta, json={"texto": parrafos(3, 60), "modo": "juez"})
+        assert r.status_code == 413 and "demasiado largo" in r.json()["error"]
+    r = cliente.post("/api/leer", files={"archivo": ("a.txt", parrafos(3, 60).encode())})
+    assert r.status_code == 413 and "demasiado largo" in r.json()["error"]
+
+
+def test_limites_reales():
+    assert web.LIMITE_ARCHIVO == 100 * 1024 * 1024 and web.LIMITE_CARACTERES == 5_000_000
+
+
+# --- Nombres de archivo para Windows -------------------------------------------------------
+
+@pytest.mark.parametrize("nombre, esperado", [
+    ("CON.txt", "_CON.txt"), ("nul", "_nul"), ("com1.epub", "_com1.epub"), ("LPT9", "_LPT9"),
+    ("aux.tar.gz", "_aux.tar.gz"), ("libro. ", "libro"), ("libro .txt", "libro.txt"), ("consola.txt", "consola.txt"),
+])
+def test_nombre_seguro_windows(tmp_path, nombre, esperado):
+    assert nombre_seguro(nombre, tmp_path).name == esperado
+
+
+def test_nombre_seguro_largo(tmp_path):
+    for nombre in ("a" * 400 + ".txt", "ñ" * 300 + ".epub"):
+        primero = nombre_seguro(nombre, tmp_path)
+        segundo = nombre_seguro(nombre, tmp_path)
+        for ruta in (primero, segundo):
+            assert len(ruta.name.encode("utf-8")) <= 255 and ruta.suffix == Path(nombre).suffix
+        assert primero != segundo and segundo.name.endswith(f" (2){Path(nombre).suffix}")
+
+
+def test_nombre_seguro_reserva_el_archivo(tmp_path):
+    ruta = nombre_seguro("x.txt", tmp_path)
+    assert ruta.exists() and nombre_seguro("x.txt", tmp_path).name == "x (2).txt"

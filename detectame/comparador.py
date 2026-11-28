@@ -7,7 +7,7 @@ cualquier cifra que se cite después tiene que aparecer en una de ellas.
 from dataclasses import dataclass
 from typing import Literal
 
-from detectame.formato import num as _num, pct as _pct
+from detectame.formato import entre_comillas, num as _num, pct as _pct
 from detectame.metricas import METRICAS, Coincidencia, MetricasParrafo, Rasgo
 from detectame.referencia import CAPA_CONTROL, CAPAS_HUMANAS, PALABRAS_MINIMAS, BaseReferencia
 from detectame.textos import Tramo
@@ -146,7 +146,7 @@ def _evidencia_rasgo(
     f_texto = n / palabras_texto * 10_000
     f_base = apariciones / palabras_base * 10_000
     veces = "una vez" if n == 1 else f"{_num(n)} veces"
-    cabeza = f'«{rasgo.nombre}» aparece {veces} en {_num(palabras_texto)} palabras'
+    cabeza = f'{entre_comillas(rasgo.nombre)} aparece {veces} en {_num(palabras_texto)} palabras'
     if apariciones == 0:
         texto = f"{cabeza}; en tu base de {_num(palabras_base)} palabras no aparece ni una vez."
     elif f_texto > FACTOR_RASGO * f_base:

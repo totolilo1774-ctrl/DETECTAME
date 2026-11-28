@@ -19,6 +19,12 @@ SIN_VEREDICTO_TEXTO = (
     "Entrénalo en «Alimentar» o lanza el análisis completo."
 )
 SIN_CIFRA = "—"
+TOP_RESUMEN = 3
+LECTURAS_CLAUDE = {
+    "probablemente IA": "Claude, por su parte, cree que probablemente es IA.",
+    "probablemente humano": "Claude, por su parte, lo ve probablemente humano.",
+    "mixto": "Claude, por su parte, lo ve mixto.",
+}
 _MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
           "septiembre", "octubre", "noviembre", "diciembre")
 
@@ -56,7 +62,32 @@ def _veredicto(v: dict) -> dict:
             texto += f" (sobre {n} de {m} bloques)"
         v["segunda_opinion_texto"] = texto
     v["sin_veredicto_texto"] = SIN_VEREDICTO_TEXTO if v["categoria"] == SIN_VEREDICTO else None
+    lectura = v["lectura_claude"]
+    v["lectura_claude_texto"] = LECTURAS_CLAUDE.get(lectura, f"Claude, por su parte, lo ve {lectura}.") if lectura else None
     return v
+
+
+def _resumen_libro(inf: Informe, v: dict) -> dict:
+    """Lo de arriba del todo (spec §7.7): veredicto en una línea, capítulos más sospechosos y
+    rasgos más frecuentes frente a la base (por cociente frecuencia en el texto / en la base)."""
+    cabeza = [v["porcentaje_texto"] + " de IA", v["categoria"]] if v["porcentaje_texto"] else [v["categoria"].capitalize()]
+    con_cifra = [(i, c) for i, c in enumerate(inf.capitulos) if c.porcentaje_ia is not None]
+    con_cifra.sort(key=lambda par: -par[1].porcentaje_ia)
+    mejores: dict[str, tuple[float, str]] = {}
+    for e in inf.evidencias:
+        if e.tipo != "rasgo" or e.frecuencia_texto is None or e.frecuencia_base is None:
+            continue
+        cociente = e.frecuencia_texto / e.frecuencia_base if e.frecuencia_base else float("inf")
+        if e.clave not in mejores or cociente > mejores[e.clave][0]:
+            mejores[e.clave] = (cociente, e.texto)
+    rasgos = sorted(mejores.values(), key=lambda par: -par[0])[:TOP_RESUMEN]
+    return {
+        "veredicto_texto": " · ".join(cabeza + [v["fuente_texto"]]),
+        "capitulos_sospechosos": [
+            {"indice": i, "titulo": c.titulo, "porcentaje_texto": pct(100 * c.porcentaje_ia)} for i, c in con_cifra[:TOP_RESUMEN]
+        ],
+        "rasgos_frecuentes": [texto for _, texto in rasgos],
+    }
 
 
 def _marcas(inf: Informe, nombres: dict[str, str]) -> list[dict]:
@@ -135,6 +166,7 @@ def _grupos(inf: Informe) -> list[dict]:
 def vista_informe(inf: Informe, rasgos: list[Rasgo]) -> dict:
     d = inf.a_dict()
     d["veredicto"] = _veredicto(d["veredicto"])
+    d["resumen_libro"] = _resumen_libro(inf, d["veredicto"])
     d["palabras_texto"] = num(inf.palabras)
     d["fecha_texto"] = fecha_texto(inf.fecha)
     d["marcas"] = _marcas(inf, {r.id: r.nombre for r in rasgos})

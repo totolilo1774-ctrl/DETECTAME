@@ -11,11 +11,16 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from detectame.detector import Contribucion, Medicion, Prediccion, _redactar
+from detectame.formato import entre_comillas
 from detectame.metricas import buscar_rasgos, cargar_rasgos
 from detectame.textos import contar_palabras, dividir_en_frases, dividir_en_parrafos
 
 MAX_HALLAZGOS = 4
 MAX_RASGOS = 2  # deja sitio a hallazgos sin rasgo de la lista (opinión del modelo)
+
+
+def _minuscula(t: str) -> str:
+    return t if t.startswith("«") else t[:1].lower() + t[1:]
 
 
 def _bloque_del_mensaje(contenido: str) -> str:
@@ -56,7 +61,8 @@ class ClaudeDemo:
             citadas.add(f.inicio)
             hallazgos.append({
                 "cita": f.texto, "rasgos": [c.rasgo_id], "intensidad": 2,
-                "explicacion": f"La frase se apoya en «{nombres[c.rasgo_id]}», un giro que las máquinas repiten sin necesidad.",
+                "explicacion": f"La frase tira de un rasgo de la lista ({_minuscula(entre_comillas(nombres[c.rasgo_id]))}), "
+                               "un giro que las máquinas repiten sin necesidad.",
                 "sugerencia": None if juez else "Quita el giro y di lo mismo con tus palabras.",
             })
         largas = sorted((f for f in frases if f.inicio not in citadas), key=lambda f: -contar_palabras(f.texto))

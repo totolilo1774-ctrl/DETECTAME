@@ -6,6 +6,7 @@ from detectame.metricas import cargar_rasgos
 from detectame.pangram_cliente import VentanaPangram
 from detectame.textos import Tramo
 from detectame.veredicto import Veredicto
+from detectame.formato import entre_comillas
 from detectame.vista import intensidad, vista_informe, vista_presupuesto
 
 RASGOS = cargar_rasgos()
@@ -119,3 +120,40 @@ def test_presupuesto_en_una_linea():
     assert vista_presupuesto(Presupuesto(1240, 1, False, 0.04))["resumen"] == "1240 palabras · 1 bloque · ~0,04 € de Claude"
     assert vista_presupuesto(Presupuesto(12400, 5, True, 0.4))["resumen"] == "12.400 palabras · 5 bloques · ~0,40 € de Claude · Pangram si hay saldo"
     assert vista_presupuesto(Presupuesto(300, 1, False, 0.0), nivel="rapido")["resumen"] == "300 palabras · 1 bloque · gratis"
+
+
+def rasgo(a, b, clave, f_texto, f_base, texto):
+    return Evidencia(tramo(a, b), "rasgo", clave, 1.0, None, {}, f_texto, f_base, None, texto)
+
+
+def test_resumen_del_libro():
+    caps = [ResumenCapitulo(tramo(0, 20), "Uno", 0.2, 0), ResumenCapitulo(tramo(20, 40), "Dos", 0.9, 0),
+            ResumenCapitulo(tramo(40, 60), "Tres", None, 0), ResumenCapitulo(tramo(60, 70), "Cuatro", 0.5, 0),
+            ResumenCapitulo(tramo(70, 85), "Cinco", 0.7, 0)]
+    evs = [rasgo(0, 5, "a", 10.0, 1.0, "A x10"), rasgo(6, 9, "b", 5.0, 0.0, "B nunca"),
+           rasgo(30, 35, "a", 40.0, 1.0, "A x40"), rasgo(40, 45, "c", 4.0, 2.0, "C x2"), rasgo(50, 55, "d", 9.0, 3.0, "D x3"),
+           evidencia(0, 20)]
+    r = vista_informe(informe(capitulos=caps, evidencias=evs), RASGOS)["resumen_libro"]
+    assert [(c["titulo"], c["porcentaje_texto"], c["indice"]) for c in r["capitulos_sospechosos"]] == [
+        ("Dos", "90 %", 1), ("Cinco", "70 %", 4), ("Cuatro", "50 %", 3)]
+    assert r["rasgos_frecuentes"] == ["B nunca", "A x40", "D x3"]
+    assert r["veredicto_texto"] == "82 % de IA · probablemente IA · Pangram"
+
+
+def test_resumen_sin_porcentaje():
+    v = veredicto(fuente="respaldo", porcentaje_ia=None, categoria="sin veredicto")
+    r = vista_informe(informe(v=v), RASGOS)["resumen_libro"]
+    assert r["veredicto_texto"] == "Sin veredicto · respaldo" and r["capitulos_sospechosos"] == []
+
+
+def test_lectura_de_claude_natural():
+    assert vista_informe(informe(), RASGOS)["veredicto"]["lectura_claude_texto"] == "Claude, por su parte, lo ve mixto."
+    v = veredicto(lectura_claude="probablemente IA")
+    assert vista_informe(informe(v=v), RASGOS)["veredicto"]["lectura_claude_texto"] == "Claude, por su parte, cree que probablemente es IA."
+    assert vista_informe(informe(v=veredicto(lectura_claude="")), RASGOS)["veredicto"]["lectura_claude_texto"] is None
+
+
+def test_entre_comillas_no_anida():
+    assert entre_comillas("Tríos de adjetivos") == "«Tríos de adjetivos»"
+    assert entre_comillas("Muletilla «hoy en día»") == "Muletilla «hoy en día»"
+    assert all('"' not in r.nombre for r in RASGOS)

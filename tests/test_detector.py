@@ -242,7 +242,8 @@ def test_cabe_destacar_aparece_con_nombre_legible(detector_entrenado):
     [p] = detector_entrenado.predecir(metricas_uniformes(), coincidencias, rasgos)
     nombre = next(r.nombre for r in rasgos if r.id == "cabe_destacar")
     [c] = [c for c in p.contribuciones if c.clave == "rasgo:cabe_destacar"]
-    assert c.nombre == f"«{nombre}»" and f"«{nombre}»" in p.texto
+    assert nombre == "Fórmulas de énfasis «cabe destacar»"  # comillas latinas, sin anidar
+    assert c.nombre == nombre and nombre in p.texto and "««" not in p.texto
 
 
 def test_prediccion_humana_es_baja(detector_entrenado):

@@ -65,7 +65,8 @@ body {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-.oculto-visual:focus-visible + * { outline: 3px solid var(--foco); }
+/* Los <input type=file> están ocultos: el anillo de foco lo lleva su etiqueta, que va justo antes. */
+label:has(+ .oculto-visual:focus-visible) { outline: 3px solid var(--foco); outline-offset: 2px; }
 .tenue { color: var(--tenue); }
 code { font-size: .9em; }
 [hidden] { display: none !important; }
@@ -232,6 +233,13 @@ mark.m.activa { outline: 2px solid var(--activa); outline-offset: 1px; }
 .estado-ok { color: var(--cifras); }
 .estado-error { color: var(--error); }
 .saltados { font-size: .85rem; color: var(--tenue); }
+.saltados p { margin: .5rem 0 .2rem; }
+.saltados ul { margin: 0; padding-left: 1.2rem; }
+.resumen-libro { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .2rem 1.5rem; }
+.resumen-libro h3, .resumen-libro .resumen-veredicto { grid-column: 1 / -1; }
+.resumen-libro .resumen-veredicto { font: 600 1.15rem/1.3 var(--serif); margin: 0 0 .4rem; }
+.resumen-libro h4 { margin: .3rem 0 .2rem; font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--tenue); }
+.resumen-libro ol, .resumen-libro ul { margin: 0; padding-left: 1.2rem; font-size: .92rem; }
 .palabras-capa { display: grid; grid-template-columns: 1fr auto; gap: .2rem 0; margin: 0; }
 .palabras-capa dt { color: var(--tenue); }
 .palabras-capa dd { margin: 0; padding-left: 1rem; text-align: right; font-variant-numeric: tabular-nums; }

@@ -25,3 +25,8 @@ def pct(p: float) -> str:
     if p < 1 and redondear(p, 1) < 1:
         return f"{num(p, 1)} %"
     return f"{num(p)} %"
+
+
+def entre_comillas(nombre: str) -> str:
+    """«nombre», salvo que ya lleve sus propias comillas latinas (no se anidan «« »»)."""
+    return nombre if "«" in nombre else f"«{nombre}»"

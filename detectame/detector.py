@@ -19,7 +19,7 @@ from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from detectame.formato import num, pct
+from detectame.formato import entre_comillas, num, pct
 from detectame.metricas import METRICAS, Coincidencia, MetricasParrafo, Rasgo
 from detectame.referencia import CAPA_CONTROL, CAPAS_HUMANAS, BaseReferencia
 from detectame.textos import Tramo
@@ -274,7 +274,7 @@ class Detector:
     def _nombre(self, clave: str, z: float, rasgos: list[Rasgo]) -> str:
         if clave.startswith("rasgo:"):
             nombre = next((r.nombre for r in rasgos if r.id == clave[6:]), clave[6:])
-            return f"«{nombre}»"
+            return entre_comillas(nombre)
         alto, bajo = NOMBRES_METRICAS.get(clave, (clave, clave))
         return alto if z > 0 else bajo
 

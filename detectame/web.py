@@ -1,7 +1,9 @@
 """Servidor local de Detectame: la página y su API (spec §7.3–§7.7).
 
 Arranque: `uvicorn detectame.web:app --host 127.0.0.1 --port 8765` o `python -m detectame.web`.
-Solo escucha en 127.0.0.1: es una aplicación de escritorio servida al navegador del autor.
+Solo escucha en 127.0.0.1: es una aplicación de escritorio servida al navegador del autor. Solo
+admite las cabeceras Host 127.0.0.1:<puerto> y localhost:<puerto> (DETECTAME_PUERTO, 8765 por
+defecto; si se arranca uvicorn en otro puerto hay que poner esa variable igual).
 
 La base SQLite no se comparte entre hilos, así que cada petición (y cada análisis en segundo
 plano) abre su propia conexión a `rutas.base` y la cierra al terminar.
@@ -21,6 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from detectame.analisis import Dependencias, TextoCorto, analizar, comprobar_longitud, presupuestar
@@ -45,6 +48,14 @@ NOMBRES_CAPA = {
     "traducida": "traducciones", "ia_control": "IA de control",
 }
 _PROHIBIDOS = re.compile(r'[<>:"|?*\x00-\x1f]')
+_RESERVADOS = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+MAX_BYTES_NOMBRE = 255
+LIMITE_ARCHIVO = 100 * 1024 * 1024  # por archivo subido
+LIMITE_PETICION = LIMITE_ARCHIVO + 1024 * 1024  # cuerpo entero: un archivo y sus campos
+LIMITE_CARACTERES = 5_000_000  # texto de un análisis
+TROZO = 1024 * 1024
+SOLO_LOCAL = "Petición rechazada: Detectame solo atiende a su propia página, abierta en este ordenador."
+_METODOS_SEGUROS = {"GET", "HEAD", "OPTIONS"}
 
 
 # --- Rutas -------------------------------------------------------------------------------
@@ -76,19 +87,32 @@ class Rutas:
         return cls(raiz_datos, raiz_biblioteca)
 
 
+def _recortar_bytes(texto: str, maximo: int) -> str:
+    return texto.encode("utf-8")[:max(maximo, 0)].decode("utf-8", errors="ignore")
+
+
 def nombre_seguro(nombre: str | None, carpeta: Path) -> Path:
-    """Ruta dentro de `carpeta` para guardar un archivo subido: sin componentes de ruta,
-    sin caracteres que Windows no admite y sin pisar uno que ya exista («libro (2).epub»)."""
+    """Reserva (crea vacío) y devuelve un archivo dentro de `carpeta` para guardar una subida:
+    sin componentes de ruta, sin caracteres ni nombres que Windows no admite (CON, NUL, COM1…,
+    puntos o espacios finales), con 255 bytes como mucho y sin pisar uno que ya exista
+    («libro (2).epub»). Se crea con «xb», así que dos subidas a la vez no se pisan."""
     limpio = (nombre or "").replace("\\", "/").rsplit("/", 1)[-1]
-    limpio = _PROHIBIDOS.sub("_", limpio).strip().lstrip(".").strip()
-    if not limpio or not Path(limpio).stem:
-        limpio = "libro" + (Path(limpio).suffix if limpio else "")
-    ruta = carpeta / limpio
-    n = 2
-    while ruta.exists():
-        ruta = carpeta / f"{Path(limpio).stem} ({n}){Path(limpio).suffix}"
-        n += 1
-    return ruta
+    limpio = _PROHIBIDOS.sub("_", limpio).strip().lstrip(".").rstrip(". ").strip()
+    if limpio.split(".", 1)[0].upper() in _RESERVADOS:
+        limpio = "_" + limpio
+    ruta = Path(limpio)
+    sufijo = ruta.suffix if len(ruta.suffix.encode("utf-8")) <= 32 and " " not in ruta.suffix else ""
+    raiz = (limpio[: len(limpio) - len(sufijo)] if sufijo else limpio).rstrip(". ") or "libro"
+    n = 1
+    while True:
+        cola = (f" ({n})" if n > 1 else "") + sufijo
+        base = _recortar_bytes(raiz, MAX_BYTES_NOMBRE - len(cola.encode("utf-8"))).rstrip(". ") or "libro"
+        ruta = carpeta / f"{base}{cola}"
+        try:
+            with open(ruta, "xb"):
+                return ruta
+        except FileExistsError:
+            n += 1
 
 
 # --- Tareas en segundo plano ---------------------------------------------------------------
@@ -151,9 +175,38 @@ def _libro(lb: Libro) -> dict:
     return d
 
 
-def crear_app(deps: Dependencias, rutas: Rutas, demo: bool = False) -> FastAPI:
-    """`deps.base` no se usa: cada hilo abre la suya en `rutas.base`."""
+async def _leer_limitado(archivo: UploadFile, destino=None) -> bytes:
+    """Lee la subida por trozos y corta con 413 si pasa de LIMITE_ARCHIVO. Con `destino` (archivo
+    abierto), escribe ahí y no guarda nada en memoria."""
+    partes, total = [], 0
+    while trozo := await archivo.read(TROZO):
+        total += len(trozo)
+        if total > LIMITE_ARCHIVO:
+            raise _Error(_demasiado_grande(), 413)
+        if destino is None:
+            partes.append(trozo)
+        else:
+            destino.write(trozo)
+    return b"".join(partes)
+
+
+def _demasiado_grande() -> str:
+    return f"El archivo es demasiado grande: el máximo son {num(LIMITE_ARCHIVO / (1024 * 1024))} MB por archivo."
+
+
+def _comprobar_texto(texto: str) -> None:
+    if len(texto) > LIMITE_CARACTERES:
+        raise _Error(f"El texto es demasiado largo: el máximo son {num(LIMITE_CARACTERES)} caracteres.", 413)
+
+
+def crear_app(
+    deps: Dependencias, rutas: Rutas, demo: bool = False, puerto: int = PUERTO, hosts: set[str] | None = None,
+) -> FastAPI:
+    """`deps.base` no se usa: cada hilo abre la suya en `rutas.base`.
+    `hosts`: cabeceras Host admitidas; por defecto 127.0.0.1 y localhost en `puerto` (contra el
+    DNS rebinding). Las peticiones que cambian algo y vienen de otro origen se rechazan con 403."""
     estado = _Estado(deps, rutas, demo, deps.detector)
+    admitidos = set(hosts) if hosts is not None else {f"{HOST}:{puerto}", f"localhost:{puerto}"}
     rutas.datos.mkdir(parents=True, exist_ok=True)
     rutas.biblioteca.mkdir(parents=True, exist_ok=True)
     BaseReferencia(rutas.base).cerrar()  # crea la base vacía si no existe
@@ -169,6 +222,21 @@ def crear_app(deps: Dependencias, rutas: Rutas, demo: bool = False) -> FastAPI:
             yield base
         finally:
             base.cerrar()
+
+    @app.middleware("http")
+    async def solo_local(request: Request, siguiente):
+        host = request.headers.get("host", "")
+        if host not in admitidos:
+            return JSONResponse({"error": SOLO_LOCAL}, status_code=403)
+        if request.method not in _METODOS_SEGUROS:
+            origen = request.headers.get("origin")
+            sitio = request.headers.get("sec-fetch-site")
+            if (origen is not None and origen != f"http://{host}") or sitio in ("cross-site", "same-site"):
+                return JSONResponse({"error": SOLO_LOCAL}, status_code=403)
+            longitud = request.headers.get("content-length")
+            if longitud and longitud.isdigit() and int(longitud) > LIMITE_PETICION:
+                return JSONResponse({"error": _demasiado_grande()}, status_code=413)
+        return await siguiente(request)
 
     @app.exception_handler(_Error)
     async def _error(request: Request, e: _Error):
@@ -200,13 +268,15 @@ def crear_app(deps: Dependencias, rutas: Rutas, demo: bool = False) -> FastAPI:
 
     @app.post("/api/leer")
     async def leer(archivo: UploadFile = File(...)):
-        datos = await archivo.read()
+        datos = await _leer_limitado(archivo)
         try:
-            return {"texto": leer_archivo(archivo.filename or "", datos)}
+            texto = await run_in_threadpool(leer_archivo, archivo.filename or "", datos)
         except ValueError as e:
             raise _Error(str(e))
         except Exception:
             raise _Error("No he podido leer ese archivo: puede que esté dañado.")
+        _comprobar_texto(texto)
+        return {"texto": texto}
 
     def _nivel(nivel: str) -> str:
         if nivel not in NIVELES:
@@ -216,6 +286,7 @@ def crear_app(deps: Dependencias, rutas: Rutas, demo: bool = False) -> FastAPI:
     @app.post("/api/presupuesto")
     def presupuesto(p: PeticionPresupuesto):
         nivel = _nivel(p.nivel)
+        _comprobar_texto(p.texto)
         return vista_presupuesto(presupuestar(p.texto, deps.ajustes, nivel), nivel)
 
     def _trabajar(id_tarea: str, texto: str, modo: str, nivel: str) -> None:
@@ -242,6 +313,7 @@ def crear_app(deps: Dependencias, rutas: Rutas, demo: bool = False) -> FastAPI:
         if p.modo not in MODOS:
             raise _Error("Modo desconocido: elige «corrector» o «juez».")
         nivel = _nivel(p.nivel)
+        _comprobar_texto(p.texto)
         try:
             comprobar_longitud(p.texto)
         except TextoCorto as e:
@@ -295,7 +367,7 @@ def crear_app(deps: Dependencias, rutas: Rutas, demo: bool = False) -> FastAPI:
 
     @app.post("/api/proponer")
     async def proponer(archivos: list[UploadFile] = File(...)):
-        return [asdict(proponer_metadatos(a.filename or "", await a.read())) for a in archivos]
+        return [asdict(proponer_metadatos(a.filename or "", await _leer_limitado(a))) for a in archivos]
 
     @app.post("/api/alimentar")
     async def alimentar(
@@ -311,12 +383,19 @@ def crear_app(deps: Dependencias, rutas: Rutas, demo: bool = False) -> FastAPI:
             anio_n = int(anio.strip())
         except ValueError:
             raise _Error("El año tiene que ser un número, por ejemplo 1888.")
-        datos = await archivo.read()
         ruta = nombre_seguro(archivo.filename, rutas.biblioteca)
-        ruta.write_bytes(datos)  # la copia va a la biblioteca antes de alimentar (spec §7.5)
-        try:
+        try:  # la copia va a la biblioteca antes de alimentar (spec §7.5)
+            with open(ruta, "wb") as destino:
+                await _leer_limitado(archivo, destino)
+        except BaseException:
+            ruta.unlink(missing_ok=True)
+            raise
+        def meter() -> Libro:  # en un hilo aparte: medir un libro largo no bloquea el resto de peticiones
             with abrir_base() as base:
-                libro = base.alimentar(ruta.resolve(), autor, titulo, anio_n, capa)
+                return base.alimentar(ruta.resolve(), autor, titulo, anio_n, capa)
+
+        try:
+            libro = await run_in_threadpool(meter)
         except (LibroRechazado, ValueError) as e:
             ruta.unlink(missing_ok=True)
             raise _Error(str(e))
@@ -372,6 +451,7 @@ def app_desde_entorno(entorno: Mapping[str, str] | None = None) -> FastAPI:
         sin_clave = True
     entorno = entorno if entorno is not None else os.environ  # cargar_ajustes ya leyó el .env
     rutas = Rutas.desde_entorno(entorno)
+    puerto = int(entorno.get("DETECTAME_PUERTO", "").strip() or PUERTO)
     demo = entorno.get("DETECTAME_FALSO", "").strip() == "1"
     detector = Detector.cargar(rutas.modelo) if rutas.modelo.exists() else None
     if demo:
@@ -387,7 +467,7 @@ def app_desde_entorno(entorno: Mapping[str, str] | None = None) -> FastAPI:
         claude = None if sin_clave else anthropic.Anthropic(api_key=ajustes.clave_anthropic)
         pangram = PangramText(api_key=ajustes.clave_pangram) if ajustes.clave_pangram else None
     deps = Dependencias(pangram=pangram, claude=claude, ajustes=ajustes, base=None, rasgos=cargar_rasgos(), detector=detector)
-    return crear_app(deps, rutas, demo=demo)
+    return crear_app(deps, rutas, demo=demo, puerto=puerto)
 
 
 _app: FastAPI | None = None
@@ -406,4 +486,4 @@ def __getattr__(nombre: str):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app_desde_entorno(), host=HOST, port=PUERTO)
+    uvicorn.run(app_desde_entorno(), host=HOST, port=int(os.environ.get("DETECTAME_PUERTO", "").strip() or PUERTO))

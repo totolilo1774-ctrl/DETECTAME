@@ -9,7 +9,7 @@
 
 rasgos:
   - id: no_solo_sino
-    nombre: Estructura "no solo X, sino también Y"
+    nombre: Estructura «no solo X, sino también Y»
     descripcion: >
       Contraposición enfática que la IA usa para dar aire de profundidad:
       "no solo es útil, sino también necesario" o "no es solo X, es Y".
@@ -18,7 +18,7 @@ rasgos:
       - '\bno\s+es\s+(?:solo|sólo|simplemente|únicamente)\s+[^.!?;\n]{1,60}?,\s*(?:es|sino)\b'
 
   - id: no_se_trata_de
-    nombre: Estructura "no se trata de X, sino de Y"
+    nombre: Estructura «no se trata de X, sino de Y»
     descripcion: >
       Falsa disyuntiva para rebatir algo que nadie había afirmado:
       "no se trata de ganar, sino de aprender".
@@ -72,7 +72,7 @@ rasgos:
     patrones: []
 
   - id: cabe_destacar
-    nombre: Fórmulas de énfasis "cabe destacar"
+    nombre: Fórmulas de énfasis «cabe destacar»
     descripcion: >
       Avisos al lector de que algo es importante ("cabe destacar", "es
       importante señalar", "vale la pena mencionar") en vez de mostrarlo.
@@ -91,7 +91,7 @@ rasgos:
       - '\b(?:en\s+(?:definitiva|resumen|conclusión|síntesis|suma|pocas\s+palabras)|para\s+(?:concluir|resumir))\b'
 
   - id: en_un_mundo_donde
-    nombre: Aperturas genéricas de "en un mundo cada vez más"
+    nombre: Aperturas genéricas de «en un mundo cada vez más»
     descripcion: >
       Entradas genéricas que sitúan el tema en la época: "en un mundo cada
       vez más conectado", "en el mundo actual", "en la era digital".
@@ -101,7 +101,7 @@ rasgos:
       - '\ben\s+la\s+era\s+(?:digital|de\s+la\s+información|moderna)\b'
 
   - id: hoy_en_dia
-    nombre: Muletilla "hoy en día"
+    nombre: Muletilla «hoy en día»
     descripcion: >
       Marcador temporal vacío ("hoy en día") con el que la IA abre o enlaza
       frases sin aportar un dato concreto.
@@ -120,7 +120,7 @@ rasgos:
       - '\bdesentrañar\s+(?:los\s+)?(?:misterios|secretos|entresijos|complejidades)\b'
 
   - id: testimonio_de
-    nombre: Valoraciones tipo "es un testimonio de"
+    nombre: Valoraciones tipo «es un testimonio de»
     descripcion: >
       Valoración solemne de lo narrado como "es un testimonio de", "es un
       reflejo de" o "es un símbolo de", que resume el sentido en lugar de
@@ -129,7 +129,7 @@ rasgos:
       - '\b(?:es|son|fue|fueron|sigue\s+siendo|como)\s+(?:un|el)\s+(?:claro|vivo|elocuente|poderoso|fiel|perfecto)\s+(?:testimonio|reflejo)\s+de\b|\b(?:es|fue|como)\s+un\s+testimonio\s+de\b'
 
   - id: papel_crucial
-    nombre: "Juega un papel crucial"
+    nombre: «Juega un papel crucial»
     descripcion: >
       Calco del inglés "plays a crucial role": "juega un papel crucial",
       "desempeña un papel fundamental". Aparece mucho en texto generado.
@@ -154,7 +154,7 @@ rasgos:
       - ',\s+(?:destacando|resaltando|subrayando|reflejando|evidenciando|consolidando|fomentando|promoviendo|garantizando|impulsando|poniendo\s+de\s+manifiesto)\s+(?:así\s+)?(?:la|el|los|las|su|sus|que|una?)\b'
 
   - id: ofrece_vision
-    nombre: "Ofrece una visión..."
+    nombre: «Ofrece una visión…»
     descripcion: >
       Reseña de manual: "ofrece una visión única", "proporciona una perspectiva
       completa". Habla del texto en lugar de contar algo.
