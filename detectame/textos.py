@@ -61,6 +61,7 @@ def _leer_docx(datos: bytes) -> str:
 
 
 _BLOQUES_HTML = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "br", "section", "article", "tr"}
+_ETIQUETAS_EN_LINEA = {"a", "span", "sup", "sub", "i", "em", "b", "strong", "small"}
 _OMITIR_ETIQUETAS = {"head", "style", "script", "nav"}
 _OMITIR_TIPOS = {"footnote", "footnotes", "endnote", "endnotes", "rearnote", "rearnotes", "noteref", "toc", "doc-footnote", "doc-endnote", "doc-toc"}
 
@@ -89,7 +90,8 @@ class _ExtractorXhtml(HTMLParser):
             if nombre in ("epub:type", "role") and valor:
                 tipos.update(valor.split())
         if tag in _OMITIR_ETIQUETAS or tipos & _OMITIR_TIPOS:
-            self._cerrar()
+            if tag not in _ETIQUETAS_EN_LINEA:
+                self._cerrar()
             self._omitir, self._profundidad = tag, 1
         elif tag in _BLOQUES_HTML:
             self._cerrar()

@@ -126,3 +126,16 @@ def test_epub_sin_notas_ni_indice(epub_minimo):
 def test_epub_corrupto():
     with pytest.raises(ValueError, match="No he podido leer el EPUB"):
         leer_archivo("roto.epub", b"no es un zip")
+
+
+def test_epub_noteref_en_linea_no_parte_el_parrafo():
+    import io
+    import zipfile
+
+    cuerpo = '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><p>x<a epub:type="noteref" href="#n">1</a> y</p></body></html>'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>')
+        z.writestr("c.opf", '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
+        z.writestr("a.xhtml", cuerpo)
+    assert leer_archivo("l.epub", buf.getvalue()) == "x y"
