@@ -1,6 +1,7 @@
 """Envoltorio del SDK de Pangram: segunda opinión opcional sobre un texto."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 
 import requests
 from pangram import PangramRequestError, PangramText
@@ -35,6 +36,112 @@ class PangramNoDisponible(Exception):
     """Pangram no ha podido analizar el texto (sin saldo, sin red, clave errónea...)."""
 
 
+_COMILLAS = {c: '"' for c in "«»“”„‟"} | {c: "'" for c in "‘’‚‛"}
+
+
+def _normalizar(original: str) -> tuple[str, list[int]]:
+    """Aplica al original las normalizaciones habituales de Pangram, anotando de dónde sale cada carácter."""
+    salida: list[str] = []
+    origen: list[int] = []
+    previo = ""
+    for i, c in enumerate(original):
+        c = _COMILLAS.get(c, c)
+        if c in " \n" and previo == c:
+            continue  # los espacios y saltos de línea repetidos se colapsan
+        salida.append(c)
+        origen.append(i)
+        previo = c
+    return "".join(salida), origen
+
+
+_ANCLA = 8  # caracteres que deben coincidir para dar por recuperado el alineamiento
+_DESVIO_MAXIMO = 300  # mayor desfase que se busca antes de recurrir a SequenceMatcher
+
+
+def _alinear(a: str, b: str) -> list[tuple[int, int, int]]:
+    """Bloques coincidentes (i, j, tamaño) entre dos textos casi idénticos, en tiempo lineal.
+
+    Recorre ambos a la vez y, ante una diferencia, busca el menor desfase (sustitución, borrado o inserción)
+    tras el cual vuelven a coincidir ANCLA caracteres. Si no lo encuentra, delega el resto en SequenceMatcher.
+    """
+    n, m = len(a), len(b)
+    bloques: list[tuple[int, int, int]] = []
+    i = j = 0
+    while i < n and j < m:
+        k = 0
+        while i + k < n and j + k < m and a[i + k] == b[j + k]:
+            k += 1
+        if k:
+            bloques.append((i, j, k))
+            i, j = i + k, j + k
+            continue
+        for d in range(1, _DESVIO_MAXIMO + 1):
+            hallado = next(
+                (
+                    (ii, jj)
+                    for ii, jj in ((i + d, j + d), (i + d, j), (i, j + d))
+                    if ii < n and jj < m and a[ii:ii + _ANCLA] == b[jj:jj + _ANCLA]
+                    and len(a[ii:ii + _ANCLA]) == len(b[jj:jj + _ANCLA])
+                ),
+                None,
+            )
+            if hallado:
+                i, j = hallado
+                break
+        else:
+            for x, y, tam in SequenceMatcher(None, a[i:], b[j:], autojunk=False).get_matching_blocks():
+                if tam:
+                    bloques.append((i + x, j + y, tam))
+            return bloques
+    return bloques
+
+
+def recolocar(original: str, devuelto: str, ventanas: list[VentanaPangram]) -> list[VentanaPangram]:
+    """Traslada las ventanas, medidas sobre el texto que devuelve Pangram (normalizado), al texto original.
+
+    Primero aplica al original las normalizaciones conocidas (comillas, espacios y saltos repetidos) con un
+    mapa de índices; lo que aún difiera se alinea con _alinear. Cada extremo se lleva al carácter coincidente más cercano
+    hacia dentro de la ventana, de modo que el tramo resultante nunca incluye texto vecino ajeno.
+    """
+    if original == devuelto or not ventanas:
+        return [replace(v) for v in ventanas]
+    n, m = len(devuelto), len(original)
+    # siguiente[i]: posición en el original del primer carácter coincidente con índice devuelto >= i.
+    # anterior[i]: posición en el original (+1) del último carácter coincidente con índice devuelto < i.
+    normalizado, origen = _normalizar(original)
+    if normalizado == devuelto:
+        bloques = [(0, 0, n)]
+    else:
+        bloques = _alinear(devuelto, normalizado)
+    siguiente = [m] * (n + 1)
+    anterior = [0] * (n + 1)
+    emparejado = [False] * n
+    for a, b, tam in bloques:
+        for k in range(tam):
+            emparejado[a + k] = True
+            siguiente[a + k] = origen[b + k]
+            anterior[a + k + 1] = origen[b + k] + 1
+    for i in range(n - 1, -1, -1):
+        if not emparejado[i]:
+            siguiente[i] = siguiente[i + 1]
+    for i in range(1, n + 1):
+        if not emparejado[i - 1]:
+            anterior[i] = anterior[i - 1]
+    resultado = []
+    for v in ventanas:
+        ini = min(max(v.inicio, 0), n)
+        fin = min(max(v.fin, 0), n)
+        a, b = siguiente[ini], anterior[fin]
+        if b < a:
+            b = a
+        while a < b and original[a].isspace():
+            a += 1
+        while b > a and original[b - 1].isspace():
+            b -= 1
+        resultado.append(replace(v, inicio=a, fin=b))
+    return resultado
+
+
 def analizar_con_pangram(texto: str, cliente: PangramText) -> ResultadoPangram:
     try:
         r = cliente.predict(texto, model="default")
@@ -50,6 +157,7 @@ def analizar_con_pangram(texto: str, cliente: PangramText) -> ResultadoPangram:
         )
         for v in r.get("windows", [])
     ]
+    ventanas = recolocar(texto, r["text"], ventanas)
     return ResultadoPangram(
         fraccion_ia=r["fraction_ai"],
         fraccion_asistida=r["fraction_ai_assisted"],

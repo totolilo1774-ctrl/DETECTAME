@@ -52,8 +52,8 @@ def test_error_del_sdk_se_convierte(error):
 
 def test_respuesta_se_mapea():
     cliente = Mock(predict=Mock(return_value=RESPUESTA_EJEMPLO))
-    r = analizar_con_pangram("x", cliente)
-    cliente.predict.assert_called_once_with("x", model="default")
+    r = analizar_con_pangram(RESPUESTA_EJEMPLO["text"], cliente)
+    cliente.predict.assert_called_once_with(RESPUESTA_EJEMPLO["text"], model="default")
     assert r.fraccion_ia == 0.8 and r.fraccion_humana == 0.1 and r.prediccion == "AI"
     assert r.texto_devuelto == RESPUESTA_EJEMPLO["text"]
     assert len(r.ventanas) == 2
@@ -117,3 +117,14 @@ def test_generar_textos_ia_con_cliente_falso(tmp_path, monkeypatch, capsys):
     kw = cliente.beta.messages.create.call_args.kwargs
     assert kw["fallbacks"] == "default" and "thinking" not in kw
     assert "3 fuentes" in capsys.readouterr().out
+
+
+def test_analizar_recoloca_ventanas_sobre_el_original():
+    original = "Dijo «basta»  y se fue."
+    devuelto = 'Dijo "basta" y se fue.'
+    respuesta = dict(RESPUESTA_EJEMPLO, text=devuelto, windows=[
+        {"text": "y se fue.", "label": "AI", "ai_assistance_score": 0.9, "confidence": "High",
+         "start_index": devuelto.index("y se"), "end_index": len(devuelto), "word_count": 3, "token_length": 3}])
+    r = analizar_con_pangram(original, Mock(predict=Mock(return_value=respuesta)))
+    v = r.ventanas[0]
+    assert original[v.inicio:v.fin] == "y se fue."
