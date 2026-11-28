@@ -164,3 +164,74 @@ def test_percentil_cache_y_refresco(base_con_dos_capas, tmp_path):
     b.quitar(libro.id)
     assert b.percentil("longitud_media_frase", 10.0, capa="propia") is None
     assert b.percentil("longitud_media_frase", 10.0) == p1
+
+
+def contar_en_tabla(base, rasgo_id):
+    con = sqlite3.connect(base.ruta)
+    return con.execute(
+        "select coalesce(sum(apariciones), 0) from parrafos_rasgos where rasgo_id = ?", (rasgo_id,)
+    ).fetchone()[0]
+
+
+def test_rasgos_por_parrafo_suman_lo_del_libro(base, libro_con_rasgos):
+    l = base.alimentar(libro_con_rasgos, "X", "Y", 1990, "moderna")
+    X, y, libros, capas = base.filas_entrenamiento()
+    total_libro = base.frecuencia("no_solo_sino", "moderna")[0]
+    assert total_libro > 0
+    assert total_libro == contar_en_tabla(base, "no_solo_sino")
+    assert set(y) == {0} and set(libros) == {l.id} and set(capas) == {"moderna"}
+    assert any(f["rasgo:no_solo_sino"] > 0 for f in X)
+
+
+def test_filas_comparten_claves(base, libro_con_rasgos):
+    base.alimentar(libro_con_rasgos, "X", "Y", 1990, "moderna")
+    X, y, libros, capas = base.filas_entrenamiento()
+    esperadas = set(METRICAS) | {f"rasgo:{r.id}" for r in cargar_rasgos()}
+    assert len(X) == len(y) == len(libros) == len(capas) > 0
+    assert all(set(f) == esperadas for f in X)
+
+
+def test_control_etiqueta_uno_y_fuentes(base, libro_txt, otro_txt):
+    base.alimentar(libro_txt, "ChatGPT", "c1", 2025, "ia_control")
+    base.alimentar(otro_txt, "Gemini", "c2", 2025, "ia_control")
+    assert base.fuentes_control() == {"ChatGPT", "Gemini"}
+    assert set(base.filas_entrenamiento()[1]) == {1}
+
+
+def test_migracion_de_base_antigua(base_formato_tarea7):
+    b = BaseReferencia(base_formato_tarea7)
+    assert "Recalcular" in " ".join(b.avisos_apertura)
+    assert BaseReferencia(base_formato_tarea7).avisos_apertura == []
+
+
+def test_base_nueva_sin_avisos(base):
+    assert base.avisos_apertura == []
+
+
+def test_quitar_borra_rasgos_por_parrafo(base, libro_con_rasgos):
+    l = base.alimentar(libro_con_rasgos, "X", "Y", 1990, "moderna")
+    assert contar_en_tabla(base, "no_solo_sino") > 0
+    base.quitar(l.id)
+    con = sqlite3.connect(base.ruta)
+    assert con.execute("select count(*) from parrafos_rasgos").fetchone()[0] == 0
+
+
+def test_recalcular_rellena_rasgos_por_parrafo(base, libro_con_rasgos):
+    base.alimentar(libro_con_rasgos, "X", "Y", 1990, "moderna")
+    antes = contar_en_tabla(base, "no_solo_sino")
+    con = sqlite3.connect(base.ruta)
+    con.execute("delete from parrafos_rasgos")
+    con.commit()
+    con.close()
+    base.recalcular()
+    assert contar_en_tabla(base, "no_solo_sino") == antes
+
+
+def test_alimentacion_atomica_tambien_en_rasgos_por_parrafo(base, libro_con_rasgos, monkeypatch):
+    import detectame.referencia as r
+
+    monkeypatch.setattr(r, "buscar_rasgos", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        base.alimentar(libro_con_rasgos, "G", "M", 1888, "clasicos")
+    con = sqlite3.connect(base.ruta)
+    assert con.execute("select count(*) from parrafos_rasgos").fetchone()[0] == 0

@@ -168,3 +168,58 @@ def base_con_dos_capas(base, tmp_path):
         ruta.write_text(texto_de_prueba(semilla, parrafos=30), encoding="utf-8")
         base.alimentar(ruta, f"Autor{semilla}", f"Titulo{semilla}", anio, capa)
     return base
+
+
+@pytest.fixture
+def otro_txt(tmp_path):
+    ruta = tmp_path / "otro.txt"
+    ruta.write_text(texto_de_prueba(7, parrafos=15), encoding="utf-8")
+    return ruta
+
+
+@pytest.fixture
+def libro_con_rasgos(tmp_path):
+    ruta = tmp_path / "rasgos.txt"
+    partes = []
+    for i in range(6):
+        extra = " No solo llovía, sino que además hacía frío." if i % 2 == 0 else ""
+        partes.append(texto_de_prueba(20 + i, parrafos=2) + extra)
+    ruta.write_text("\n\n".join(partes), encoding="utf-8")
+    return ruta
+
+
+@pytest.fixture
+def base_formato_tarea7(tmp_path):
+    """Base con el esquema de la Tarea 7 (sin la tabla parrafos_rasgos)."""
+    import sqlite3
+
+    from detectame.metricas import METRICAS
+
+    ruta = tmp_path / "antigua" / "base.sqlite"
+    ruta.parent.mkdir()
+    columnas = ", ".join(f"{m} REAL NOT NULL" for m in METRICAS)
+    con = sqlite3.connect(ruta)
+    con.executescript(
+        f"""
+        CREATE TABLE meta (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+        CREATE TABLE libros (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            autor TEXT NOT NULL, titulo TEXT NOT NULL, anio INTEGER NOT NULL,
+            capa TEXT NOT NULL, ruta TEXT NOT NULL, palabras INTEGER NOT NULL,
+            huella TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE parrafos (
+            libro_id INTEGER NOT NULL REFERENCES libros(id) ON DELETE CASCADE,
+            palabras INTEGER NOT NULL, {columnas}
+        );
+        CREATE TABLE rasgos (
+            libro_id INTEGER NOT NULL REFERENCES libros(id) ON DELETE CASCADE,
+            rasgo_id TEXT NOT NULL, apariciones INTEGER NOT NULL,
+            PRIMARY KEY (libro_id, rasgo_id)
+        );
+        INSERT INTO meta VALUES ('min_palabras', '40');
+        """
+    )
+    con.commit()
+    con.close()
+    return ruta

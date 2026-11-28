@@ -67,6 +67,13 @@ class BaseReferencia:
         self._con.execute("PRAGMA foreign_keys = ON")
         self._cache: dict[tuple[str, tuple[str, ...]], list[float]] = {}
         columnas = ", ".join(f"{m} REAL NOT NULL" for m in METRICAS)
+        existia = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'libros'").fetchone() is not None
+        tenia_tabla = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'parrafos_rasgos'").fetchone()
+        self.avisos_apertura: list[str] = []
+        if existia and not tenia_tabla:
+            self.avisos_apertura.append(
+                "La base se creó con una versión anterior: pulsa «Recalcular» para completar los datos de entrenamiento."
+            )
         with self._con:
             self._con.executescript(
                 f"""
@@ -87,6 +94,13 @@ class BaseReferencia:
                     rasgo_id TEXT NOT NULL, apariciones INTEGER NOT NULL,
                     PRIMARY KEY (libro_id, rasgo_id)
                 );
+                CREATE TABLE IF NOT EXISTS parrafos_rasgos (
+                    libro_id INTEGER NOT NULL REFERENCES libros(id) ON DELETE CASCADE,
+                    parrafo_id INTEGER NOT NULL,  -- rowid de la fila de parrafos
+                    rasgo_id TEXT NOT NULL, apariciones INTEGER NOT NULL,
+                    PRIMARY KEY (parrafo_id, rasgo_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_parrafos_rasgos_libro ON parrafos_rasgos(libro_id);
                 """
             )
             self._con.execute(
@@ -97,19 +111,35 @@ class BaseReferencia:
     # --- alimentar -----------------------------------------------------------
 
     def _guardar_cifras(self, libro_id: int, texto: str) -> None:
+        ids, inicios, fines = [], [], []
         for m in calcular_metricas(texto, MIN_PALABRAS_PARRAFO):
-            self._con.execute(
+            cur = self._con.execute(
                 f"INSERT INTO parrafos (libro_id, palabras, {', '.join(METRICAS)}) "
                 f"VALUES (?, ?, {', '.join('?' * len(METRICAS))})",
                 (libro_id, m.palabras, *(m.valores[k] for k in METRICAS)),
             )
+            ids.append(cur.lastrowid)
+            inicios.append(m.tramo.inicio)
+            fines.append(m.tramo.fin)
         rasgos = cargar_rasgos()
         cuentas = {r.id: 0 for r in rasgos}
+        por_grupo: dict[tuple[int, str], int] = {}
         for c in buscar_rasgos(texto, rasgos):
             cuentas[c.rasgo_id] += 1
+            if ids:
+                # Grupo que contiene el inicio; si cae entre grupos, el siguiente (o el último).
+                i = bisect.bisect_right(inicios, c.tramo.inicio) - 1
+                if i < 0 or c.tramo.inicio >= fines[i]:
+                    i = min(i + 1, len(ids) - 1)
+                clave = (ids[i], c.rasgo_id)
+                por_grupo[clave] = por_grupo.get(clave, 0) + 1
         self._con.executemany(
             "INSERT INTO rasgos (libro_id, rasgo_id, apariciones) VALUES (?, ?, ?)",
             [(libro_id, rid, n) for rid, n in cuentas.items()],
+        )
+        self._con.executemany(
+            "INSERT INTO parrafos_rasgos (libro_id, parrafo_id, rasgo_id, apariciones) VALUES (?, ?, ?, ?)",
+            [(libro_id, pid, rid, n) for (pid, rid), n in por_grupo.items()],
         )
 
     def alimentar(self, ruta_archivo: Path, autor: str, titulo: str, anio: int, capa: str) -> Libro:
@@ -161,6 +191,7 @@ class BaseReferencia:
             with self._con:
                 self._con.execute("DELETE FROM parrafos WHERE libro_id = ?", (libro.id,))
                 self._con.execute("DELETE FROM rasgos WHERE libro_id = ?", (libro.id,))
+                self._con.execute("DELETE FROM parrafos_rasgos WHERE libro_id = ?", (libro.id,))
                 self._con.execute(
                     "UPDATE libros SET palabras = ?, huella = ? WHERE id = ?",
                     (contar_palabras(texto), _huella(texto), libro.id),
@@ -221,6 +252,34 @@ class BaseReferencia:
             (rasgo_id, *capas),
         ).fetchone()[0]
         return apariciones, self.palabras(capas)
+
+    # --- entrenamiento -------------------------------------------------------
+
+    def fuentes_control(self) -> set[str]:
+        filas = self._con.execute("SELECT DISTINCT autor FROM libros WHERE capa = ?", (CAPA_CONTROL,))
+        return {f[0] for f in filas}
+
+    def filas_entrenamiento(self) -> tuple[list[dict[str, float]], list[int], list[int], list[str]]:
+        """Una fila por grupo de párrafos: métricas + frecuencia por 1.000 palabras de cada rasgo."""
+        ids_rasgos = [r.id for r in cargar_rasgos()]
+        cuentas: dict[int, dict[str, int]] = {}
+        for pid, rid, n in self._con.execute("SELECT parrafo_id, rasgo_id, apariciones FROM parrafos_rasgos"):
+            cuentas.setdefault(pid, {})[rid] = n
+        X, y, libros, capas = [], [], [], []
+        consulta = (
+            f"SELECT p.rowid, p.libro_id, p.palabras, l.capa, {', '.join('p.' + m for m in METRICAS)} "
+            "FROM parrafos p JOIN libros l ON l.id = p.libro_id ORDER BY p.libro_id, p.rowid"
+        )
+        for pid, libro_id, palabras, capa, *valores in self._con.execute(consulta):
+            fila = dict(zip(METRICAS, valores))
+            propias = cuentas.get(pid, {})
+            for rid in ids_rasgos:
+                fila[f"rasgo:{rid}"] = 1000.0 * propias.get(rid, 0) / palabras if palabras else 0.0
+            X.append(fila)
+            y.append(1 if capa == CAPA_CONTROL else 0)
+            libros.append(libro_id)
+            capas.append(capa)
+        return X, y, libros, capas
 
 
 # --- Propuesta de metadatos ---------------------------------------------------
