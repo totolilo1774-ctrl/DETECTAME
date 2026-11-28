@@ -5,9 +5,9 @@ cualquier cifra que se cite después tiene que aparecer en una de ellas.
 """
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
+from detectame.formato import num as _num, pct as _pct
 from detectame.metricas import METRICAS, Coincidencia, MetricasParrafo, Rasgo
 from detectame.referencia import CAPA_CONTROL, CAPAS_HUMANAS, PALABRAS_MINIMAS, BaseReferencia
 from detectame.textos import Tramo
@@ -62,30 +62,6 @@ class Evidencia:
     frecuencia_base: float | None
     parecido_control: bool | None
     texto: str
-
-
-def _redondear(x: float, decimales: int) -> Decimal:
-    return Decimal(repr(x)).quantize(Decimal(1).scaleb(-decimales), rounding=ROUND_HALF_UP)
-
-
-def _num(x: float, decimales: int = 0) -> str:
-    """Formato español (RAE): coma decimal; punto de millar solo desde cinco cifras enteras."""
-    d = _redondear(x, decimales)
-    entero, _, frac = f"{abs(d):f}".partition(".")
-    if len(entero) >= 5:
-        entero = f"{int(entero):,}".replace(",", ".")
-    return ("-" if d < 0 else "") + entero + (f",{frac}" if frac else "")
-
-
-def _pct(p: float) -> str:
-    """Porcentaje con «%»: entero; con un decimal si es menor que 1; «menos del 0,1 %» si es casi cero."""
-    if p == 0:
-        return "0 %"
-    if p < 0.1:
-        return "menos del 0,1 %"
-    if p < 1 and _redondear(p, 1) < 1:
-        return f"{_num(p, 1)} %"
-    return f"{_num(p)} %"
 
 
 def _cabeza_metrica(raro: float) -> str:

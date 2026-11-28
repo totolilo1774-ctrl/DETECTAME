@@ -1,0 +1,336 @@
+import json
+import random
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from sklearn.model_selection import GroupKFold
+
+from detectame import detector as det
+from detectame.detector import (
+    Contribucion,
+    Detector,
+    Medicion,
+    Prediccion,
+    entrenar,
+    puede_entrenar,
+)
+from detectame.metricas import METRICAS, Coincidencia, MetricasParrafo, cargar_rasgos
+from detectame.textos import Tramo
+
+# --- fixtures: bases construidas por SQL, sin pasar por texto ---------------------------
+
+
+def _libro(base, autor, capa, palabras, n_parrafos=0, humano=True, rng=None, anio=1900):
+    """Inserta un libro y, si n_parrafos > 0, sus grupos de párrafos con cifras sintéticas."""
+    con = base._con
+    rng = rng or random.Random(1)
+    with con:
+        cur = con.execute(
+            "INSERT INTO libros (autor, titulo, anio, capa, ruta, palabras, huella) VALUES (?,?,?,?,?,?,?)",
+            (autor, f"t{autor}{capa}{palabras}{rng.random()}", anio, capa, "x", palabras, f"h{autor}{capa}{rng.random()}"),
+        )
+        lid = cur.lastrowid
+        for _ in range(n_parrafos):
+            if humano:
+                v = {
+                    "variacion_frases": max(0.05, rng.gauss(0.7, 0.2)),
+                    "riqueza_lexica": rng.gauss(0.8, 0.05),
+                    "inicios_repetidos": max(0.0, rng.gauss(0.1, 0.08)),
+                    "longitud_media_frase": max(4.0, rng.gauss(15, 6)),
+                }
+            else:
+                v = {
+                    "variacion_frases": max(0.05, rng.gauss(0.25, 0.05)),
+                    "riqueza_lexica": rng.gauss(0.65, 0.04),
+                    "inicios_repetidos": max(0.0, rng.gauss(0.4, 0.08)),
+                    "longitud_media_frase": rng.gauss(20, 1.5),
+                }
+            pid = con.execute(
+                f"INSERT INTO parrafos (libro_id, palabras, {', '.join(METRICAS)}) VALUES (?, 50, ?, ?, ?, ?)",
+                (lid, *(v[m] for m in METRICAS)),
+            ).lastrowid
+            n = rng.randint(1, 3) if not humano else (1 if rng.random() < 0.03 else 0)
+            if n:
+                con.execute(
+                    "INSERT INTO parrafos_rasgos (libro_id, parrafo_id, rasgo_id, apariciones) VALUES (?,?,?,?)",
+                    (lid, pid, "cabe_destacar", n),
+                )
+    base._cache.clear()
+
+
+@pytest.fixture
+def base_pequena(base):
+    _libro(base, "Ana", "clasicos", 50_000)
+    return base
+
+
+@pytest.fixture
+def base_grande_dos_fuentes(base):
+    _libro(base, "Ana", "clasicos", 120_000)
+    _libro(base, "Beto", "moderna", 120_000)
+    _libro(base, "ChatGPT", "ia_control", 20_000, humano=False)
+    _libro(base, "Gemini", "ia_control", 20_000, humano=False)
+    return base
+
+
+@pytest.fixture
+def base_sintetica(base):
+    rng = random.Random(7)
+    for i, capa in enumerate(["clasicos", "clasicos", "moderna", "moderna", "propia", "propia"]):
+        _libro(base, f"H{i}", capa, 34_000, 40, True, rng, anio=1900 if capa == "clasicos" else 2010)
+    for fuente in ("ChatGPT", "Gemini", "Claude"):
+        _libro(base, fuente, "ia_control", 10_000, 40, False, rng, anio=2024)
+    return base  # 204.000 palabras humanas, 30.000 de control
+
+
+@pytest.fixture
+def detector_entrenado(base_sintetica, tmp_path):
+    entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    return Detector.cargar(tmp_path / "modelo.joblib")
+
+
+@pytest.fixture
+def libro_extra(tmp_path):
+    rng = random.Random(3)
+    vocab = [f"palabra{i}" for i in range(400)]
+    parrafos = [" ".join(rng.choice(vocab) for _ in range(60)) + "." for _ in range(600)]  # 36.000 palabras
+    ruta = tmp_path / "extra.txt"
+    ruta.write_text("\n\n".join(parrafos), encoding="utf-8")
+    return ruta
+
+
+@pytest.fixture
+def espiar_particiones(monkeypatch):
+    def espiar(mp):
+        vistos = SimpleNamespace(libros_por_particion=[])
+
+        class Espia(GroupKFold):
+            def split(self, X, y=None, groups=None):
+                g = np.asarray(groups)
+                for tr, te in super().split(X, y, groups):
+                    vistos.libros_por_particion.append((set(g[tr]), set(g[te])))
+                    yield tr, te
+
+        mp.setattr(det, "GroupKFold", Espia)
+        return vistos
+
+    return lambda mp=monkeypatch: espiar(mp)
+
+
+def _grupo(valores, inicio=0, palabras=50):
+    return MetricasParrafo(Tramo(inicio, inicio + 100, "x" * 100), palabras, dict(valores))
+
+
+def metricas_uniformes():
+    return [_grupo({"variacion_frases": 0.2, "riqueza_lexica": 0.64, "inicios_repetidos": 0.45, "longitud_media_frase": 20.0})]
+
+
+# --- puede_entrenar -------------------------------------------------------------------
+
+
+def test_no_entrena_sin_datos(base_pequena):
+    ok, motivo = puede_entrenar(base_pequena)
+    assert not ok and "palabras" in motivo
+    assert "150.000" in motivo  # faltan 150.000 palabras humanas
+
+
+def test_motivo_de_control_con_formato_espanol(base):
+    _libro(base, "Ana", "clasicos", 250_000)
+    _libro(base, "ChatGPT", "ia_control", 18_000, humano=False)
+    ok, motivo = puede_entrenar(base)
+    assert not ok and motivo == "Faltan 12.000 palabras de IA de control."
+
+
+def test_exige_tres_fuentes(base_grande_dos_fuentes):
+    ok, motivo = puede_entrenar(base_grande_dos_fuentes)
+    assert not ok and "3 IA distintas" in motivo
+    assert motivo == "Hacen falta textos de al menos 3 IA distintas; hay 2."
+
+
+def test_exige_dos_libros_por_clase(base):
+    _libro(base, "Ana", "clasicos", 250_000)
+    for f in ("ChatGPT", "Gemini", "Claude"):
+        _libro(base, f, "ia_control", 12_000, humano=False)
+    ok, motivo = puede_entrenar(base)
+    assert not ok and "al menos 2 libros humanos" in motivo and "hay 1" in motivo
+
+
+def test_aviso_de_apertura_impide_entrenar(base_sintetica):
+    base_sintetica.avisos_apertura.append("Pulsa «Recalcular».")
+    ok, motivo = puede_entrenar(base_sintetica)
+    assert not ok and "Recalcular" in motivo
+
+
+def test_base_sintetica_puede_entrenar(base_sintetica):
+    assert puede_entrenar(base_sintetica) == (True, "")
+
+
+def test_entrenar_rechaza_si_no_puede(base_pequena, tmp_path):
+    with pytest.raises(ValueError, match="palabras"):
+        entrenar(base_pequena, tmp_path / "m.joblib")
+
+
+# --- entrenamiento y medición ------------------------------------------------------------
+
+
+def test_separa_textos_sinteticos_y_mide(base_sintetica, tmp_path):
+    m = entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    assert m.aciertos > 0.9 and 0 <= m.falsos_positivos_humanos < 0.1
+    assert m.aciertos_ia > 0.9
+    assert m.falsos_positivos_propios is not None and m.falsos_positivos_propios < 0.1
+    assert m.grupos == 9 * 40
+    assert m.palabras_base == 204_000 + 30_000
+    assert (tmp_path / "modelo.json").exists()
+    datos = json.loads((tmp_path / "modelo.json").read_text(encoding="utf-8"))
+    assert datos["palabras_base"] == 234_000
+    assert datos["features"][: len(METRICAS)] == list(METRICAS)
+    assert any(f.startswith("rasgo:") for f in datos["features"])
+    assert datos["version_sklearn"] and datos["medicion"]["fecha"] == m.fecha
+
+
+def test_sin_capa_propia_no_hay_tasa_propia(base, tmp_path):
+    rng = random.Random(2)
+    for i, capa in enumerate(["clasicos", "clasicos", "moderna", "moderna"]):
+        _libro(base, f"H{i}", capa, 51_000, 30, True, rng)
+    for f in ("ChatGPT", "Gemini", "Claude"):
+        _libro(base, f, "ia_control", 10_000, 30, False, rng)
+    m = entrenar(base, tmp_path / "m.joblib")
+    assert m.falsos_positivos_propios is None
+
+
+def test_validacion_separa_por_libro(base_sintetica, tmp_path, espiar_particiones):
+    vistos = espiar_particiones()
+    entrenar(base_sintetica, tmp_path / "m.joblib")
+    assert len(vistos.libros_por_particion) == 5
+    assert all(not (set(tr) & set(te)) for tr, te in vistos.libros_por_particion)
+
+
+def test_pesos_equilibran_capas_y_clases():
+    capas = ["clasicos"] * 6 + ["moderna"] * 2 + ["ia_control"] * 4
+    w = det._pesos_muestra(capas)
+    por_capa = {c: sum(x for x, k in zip(w, capas) if k == c) for c in set(capas)}
+    assert por_capa["clasicos"] == pytest.approx(por_capa["moderna"])
+    assert por_capa["ia_control"] == pytest.approx(por_capa["clasicos"] + por_capa["moderna"])
+    assert w.mean() == pytest.approx(1.0)
+
+
+def test_entrenamiento_determinista(base_sintetica, tmp_path):
+    a = entrenar(base_sintetica, tmp_path / "a" / "m.joblib")
+    b = entrenar(base_sintetica, tmp_path / "b" / "m.joblib")
+    assert (a.aciertos, a.falsos_positivos_humanos) == (b.aciertos, b.falsos_positivos_humanos)
+
+
+# --- predicción -----------------------------------------------------------------------------
+
+
+def test_prediccion_explica_con_porcentajes(detector_entrenado):
+    [p] = detector_entrenado.predecir(metricas_uniformes(), [], cargar_rasgos())
+    assert isinstance(p, Prediccion) and p.probabilidad_ia > 0.5
+    assert 1 <= len(p.contribuciones) <= 3
+    pesos = [c.peso for c in p.contribuciones]
+    assert all(w > 0 for w in pesos)
+    assert pesos == sorted(pesos, reverse=True)
+    assert sum(pesos) <= 100 + 1e-6
+    assert "% IA" in p.texto and "del peso viene de" in p.texto
+    assert p.tramo is not None
+
+
+def test_cabe_destacar_aparece_con_nombre_legible(detector_entrenado):
+    rasgos = cargar_rasgos()
+    coincidencias = [Coincidencia("cabe_destacar", Tramo(10 + 8 * i, 18 + 8 * i, "cabe")) for i in range(3)]
+    [p] = detector_entrenado.predecir(metricas_uniformes(), coincidencias, rasgos)
+    nombre = next(r.nombre for r in rasgos if r.id == "cabe_destacar")
+    [c] = [c for c in p.contribuciones if c.clave == "rasgo:cabe_destacar"]
+    assert c.nombre == f"«{nombre}»" and f"«{nombre}»" in p.texto
+
+
+def test_prediccion_humana_es_baja(detector_entrenado):
+    humano = _grupo({"variacion_frases": 0.9, "riqueza_lexica": 0.85, "inicios_repetidos": 0.02, "longitud_media_frase": 12.0})
+    [p] = detector_entrenado.predecir([humano], [], cargar_rasgos())
+    assert p.probabilidad_ia < 0.2
+
+
+def test_features_igual_que_en_entrenamiento(detector_entrenado, base_sintetica):
+    """Un grupo y su fila de entrenamiento dan exactamente el mismo vector."""
+    X, _, _, _ = base_sintetica.filas_entrenamiento()
+    fila = X[0]
+    g = _grupo({m: fila[m] for m in METRICAS}, palabras=50)
+    # 2 apariciones de cabe_destacar en 50 palabras -> 40 por 1.000
+    cs = [Coincidencia("cabe_destacar", Tramo(5, 10, "c")), Coincidencia("cabe_destacar", Tramo(20, 25, "c"))]
+    vec = detector_entrenado._vector([g], cs)[0]
+    nombres = detector_entrenado._features
+    assert nombres == list(X[0].keys())
+    assert vec[nombres.index("rasgo:cabe_destacar")] == pytest.approx(40.0)
+    assert vec[nombres.index("rasgo:hoy_en_dia")] == 0.0
+
+
+def test_asigna_coincidencias_al_grupo_donde_empiezan(detector_entrenado):
+    g1 = MetricasParrafo(Tramo(0, 100, ""), 50, dict.fromkeys(METRICAS, 0.5))
+    g2 = MetricasParrafo(Tramo(110, 200, ""), 50, dict.fromkeys(METRICAS, 0.5))
+    cs = [
+        Coincidencia("cabe_destacar", Tramo(95, 120, "")),  # empieza en g1
+        Coincidencia("cabe_destacar", Tramo(104, 106, "")),  # entre grupos -> siguiente (g2)
+        Coincidencia("rasgo_que_no_existe", Tramo(150, 155, "")),  # se ignora
+    ]
+    v = detector_entrenado._vector([g1, g2], cs)
+    i = detector_entrenado._features.index("rasgo:cabe_destacar")
+    assert v[0][i] == pytest.approx(20.0) and v[1][i] == pytest.approx(20.0)
+
+
+def test_sin_empuje_hacia_ia_no_hay_contribuciones(detector_entrenado):
+    humano = _grupo({"variacion_frases": 0.9, "riqueza_lexica": 0.85, "inicios_repetidos": 0.0, "longitud_media_frase": 10.0})
+    # Con todos los coeficientes a cero ningún rasgo empuja hacia la IA
+    pipe = detector_entrenado._pipe
+    clf = pipe.named_steps["clf"]
+    clf.coef_ = np.zeros_like(clf.coef_)
+    [p] = detector_entrenado.predecir([humano], [], cargar_rasgos())
+    assert p.contribuciones == []
+    assert p.texto.endswith("% IA. Ningún rasgo empuja hacia la IA en este fragmento.")
+
+
+@pytest.mark.parametrize(
+    "contribs, esperado",
+    [
+        ([("a", "la uniformidad de las frases", 40.0)], "El 40 % del peso viene de la uniformidad de las frases."),
+        (
+            [("a", "la uniformidad de las frases", 40.0), ("b", "«cabe destacar»", 25.0)],
+            "El 40 % del peso viene de la uniformidad de las frases y el 25 % de «cabe destacar».",
+        ),
+        (
+            [("a", "X", 40.0), ("b", "Y", 25.0), ("c", "Z", 15.4)],
+            "El 40 % del peso viene de X, el 25 % de Y y el 15 % de Z.",
+        ),
+    ],
+)
+def test_gramatica_de_la_frase(contribs, esperado):
+    cs = [Contribucion(*c) for c in contribs]
+    texto = det._redactar(0.87, cs)
+    assert texto == f"87 % IA. {esperado}"
+
+
+def test_nombres_legibles_de_metricas():
+    assert det.NOMBRES_METRICAS == {
+        "variacion_frases": "la uniformidad de las frases",
+        "riqueza_lexica": "la pobreza de vocabulario",
+        "inicios_repetidos": "los inicios repetidos",
+        "longitud_media_frase": "la longitud media de frase",
+    }
+
+
+# --- carga y reentreno ------------------------------------------------------------------
+
+
+def test_cargar_sin_modelo_da_none(tmp_path):
+    assert Detector.cargar(tmp_path / "no_existe.joblib") is None
+
+
+def test_cargar_conserva_la_medicion(detector_entrenado, base_sintetica, tmp_path):
+    assert isinstance(detector_entrenado.medicion, Medicion)
+    assert detector_entrenado.medicion.aciertos > 0.9
+
+
+def test_reentreno_tras_crecer(detector_entrenado, base_sintetica, libro_extra):
+    assert not detector_entrenado.necesita_reentreno(base_sintetica)
+    base_sintetica.alimentar(libro_extra, "X", "Z", 1950, "clasicos")  # +15 %
+    assert detector_entrenado.necesita_reentreno(base_sintetica)
