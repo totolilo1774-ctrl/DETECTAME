@@ -280,6 +280,7 @@ def test_rasgos_yaml_tiene_los_basicos():
   - `@dataclass class Libro: id: int; autor: str; titulo: str; anio: int; capa: str; ruta: str; palabras: int; huella: str`.
   - `class LibroRechazado(ValueError)`.
   - `class BaseReferencia:` `__init__(self, ruta: Path)` (crea el SQLite si no existe); `alimentar(self, ruta_archivo: Path, autor: str, titulo: str, anio: int, capa: str) -> Libro`; `libros(self) -> list[Libro]`; `quitar(self, libro_id: int) -> None`; `recalcular(self) -> list[str]` (devuelve avisos de archivos que ya no están); `palabras(self, capas: tuple[str, ...] = CAPAS_HUMANAS) -> int`; `percentil(self, metrica: str, valor: float, capa: str | None = None) -> float | None` (porcentaje de párrafos de la capa, o de todas las humanas si `None`, con valor ≤ `valor`; `None` si esa capa no tiene párrafos); `frecuencia(self, rasgo_id: str, capa: str | None = None) -> tuple[int, int] | None` (apariciones, palabras).
+  - `@dataclass class Propuesta: archivo: str; autor: str | None; titulo: str | None; anio: int | None; aviso: str | None`; `def proponer_metadatos(nombre_archivo: str, datos: bytes) -> Propuesta` (EPUB: `dc:creator`, `dc:title`, año de `dc:date`; si no, nombre tipo `Autor - Título (Año).ext`; si el año sale de `dc:date` y es ≥ 2022, `aviso = "La fecha del EPUB puede ser la de la edición digital; pon el año de la obra."`).
   - Esquema: tablas `libros`, `parrafos(libro_id, palabras, <una columna por métrica>)`, `rasgos(libro_id, rasgo_id, apariciones)`. **Ninguna columna guarda texto de los libros** salvo autor, título y ruta.
 
 - [ ] **Step 1: Write the failing tests**
@@ -315,6 +316,16 @@ def test_percentil_y_capas(base_con_dos_capas):
 def test_control_no_cuenta_como_humano(base, libro_txt):
     base.alimentar(libro_txt, "Claude", "Control", 2026, "ia_control")
     assert base.palabras() == 0 and base.palabras(("ia_control",)) > 0
+
+def test_propuesta_desde_nombre():
+    p = proponer_metadatos("Benito Pérez Galdós - Miau (1888).txt", b"texto")
+    assert (p.autor, p.titulo, p.anio, p.aviso) == ("Benito Pérez Galdós", "Miau", 1888, None)
+
+def test_propuesta_epub_con_fecha_de_edicion(epub_con_fecha_2015):
+    p = proponer_metadatos("miau.epub", epub_con_fecha_2015)
+    assert p.anio == 2015 and "edición digital" not in (p.aviso or "")  # 2015 < 2022: sin aviso
+    p2 = proponer_metadatos("miau.epub", epub_con_fecha(2023))
+    assert "edición digital" in p2.aviso
 
 def test_quitar_y_recalcular(base, libro_txt):
     l = base.alimentar(libro_txt, "Galdós", "Miau", 1888, "clasicos")
@@ -542,7 +553,8 @@ def test_sin_pangram_no_llama():
   - `POST /api/analizar` `{"texto", "modo"}` → `Informe` en JSON (422 con `{"error": mensaje}` para `TextoCorto` o modo inválido)
   - `POST /api/informe.pdf` `{"informe": Informe}` → `application/pdf` (se conecta en la Tarea 13)
   - `GET /api/libros` → lista de `Libro` y palabras por capa
-  - `POST /api/alimentar` (multipart `archivo`, `autor`, `titulo`, `anio`, `capa`) → `Libro` (422 con `{"error"}` si `LibroRechazado`). Antes de alimentar, guarda el archivo tal cual en la carpeta local `biblioteca/` (fuera de git), que es la ruta que recuerda la base.
+  - `POST /api/proponer` (multipart, varios `archivos`) → lista de `Propuesta` (los formatos no admitidos vuelven con `aviso = "Formato no admitido: …"`)
+  - `POST /api/alimentar` (multipart `archivo`, `autor`, `titulo`, `anio`, `capa`) → `Libro` (422 con `{"error"}` si `LibroRechazado`). La página lo llama una vez por archivo de la tabla revisada y muestra el resultado de cada uno. Antes de alimentar, guarda el archivo tal cual en la carpeta local `biblioteca/` (fuera de git), que es la ruta que recuerda la base.
   - `DELETE /api/libros/{id}` → 204 (borra también su copia de `biblioteca/`)
   - `POST /api/recalcular` → `{"avisos": [...]}`
 
@@ -571,7 +583,7 @@ def test_subir_docx(cliente, docx_ejemplo):
 ```
 
 - [ ] **Step 2: Run** `pytest tests/test_web.py -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Tres pestañas: Corrector, Juez y Alimentar. **Alimentar**: zona para soltar archivos, campos autor/título/año/capa (con una línea que explique cada capa y el corte de 2022), tabla de libros con palabras y botón «Quitar», contador de palabras por capa con aviso mientras la base no llegue a 200.000 palabras humanas, y botón «Recalcular». La pantalla de análisis:
+- [ ] **Step 3: Implement.** Tres pestañas: Corrector, Juez y Alimentar. **Alimentar**: zona para soltar archivos o **una carpeta entera con subcarpetas** (`<input type="file" webkitdirectory multiple>` y arrastrar carpeta), tabla editable con las propuestas de autor/título/año (filas con aviso resaltadas), capa elegida una vez para todo el lote, barra de progreso por archivo, campos autor/título/año/capa (con una línea que explique cada capa y el corte de 2022), tabla de libros con palabras y botón «Quitar», contador de palabras por capa con aviso mientras la base no llegue a 200.000 palabras humanas, y botón «Recalcular». La pantalla de análisis:
   ```
   [ Detectame ]                    ( Corrector | Juez )
   ┌ Texto (pegar o subir archivo) ──────────────┐  ┌ Veredicto ───────────┐
