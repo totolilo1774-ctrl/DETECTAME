@@ -212,21 +212,22 @@ def _media_ponderada(pares: list[tuple[float, int]]) -> float | None:
     return sum(v * w for v, w in pares) / total
 
 
-def _pangram_global(bloques: list[_Bloque]) -> tuple[ResultadoPangram | None, str | None]:
-    """Resultado conjunto si Pangram analizó todos los bloques; si solo algunos, la nota parcial."""
+def _pangram_global(bloques: list[_Bloque]) -> tuple[ResultadoPangram | None, str | None, tuple[int, int] | None]:
+    """Resultado conjunto sobre los bloques que Pangram analizó, con la nota y la cobertura si no fueron todos."""
     hechos = [b for b in bloques if b.pangram is not None]
     if not hechos:
-        return None, None
-    if len(hechos) < len(bloques):
-        return None, f"Pangram analizó {len(hechos)} de {len(bloques)} bloques"
-    if len(hechos) == 1:
-        return hechos[0].pangram, None
+        return None, None, None
+    parcial = len(hechos) < len(bloques)
+    nota = f"Pangram analizó {len(hechos)} de {len(bloques)} bloques" if parcial else None
+    cobertura = (len(hechos), len(bloques)) if parcial else None
+    if len(hechos) == 1 and not parcial:
+        return hechos[0].pangram, None, None
 
     def media(campo: str) -> float:
         return _media_ponderada([(getattr(b.pangram, campo), b.palabras) for b in hechos])
 
     # Sin `prediccion` conjunta: el veredicto clasifica por la cifra ponderada.
-    return ResultadoPangram(media("fraccion_ia"), media("fraccion_asistida"), media("fraccion_humana"), ""), None
+    return ResultadoPangram(media("fraccion_ia"), media("fraccion_asistida"), media("fraccion_humana"), ""), nota, cobertura
 
 
 def _lectura_global(bloques: list[_Bloque]) -> LecturaVerificada | None:
@@ -298,10 +299,11 @@ def analizar(
         _desplazar(b)
 
     predicciones = [p for b in bloques for p in b.predicciones]
-    pangram, nota_parcial = _pangram_global(bloques)
+    pangram, nota_parcial, cobertura = _pangram_global(bloques)
     lectura = _lectura_global(bloques)
     avisos = [a for b in bloques for a in b.avisos_base]
-    avisos += [b.pangram_error for b in bloques]
+    if pangram is None:  # el error de Pangram solo se avisa si no analizó ningún bloque
+        avisos += [b.pangram_error for b in bloques]
     avisos += [b.aviso_claude for b in bloques]
     if deps.detector is not None and deps.detector.necesita_reentreno(deps.base):
         avisos.append(AVISO_REENTRENO)
@@ -310,7 +312,8 @@ def analizar(
         sin_claude = AVISO_RAPIDO if nivel == "rapido" else AVISO_SIN_LECTURAS
         lectura = LecturaVerificada(lectura_global="mixto", resumen="", hallazgos=[], descartados=0)
     veredicto = componer_veredicto(
-        predicciones or None, pangram, lectura, deps.detector.medicion if deps.detector else None, nota_parcial, sin_claude=sin_claude,
+        predicciones or None, pangram, lectura, deps.detector.medicion if deps.detector else None, nota_parcial,
+        sin_claude=sin_claude, pangram_cobertura=cobertura,
     )
     return Informe(
         modo=modo,

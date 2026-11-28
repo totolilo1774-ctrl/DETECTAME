@@ -123,3 +123,22 @@ def test_sin_lectura_de_claude_no_dice_que_claude_leyo():
 def test_sin_lectura_de_claude_con_propio_no_cambia_el_veredicto():
     v = componer_veredicto([pred(0.9, 10)], None, lectura("mixto"), None, sin_claude="x")
     assert v.fuente == "propio" and v.aviso is None and v.lectura_claude == ""
+
+
+def test_pangram_parcial_como_segunda_opinion():
+    v = componer_veredicto([pred(0.9, 10)], pangram(0.1), lectura("x"), None,
+                           nota_parcial="Pangram analizó 2 de 3 bloques", pangram_cobertura=(2, 3))
+    assert v.fuente == "propio" and v.segunda_opinion == 0.1 and v.pangram_parcial
+    assert "Pangram (sobre 2 de 3 bloques)" in v.discrepancia
+    assert v.aviso == "Pangram analizó 2 de 3 bloques."
+
+
+def test_pangram_parcial_como_fuente():
+    v = componer_veredicto(None, pangram(0.8, ""), lectura("x"), None,
+                           nota_parcial="Pangram analizó 1 de 2 bloques", pangram_cobertura=(1, 2))
+    assert v.fuente == "pangram" and v.pangram_parcial and v.categoria == "probablemente IA"
+
+
+def test_pangram_completo_no_es_parcial():
+    v = componer_veredicto([pred(0.9, 10)], pangram(0.1), lectura("x"), None)
+    assert not v.pangram_parcial and "de IA y Pangram un 10 %" in v.discrepancia

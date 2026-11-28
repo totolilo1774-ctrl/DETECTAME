@@ -86,6 +86,7 @@ class PangramFalso:
         self.llamadas += 1
         i = self.bloques.index(texto)
         if self.falla_desde is not None and i >= self.falla_desde:
+            time.sleep(0.2)  # que los bloques anteriores ya hayan arrancado: resultado determinista
             raise ValueError("sin saldo")
         f = self.fracciones[i] if self.fracciones else 0.5
         primera = texto.index(".") + 1
@@ -157,20 +158,35 @@ def test_bloques_y_posiciones_globales():
     assert inf.palabras == 360 and inf.nivel == "completo"
 
 
-def test_pangram_falla_a_mitad():
+def test_pangram_falla_a_mitad_sin_detector_manda_pangram_parcial():
     texto = parrafos(n=6, palabras=60)
-    deps = deps_falsas(texto, pangram_falla_desde_bloque=1)
+    # Falla desde el bloque 5: los 4 primeros arrancan a la vez antes de cualquier fallo (resultado determinista).
+    deps = deps_falsas(texto, pangram_falla_desde_bloque=4, fracciones=[0.9, 0.3, 0.9, 0.3])
     inf = analizar(texto, "juez", deps)
-    assert inf.veredicto.fuente == "respaldo" and "Pangram analizó 1 de 6 bloques" in inf.veredicto.aviso
-    assert len(inf.ventanas) == 1 and inf.ventanas[0].inicio == 0
-    assert deps.pangram.llamadas < 6  # deja de llamarlo tras el primer fallo
+    v = inf.veredicto
+    assert v.fuente == "pangram" and v.pangram_parcial
+    assert v.porcentaje_ia == pytest.approx(0.6)  # bloques de 60 palabras cada uno
+    assert "Pangram analizó 4 de 6 bloques" in v.aviso
+    assert len(inf.ventanas) == 4 and inf.ventanas[0].inicio == 0
+    assert not any("Pangram no está disponible" in a for a in inf.avisos)
 
 
-def test_pangram_falla_en_todos():
-    texto = parrafos(n=2, palabras=60)
-    inf = analizar(texto, "juez", deps_falsas(texto, pangram_falla_desde_bloque=0))
-    assert inf.veredicto.fuente == "respaldo" and inf.ventanas == []
+def test_pangram_falla_a_mitad_con_detector_es_segunda_opinion_parcial():
+    texto = parrafos(n=6, palabras=60)
+    deps = deps_falsas(texto, pangram_falla_desde_bloque=4, fracciones=[0.1] * 4, detector=DetectorFalso(0.9))
+    v = analizar(texto, "juez", deps).veredicto
+    assert v.fuente == "propio" and v.segunda_opinion == pytest.approx(0.1) and v.pangram_parcial
+    assert "Pangram (sobre 4 de 6 bloques)" in v.discrepancia
+    assert "Pangram analizó 4 de 6 bloques" in v.aviso
+
+
+def test_pangram_falla_en_todos_y_deja_de_llamarlo():
+    texto = parrafos(n=6, palabras=60)
+    deps = deps_falsas(texto, pangram_falla_desde_bloque=0)
+    inf = analizar(texto, "juez", deps)
+    assert inf.veredicto.fuente == "respaldo" and inf.ventanas == [] and not inf.veredicto.pangram_parcial
     assert any("Pangram no está disponible" in a for a in inf.avisos)
+    assert deps.pangram.llamadas == 4  # los 4 primeros ya estaban en marcha; los demás no se llaman
 
 
 def test_claude_falla_en_un_bloque():

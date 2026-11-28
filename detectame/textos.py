@@ -295,32 +295,45 @@ def _trocear_parrafo(texto: str, parrafo: Tramo, max_palabras: int) -> list[Tram
 # --- Capítulos -------------------------------------------------------------
 
 _ROMANO = r"(?=[IVXLCDM])M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
-_ENCABEZADO_FUERTE = re.compile(
-    rf"(?:(?:Capítulo|CAPÍTULO)\s+(?:\d{{1,4}}|{_ROMANO})\b(?:[.:—–-]?\s*\S.{{0,80}})?\.?|{_ROMANO}\.?|\d{{1,4}}\.)"
-)
+_ROMANO_HASTA_L = r"(?=[IVXL])(?:L|XL|X{0,3}(?:IX|IV|V?I{0,3}))"
+_CAPITULO = re.compile(rf"(?:Capítulo|CAPÍTULO)\s+(?:\d{{1,4}}|{_ROMANO})\b(?:[.:—–-]?\s*\S.{{0,80}})?\.?")
+_ROMANO_SOLO = re.compile(rf"{_ROMANO_HASTA_L}\.?")
+_NUMERO_SOLO = re.compile(r"(\d{1,3})\.")
+_MAX_NUMERO_CAPITULO = 200
 _MAX_TITULO_MAYUSCULAS = 60
 _MAX_PALABRAS_TITULO = 8
+_NO_ABRE_TITULO = ("—", "–", "-", "¡", "¿", "«", '"', "“")
+_NO_CIERRA_TITULO = (".", ",", ";", "!", "?", "»", '"', "”")
 
 
 def _titulo_en_mayusculas(linea: str) -> bool:
+    """Línea corta en mayúsculas que no sea un grito ni una réplica de diálogo."""
     letras = [c for c in linea if c.isalpha()]
     return (
         len(letras) >= 3
         and len(linea) <= _MAX_TITULO_MAYUSCULAS
         and contar_palabras(linea) <= _MAX_PALABRAS_TITULO
         and all(c.isupper() for c in letras)
-        and not linea.endswith((".", ",", ";"))
+        and not linea.startswith(_NO_ABRE_TITULO)
+        and not linea.endswith(_NO_CIERRA_TITULO)
     )
+
+
+def _encabezado_fuerte(linea: str) -> bool:
+    if _CAPITULO.fullmatch(linea) or _ROMANO_SOLO.fullmatch(linea):
+        return True
+    numero = _NUMERO_SOLO.fullmatch(linea)
+    return bool(numero) and 0 < int(numero.group(1)) <= _MAX_NUMERO_CAPITULO
 
 
 def encontrar_encabezados(texto: str) -> list[Tramo]:
     """Líneas sueltas que abren capítulo: «Capítulo 3»/«CAPÍTULO III» (con o sin título detrás),
-    un número romano solo, un número con punto solo, o una línea corta en mayúsculas entre líneas en blanco."""
+    un número romano solo (hasta L), un número con punto solo (hasta 200), o una línea corta en mayúsculas entre líneas en blanco."""
     encabezados = []
     for parrafo in dividir_en_parrafos(texto):
         primera = parrafo.texto.split("\n", 1)[0].strip()
         solo = "\n" not in parrafo.texto
-        if _ENCABEZADO_FUERTE.fullmatch(primera) or (solo and _titulo_en_mayusculas(primera)):
+        if _encabezado_fuerte(primera) or (solo and _titulo_en_mayusculas(primera)):
             encabezados.append(Tramo(parrafo.inicio, parrafo.inicio + len(primera), primera))
     return encabezados
 

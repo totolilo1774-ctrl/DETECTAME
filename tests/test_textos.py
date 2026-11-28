@@ -173,3 +173,16 @@ def test_otros_encabezados_y_prologo():
 def test_no_son_encabezados():
     t = "Hola.\n\nCapítulo aparte, dijo ella.\n\nNO LO SÉ, GRITÓ ÉL MIENTRAS SE MARCHABA CORRIENDO POR LA CALLE MAYOR DEL PUEBLO.\n\nCapitulo"
     assert len(detectar_capitulos(t)) == 1
+
+
+@pytest.mark.parametrize("linea", ["¡SOCORRO!", "—¡NO, NO Y NO!", "MI", "1984.", "«BASTA»", "¿QUIÉN ANDA AHÍ?", "LI", "201."])
+def test_no_son_capitulos(linea):
+    t = f"Primera frase del texto.\n\n{linea}\n\nY la historia sigue."
+    assert len(detectar_capitulos(t)) == 1
+
+
+@pytest.mark.parametrize("linea", ["Capítulo XII", "XII", "XII.", "L", "12.", "200.", "LA PARTIDA", "CAPÍTULO CCC"])
+def test_siguen_siendo_capitulos(linea):
+    t = f"Primera frase del texto.\n\n{linea}\n\nY la historia sigue."
+    caps = detectar_capitulos(t)
+    assert len(caps) == 2 and caps[1].texto.splitlines()[0] == linea

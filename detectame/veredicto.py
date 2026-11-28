@@ -32,6 +32,7 @@ class Veredicto:
     lectura_claude: str
     segunda_opinion: float | None = None
     fiabilidad: str | None = None
+    pangram_parcial: bool = False  # la cifra de Pangram cubre solo parte de los bloques
 
 
 def _entero(p: float) -> int:
@@ -73,12 +74,12 @@ def _fiabilidad(medicion: Medicion | None) -> str | None:
     return frase + "."
 
 
-def _discrepancia(a: float, b: float) -> str | None:
+def _discrepancia(a: float, b: float, nombre_pangram: str = "Pangram") -> str | None:
     alto, bajo = 100 * UMBRAL_ALTO, 100 * UMBRAL_BAJO
     ea, eb = _entero(a), _entero(b)
     if (ea >= alto and eb <= bajo) or (ea <= bajo and eb >= alto):
         return (
-            f"El detector propio da {_articulo(pct(100 * a), 'un')} de IA y Pangram "
+            f"El detector propio da {_articulo(pct(100 * a), 'un')} de IA y {nombre_pangram} "
             f"{_articulo(pct(100 * b), 'un')}. No coinciden: mira las pruebas antes de fiarte de ninguno."
         )
     return None
@@ -91,9 +92,13 @@ def componer_veredicto(
     medicion: Medicion | None,
     nota_parcial: str | None = None,
     sin_claude: str | None = None,
+    pangram_cobertura: tuple[int, int] | None = None,
 ) -> Veredicto:
     """`sin_claude`: aviso que sustituye al del respaldo cuando Claude no ha leído el texto
-    (análisis rápido, o todas sus lecturas fallaron); entonces no se atribuye ninguna lectura a Claude."""
+    (análisis rápido, o todas sus lecturas fallaron); entonces no se atribuye ninguna lectura a Claude.
+    `pangram_cobertura`: (bloques analizados, bloques totales) cuando Pangram solo analizó una parte."""
+    parcial = pangram is not None and pangram_cobertura is not None and pangram_cobertura[0] < pangram_cobertura[1]
+    nombre_pangram = f"Pangram (sobre {pangram_cobertura[0]} de {pangram_cobertura[1]} bloques)" if parcial else "Pangram"
     aviso = None
     discrepancia = None
     segunda = None
@@ -103,7 +108,7 @@ def componer_veredicto(
         categoria = _categoria(porcentaje)
         if pangram is not None:
             segunda = pangram.fraccion_ia
-            discrepancia = _discrepancia(porcentaje, segunda)
+            discrepancia = _discrepancia(porcentaje, segunda, nombre_pangram)
     elif pangram is not None:
         fuente = "pangram"
         porcentaje = pangram.fraccion_ia
@@ -125,4 +130,5 @@ def componer_veredicto(
         lectura_claude="" if sin_claude else lectura.lectura_global,
         segunda_opinion=segunda,
         fiabilidad=_fiabilidad(medicion),
+        pangram_parcial=parcial,
     )
