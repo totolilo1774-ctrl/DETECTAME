@@ -21,6 +21,8 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
    - **Modo juez**: veredicto global, porcentaje, informe de pruebas con citas literales y razones, exportable a PDF.
 4. Respaldo sin Pangram: si no hay clave de Pangram, si falla o si se acaba el saldo, el análisis sigue con Claude y métricas propias, con un aviso visible de que la fiabilidad es menor.
 5. Funciona en español de España como idioma principal.
+6. **Explicación exacta y comprobable** (requisito central del autor): cada motivo se expresa con cifras comparadas con una base de literatura humana real («solo el 2 % de los párrafos de tu base es tan uniforme»), no con impresiones («suena a IA»).
+7. **Alimentador**: el autor puede añadir libros escritos por personas, sin límite y en cualquier momento, para ampliar esa base.
 
 ## 3. No objetivos
 
@@ -92,7 +94,32 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
 - Nota de límites: ningún detector es infalible y el informe es un indicio, no una prueba concluyente.
 - Exportación a PDF.
 
-### 7.5 Textos largos
+### 7.5 El alimentador y la base de referencia
+
+**Para qué sirve.** Medir cómo escriben las personas de verdad, para que cada explicación diga cuánto se aparta un texto de lo normal y para no tratar como indicio un giro que la literatura humana usa con naturalidad.
+
+**Tres capas** (decididas por el autor):
+1. *Clásicos* en dominio público (Galdós, Clarín, Pardo Bazán, Baroja, Valle-Inclán, Cervantes…), descargados legalmente de la Biblioteca Virtual Miguel de Cervantes o de Project Gutenberg.
+2. *Moderna*: novela publicada antes de noviembre de 2022 (lanzamiento de ChatGPT), libre de IA con garantía por fecha.
+3. *Propia*: los libros del autor.
+
+**Garantía de origen.** La aplicación pide el año de publicación de cada libro y rechaza los posteriores a 2022 en las capas «clásicos» y «moderna». Un libro de 2023 en adelante solo se admite en la capa «propia».
+
+**Qué se guarda.** Una base SQLite en el ordenador del autor (`datos/referencia.sqlite`, fuera de git) con, por libro, autor, título, año, capa y ruta del archivo original; por párrafo, las mismas métricas que se calculan al analizar (§7.1.3); y, por rasgo de `rasgos.yaml`, cuántas veces aparece y en cuántas palabras. **No se guarda el texto de los libros**: así nada protegido queda copiado en la aplicación. Si en el futuro se añade una métrica, el botón «Recalcular» vuelve a leer los archivos desde su ruta original.
+
+**Pantalla «Alimentar».** Se suelta uno o varios archivos (`.txt`, `.epub`, `.pdf`, `.docx`), se indica autor, título, año y capa, y se ve la lista de libros de la base con su número de palabras y un botón para quitarlos. Un libro repetido (mismo contenido, detectado por huella) no se cuenta dos veces.
+
+**Cómo se usa al analizar.** Para cada párrafo y cada rasgo, la explicación incluye:
+- el **percentil** de la métrica frente a la base entera y frente a cada capa («solo el 2 % de los párrafos humanos es tan uniforme; clásicos 1 %, moderna 3 %, tus libros 0 %»);
+- la **frecuencia** del rasgo en el texto frente a la base («aquí, 2 veces en 300 palabras; en la base, 1 vez cada 90.000»).
+
+Un rasgo cuya frecuencia en el texto no supera claramente la de la base (menos del triple) no se presenta como indicio. Así se protege el estilo del autor: si la novela española usa el «no solo… sino también», no cuenta contra él.
+
+**Base mínima.** Hasta que la base no reúna 200.000 palabras, las explicaciones usan solo los rasgos de manual y avisan: «Base de referencia pequeña: las comparaciones aún no son fiables.»
+
+**Contrapeso de IA.** Para saber no solo cómo es lo humano sino cómo es la máquina, la base incluye una cuarta capa interna, *IA de control*, con textos generados por Claude sobre temas y registros parecidos. Se marca aparte, nunca se mezcla con las tres capas humanas y sirve para decir «este párrafo se parece más a la capa de control que a la humana».
+
+### 7.6 Textos largos
 
 Los capítulos o novelas enteras se trocean por párrafos en bloques que respeten los límites de cada API. Los resultados se recomponen sobre el texto original. Antes de enviar, se muestra el número de palabras y una estimación de coste.
 
@@ -105,6 +132,8 @@ Los capítulos o novelas enteras se trocean por párrafos en bloques que respete
 - ~~Nota global vs. por párrafo~~: resuelto al consultar el SDK oficial (`pangram-sdk` 1.2.0). Una sola llamada a Pangram devuelve el porcentaje global **y** una lista de ventanas (`windows`) con su texto, `ai_assistance_score`, `label`, `confidence` y posiciones `start_index`/`end_index`. La nota por tramo sale gratis; no hace falta trocear para obtenerla.
 - El autor tiene cuenta en Pangram: la integración real se hace desde el principio, no con simulaciones.
 - Corpus humano para la prueba de español: la novela del autor *No quiero ir a trabajar* (PDF, 174 páginas).
+- Alimentador con tres capas: clásicos, moderna anterior a 2022 y propia. El objetivo es poder alimentarla siempre con más literatura real.
+- La clave de la aplicación es que el motivo sea claro y exacto.
 
 ## 9. Decisiones del constructor (propuestas, corregibles)
 
@@ -113,6 +142,9 @@ Los capítulos o novelas enteras se trocean por párrafos en bloques que respete
 - Arranque en Windows con un `iniciar.bat` que instala dependencias la primera vez y abre el navegador.
 - No se guarda historial de análisis en disco salvo que el autor exporte el PDF.
 - Lista de rasgos en un archivo editable para que el autor añada los que descubra.
+- La base de referencia guarda métricas y recuentos, no el texto de los libros; «Recalcular» relee desde la ruta original.
+- Corte de fecha: noviembre de 2022. Base mínima para comparar: 200.000 palabras. Un rasgo cuenta como indicio si su frecuencia supera el triple de la de la base.
+- Se admite `.epub` (formato habitual de los clásicos descargables).
 - Tests: métricas con textos de ejemplo; verificación de citas; llamadas a Pangram y Claude simuladas en los tests.
 
 ## 10. Riesgos y puntos abiertos
