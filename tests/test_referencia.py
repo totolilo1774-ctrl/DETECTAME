@@ -145,3 +145,22 @@ def test_metricas_columnas(base, libro_txt):
     con = sqlite3.connect(base.ruta)
     cols = {c[1] for c in con.execute("pragma table_info(parrafos)")}
     assert set(METRICAS) <= cols
+
+
+def test_percentil_cache_y_refresco(base_con_dos_capas, tmp_path):
+    b = base_con_dos_capas
+    p1 = b.percentil("longitud_media_frase", 10.0)
+    assert b.percentil("longitud_media_frase", 10.0) == p1  # acierto de caché
+    con = sqlite3.connect(b.ruta)
+    esperado = con.execute(
+        "select 100.0*sum(longitud_media_frase<=10.0)/count(*) from parrafos"
+    ).fetchone()[0]
+    assert p1 == pytest.approx(esperado)
+    nuevo = tmp_path / "nuevo.txt"
+    nuevo.write_text(texto_de_prueba(9, parrafos=30), encoding="utf-8")
+    assert b.percentil("longitud_media_frase", 10.0, capa="propia") is None
+    libro = b.alimentar(nuevo, "N", "Nuevo", 2023, "propia")
+    assert b.percentil("longitud_media_frase", 10.0, capa="propia") is not None
+    b.quitar(libro.id)
+    assert b.percentil("longitud_media_frase", 10.0, capa="propia") is None
+    assert b.percentil("longitud_media_frase", 10.0) == p1

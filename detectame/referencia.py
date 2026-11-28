@@ -4,6 +4,7 @@ No se guarda ningún texto de los libros, solo cifras por párrafo y recuentos d
 más autor, título y ruta del archivo.
 """
 
+import bisect
 import hashlib
 import re
 import sqlite3
@@ -64,6 +65,7 @@ class BaseReferencia:
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
         self._con = sqlite3.connect(self.ruta)
         self._con.execute("PRAGMA foreign_keys = ON")
+        self._cache: dict[tuple[str, tuple[str, ...]], list[float]] = {}
         columnas = ", ".join(f"{m} REAL NOT NULL" for m in METRICAS)
         with self._con:
             self._con.executescript(
@@ -129,6 +131,7 @@ class BaseReferencia:
                 (autor, titulo, anio, capa, str(ruta_archivo), palabras, huella),
             )
             self._guardar_cifras(cur.lastrowid, texto)
+        self._cache.clear()
         return Libro(cur.lastrowid, autor, titulo, anio, capa, str(ruta_archivo), palabras, huella)
 
     # --- gestión -------------------------------------------------------------
@@ -140,6 +143,7 @@ class BaseReferencia:
     def quitar(self, libro_id: int) -> None:
         with self._con:
             self._con.execute("DELETE FROM libros WHERE id = ?", (libro_id,))
+        self._cache.clear()
 
     def recalcular(self) -> list[str]:
         """Recalcula cifras y rasgos de cada libro desde su archivo; avisa de los que no están."""
@@ -167,6 +171,7 @@ class BaseReferencia:
                 "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('min_palabras', ?)",
                 (str(MIN_PALABRAS_PARRAFO),),
             )
+        self._cache.clear()
         return avisos
 
     # --- consultas -----------------------------------------------------------
@@ -188,12 +193,21 @@ class BaseReferencia:
         if metrica not in METRICAS:
             raise ValueError(f"Métrica desconocida: {metrica}.")
         capas = CAPAS_HUMANAS if capa is None else (capa,)
-        total, menores = self._con.execute(
-            f"SELECT COUNT(*), COALESCE(SUM(p.{metrica} <= ?), 0) FROM parrafos p "
-            f"JOIN libros l ON l.id = p.libro_id WHERE l.capa IN ({self._marcadores(capas)})",
-            (valor, *capas),
-        ).fetchone()
-        return 100.0 * menores / total if total else None
+        clave = (metrica, capas)
+        valores = self._cache.get(clave)
+        if valores is None:
+            valores = [
+                f[0]
+                for f in self._con.execute(
+                    f"SELECT p.{metrica} FROM parrafos p JOIN libros l ON l.id = p.libro_id "
+                    f"WHERE l.capa IN ({self._marcadores(capas)}) ORDER BY 1",
+                    capas,
+                )
+            ]
+            self._cache[clave] = valores
+        if not valores:
+            return None
+        return 100.0 * bisect.bisect_right(valores, valor) / len(valores)
 
     def frecuencia(self, rasgo_id: str, capa: str | None = None) -> tuple[int, int] | None:
         capas = CAPAS_HUMANAS if capa is None else (capa,)
