@@ -144,9 +144,16 @@ Decidido por el autor: además de Pangram, la aplicación entrena **su propio cl
 - Sin detector entrenado: manda Pangram si está; si no, la lectura de Claude en modo respaldo con su aviso.
 - Claude sigue explicando y sugiriendo, pero nunca fija el porcentaje.
 
-### 7.7 Textos largos
+### 7.7 Libros completos (petición del autor)
 
-Los capítulos o novelas enteras se trocean por párrafos en bloques que respeten los límites de cada API. Los resultados se recomponen sobre el texto original. Antes de enviar, se muestra el número de palabras y una estimación de coste.
+El autor sube **el libro entero de una vez** para revisarlo, no por partes. La aplicación lo trocea por dentro (bloques de 3.000 palabras como máximo, cortando en final de párrafo) solo porque así lo exigen las APIs, y recompone el resultado sobre el texto original: el autor ve un único análisis del libro.
+
+- **Trabajo en segundo plano.** Un libro de 50.000 palabras son unos 17 bloques. El análisis se lanza como tarea con barra de progreso («bloque 6 de 17») y procesa hasta 4 bloques a la vez. Si se cierra la pestaña, el análisis sigue en curso y se recupera al volver.
+- **Dos niveles de análisis**, que se eligen antes de empezar:
+  - *Rápido y gratis*: detector propio y cifras de la base. Sin Claude ni Pangram, tarda segundos.
+  - *Completo*: añade la explicación y las pistas de Claude (y Pangram si hay créditos), con el coste estimado a la vista antes de confirmar. Orientativo: un libro de 50.000 palabras cuesta en Claude menos de 1 € con el modelo por defecto.
+- **Navegar un libro.** Se detectan los capítulos (líneas tipo «Capítulo 3», «III», «3.» o títulos aislados). Hay un índice lateral con el porcentaje de IA de cada capítulo y botones «siguiente fragmento sospechoso» y «anterior». Arriba, el resumen del libro: veredicto global, capítulos más sospechosos y rasgos más frecuentes frente a la base.
+- **Informe del juez** de un libro: veredicto global, tabla por capítulos y las pruebas agrupadas por capítulo.
 
 ## 8. Decisiones tomadas por el autor
 
