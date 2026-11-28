@@ -100,12 +100,12 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
 
 **Tres capas** (decididas por el autor):
 1. *Clásicos* en dominio público (Galdós, Clarín, Pardo Bazán, Baroja, Valle-Inclán, Cervantes…), descargados legalmente de la Biblioteca Virtual Miguel de Cervantes o de Project Gutenberg.
-2. *Moderna*: novela publicada antes de noviembre de 2022 (lanzamiento de ChatGPT), libre de IA con garantía por fecha.
+2. *Moderna*: novela publicada antes de 2022 (año 2021 o anterior), libre de IA con garantía por fecha; ChatGPT apareció en noviembre de 2022.
 3. *Propia*: los libros del autor.
 
-**Garantía de origen.** La aplicación pide el año de publicación de cada libro y rechaza los posteriores a 2022 en las capas «clásicos» y «moderna». Un libro de 2023 en adelante solo se admite en la capa «propia».
+**Garantía de origen.** La aplicación pide el año de publicación de cada libro y rechaza los de 2022 en adelante en las capas «clásicos» y «moderna» (decisión del autor). Un libro de 2022 en adelante solo se admite en la capa «propia».
 
-**Qué se guarda.** Una base SQLite en el ordenador del autor (`datos/referencia.sqlite`, fuera de git) con, por libro, autor, título, año, capa y ruta del archivo original; por párrafo, las mismas métricas que se calculan al analizar (§7.1.3); y, por rasgo de `rasgos.yaml`, cuántas veces aparece y en cuántas palabras. **No se guarda el texto de los libros**: así nada protegido queda copiado en la aplicación. Si en el futuro se añade una métrica, el botón «Recalcular» vuelve a leer los archivos desde su ruta original.
+**Qué se guarda.** Una base SQLite en el ordenador del autor (`datos/referencia.sqlite`, fuera de git) con, por libro, autor, título, año, capa y ruta de su copia en la carpeta local `biblioteca/` (también fuera de git; el navegador no da la ruta original, así que la aplicación guarda allí el archivo tal cual); por párrafo, las mismas métricas que se calculan al analizar (§7.1.3); y, por rasgo de `rasgos.yaml`, cuántas veces aparece y en cuántas palabras. **No se guarda el texto de los libros**: así nada protegido queda copiado en la aplicación. Si en el futuro se añade una métrica, el botón «Recalcular» vuelve a leer los archivos de `biblioteca/`.
 
 **Pantalla «Alimentar».** Se suelta uno o varios archivos (`.txt`, `.epub`, `.pdf`, `.docx`), se indica autor, título, año y capa, y se ve la lista de libros de la base con su número de palabras y un botón para quitarlos. Un libro repetido (mismo contenido, detectado por huella) no se cuenta dos veces.
 
@@ -142,8 +142,8 @@ Los capítulos o novelas enteras se trocean por párrafos en bloques que respete
 - Arranque en Windows con un `iniciar.bat` que instala dependencias la primera vez y abre el navegador.
 - No se guarda historial de análisis en disco salvo que el autor exporte el PDF.
 - Lista de rasgos en un archivo editable para que el autor añada los que descubra.
-- La base de referencia guarda métricas y recuentos, no el texto de los libros; «Recalcular» relee desde la ruta original.
-- Corte de fecha: noviembre de 2022. Base mínima para comparar: 200.000 palabras. Un rasgo cuenta como indicio si su frecuencia supera el triple de la de la base.
+- La base de referencia guarda métricas y recuentos, no el texto de los libros; «Recalcular» relee desde `biblioteca/`.
+- Corte de fecha: anterior a 2022 (decidido por el autor). Base mínima para comparar: 200.000 palabras. Un rasgo cuenta como indicio si su frecuencia supera el triple de la de la base.
 - Se admite `.epub` (formato habitual de los clásicos descargables).
 - Tests: métricas con textos de ejemplo; verificación de citas; llamadas a Pangram y Claude simuladas en los tests.
 
