@@ -91,14 +91,21 @@ rasgos:
       - '\b(?:en\s+(?:definitiva|resumen|conclusión|síntesis|suma|pocas\s+palabras)|para\s+(?:concluir|resumir))\b'
 
   - id: en_un_mundo_donde
-    nombre: Aperturas de "en un mundo donde"
+    nombre: Aperturas genéricas de "en un mundo cada vez más"
     descripcion: >
-      Entradas genéricas que sitúan el tema en la época: "en un mundo donde",
-      "en el mundo actual", "en la era digital", "hoy en día".
+      Entradas genéricas que sitúan el tema en la época: "en un mundo cada
+      vez más conectado", "en el mundo actual", "en la era digital".
     patrones:
-      - '\ben\s+un\s+mundo\s+(?:donde|en\s+el\s+que|cada\s+vez\s+más|en\s+constante)\b'
+      - '\ben\s+un\s+mundo\s+(?:cada\s+vez\s+más|en\s+constante)\b'
       - '\ben\s+(?:el\s+mundo|la\s+sociedad|el\s+panorama|el\s+contexto)\s+actual(?:es)?\b'
       - '\ben\s+la\s+era\s+(?:digital|de\s+la\s+información|moderna)\b'
+
+  - id: hoy_en_dia
+    nombre: Muletilla "hoy en día"
+    descripcion: >
+      Marcador temporal vacío ("hoy en día") con el que la IA abre o enlaza
+      frases sin aportar un dato concreto.
+    patrones:
       - '\bhoy\s+en\s+día\b'
 
   - id: sumergirse_en
@@ -119,7 +126,7 @@ rasgos:
       reflejo de" o "es un símbolo de", que resume el sentido en lugar de
       mostrarlo.
     patrones:
-      - '\b(?:es|son|fue|fueron|sigue\s+siendo|como)\s+(?:un|el)\s+(?:claro\s+|vivo\s+|elocuente\s+|poderoso\s+)?(?:testimonio|reflejo|símbolo|ejemplo)\s+de\b'
+      - '\b(?:es|son|fue|fueron|sigue\s+siendo|como)\s+(?:un|el)\s+(?:claro|vivo|elocuente|poderoso|fiel|perfecto)\s+(?:testimonio|reflejo)\s+de\b|\b(?:es|fue|como)\s+un\s+testimonio\s+de\b'
 
   - id: papel_crucial
     nombre: "Juega un papel crucial"
@@ -127,7 +134,7 @@ rasgos:
       Calco del inglés "plays a crucial role": "juega un papel crucial",
       "desempeña un papel fundamental". Aparece mucho en texto generado.
     patrones:
-      - '\b(?:juega|jugar|jugó|juegan|desempeña|desempeñar|desempeñan)\s+un\s+papel\s+(?:crucial|fundamental|clave|esencial|vital|importante|central)\b'
+      - '\b(?:juega|jugar|jugó|juegan|desempeña|desempeñar|desempeñan)\s+un\s+papel\s+(?:crucial|fundamental|clave|esencial|vital|central)\b'
 
   - id: vocabulario_inflado
     nombre: Vocabulario inflado

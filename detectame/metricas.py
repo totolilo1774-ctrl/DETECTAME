@@ -50,13 +50,21 @@ def _compilar(patron: str) -> re.Pattern:
 
 
 def buscar_rasgos(texto: str, rasgos: list[Rasgo]) -> list[Coincidencia]:
-    """Una coincidencia por cada aparición de un patrón, ordenadas por posición."""
-    encontradas = [
-        Coincidencia(r.id, Tramo(m.start(), m.end(), m.group()))
-        for r in rasgos
-        for patron in r.patrones
-        for m in _compilar(patron).finditer(texto)
-    ]
+    """Una coincidencia por aparición de un rasgo, ordenadas por posición.
+
+    Si varios patrones del mismo rasgo se solapan, cuenta una sola vez (la que empieza antes y es más larga).
+    """
+    encontradas = []
+    for r in rasgos:
+        tramos = sorted(
+            ((m.start(), m.end()) for patron in r.patrones for m in _compilar(patron).finditer(texto)),
+            key=lambda t: (t[0], -t[1]),
+        )
+        ultimo_fin = -1
+        for ini, fin in tramos:
+            if ini >= ultimo_fin:
+                encontradas.append(Coincidencia(r.id, Tramo(ini, fin, texto[ini:fin])))
+                ultimo_fin = fin
     encontradas.sort(key=lambda c: (c.tramo.inicio, c.tramo.fin))
     return encontradas
 

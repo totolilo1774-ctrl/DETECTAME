@@ -5,6 +5,7 @@ from detectame.metricas import (
     buscar_rasgos,
     calcular_metricas,
     cargar_rasgos,
+    Rasgo,
 )
 
 
@@ -116,8 +117,12 @@ CASOS = {
         "Hizo un resumen del capítulo y llegó a la conclusión de que mentía.",
     ),
     "en_un_mundo_donde": (
-        "En un mundo donde todo cambia deprisa, hay que adaptarse.",
-        "Vivía en un pueblo donde nadie sonreía.",
+        "En un mundo cada vez más conectado, hay que adaptarse.",
+        "Vivía en un mundo donde nadie hablaba. Entró en un mundo donde nadie lo esperaba.",
+    ),
+    "hoy_en_dia": (
+        "Hoy en día todo el mundo tiene un móvil.",
+        "Hoy llovía y el día se arrastraba.",
     ),
     "sumergirse_en": (
         "Es el momento de sumergirse en la historia.",
@@ -125,11 +130,11 @@ CASOS = {
     ),
     "testimonio_de": (
         "La obra es un testimonio de la resiliencia humana.",
-        "El testigo prestó testimonio ante el juez.",
+        "El testigo prestó testimonio ante el juez. Es un ejemplo de lo que no hay que hacer. Era un símbolo.",
     ),
     "papel_crucial": (
         "La memoria juega un papel crucial en la identidad.",
-        "Hizo un papel ridículo en la fiesta.",
+        "Hizo un papel ridículo en la fiesta. Jugó un papel importante en la boda.",
     ),
     "vocabulario_inflado": (
         "Una experiencia cautivadora e inigualable.",
@@ -193,3 +198,11 @@ def test_ironia_y_enumeraciones_absurdas_no_son_rasgos():
     t = ("Llevaba un paraguas, un jamón y una opinión. Tres cosas. Absurdas. Necesarias. "
          "El lunes se negó a existir.")
     assert _ids(t) == set()
+
+
+def test_mismo_rasgo_con_patrones_solapados_cuenta_una_vez():
+    r = Rasgo("x", "X", "descripción de prueba suficientemente larga", [r"hola mundo", r"mundo cruel", r"hola"])
+    cs = buscar_rasgos("Hola mundo cruel. Otro hola.", [r])
+    assert [c.tramo.texto for c in cs] == ["Hola mundo", "hola"]
+    otro = Rasgo("y", "Y", "otra descripción de prueba suficientemente larga", [r"hola"])
+    assert len(buscar_rasgos("Hola", [r, otro])) == 2  # rasgos distintos no se fusionan
