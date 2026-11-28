@@ -69,8 +69,11 @@ class BaseReferencia:
         columnas = ", ".join(f"{m} REAL NOT NULL" for m in METRICAS)
         existia = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'libros'").fetchone() is not None
         tenia_tabla = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'parrafos_rasgos'").fetchone()
+        sin_id = existia and "id" not in {c[1] for c in self._con.execute("PRAGMA table_info(parrafos)")}
+        if sin_id:
+            self._migrar_parrafos_con_id(columnas)
         self.avisos_apertura: list[str] = []
-        if existia and not tenia_tabla:
+        if existia and (not tenia_tabla or sin_id):
             self.avisos_apertura.append(
                 "La base se creó con una versión anterior: pulsa «Recalcular» para completar los datos de entrenamiento."
             )
@@ -85,6 +88,7 @@ class BaseReferencia:
                     huella TEXT NOT NULL UNIQUE
                 );
                 CREATE TABLE IF NOT EXISTS parrafos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
                     libro_id INTEGER NOT NULL REFERENCES libros(id) ON DELETE CASCADE,
                     palabras INTEGER NOT NULL, {columnas}
                 );
@@ -96,7 +100,7 @@ class BaseReferencia:
                 );
                 CREATE TABLE IF NOT EXISTS parrafos_rasgos (
                     libro_id INTEGER NOT NULL REFERENCES libros(id) ON DELETE CASCADE,
-                    parrafo_id INTEGER NOT NULL,  -- rowid de la fila de parrafos
+                    parrafo_id INTEGER NOT NULL REFERENCES parrafos(id) ON DELETE CASCADE,
                     rasgo_id TEXT NOT NULL, apariciones INTEGER NOT NULL,
                     PRIMARY KEY (parrafo_id, rasgo_id)
                 );
@@ -108,6 +112,28 @@ class BaseReferencia:
                 (str(MIN_PALABRAS_PARRAFO),),
             )
 
+    def _migrar_parrafos_con_id(self, columnas: str) -> None:
+        """Reconstruye `parrafos` con clave `id` (VACUUM no la renumera) y vacía los rasgos por grupo."""
+        lista = ", ".join(METRICAS)
+        self._con.execute("BEGIN")
+        try:
+            self._con.execute("DROP TABLE IF EXISTS parrafos_rasgos")
+            self._con.execute(
+                "CREATE TABLE parrafos_nueva (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                f"libro_id INTEGER NOT NULL REFERENCES libros(id) ON DELETE CASCADE, palabras INTEGER NOT NULL, {columnas})"
+            )
+            self._con.execute(
+                f"INSERT INTO parrafos_nueva (libro_id, palabras, {lista}) "
+                f"SELECT libro_id, palabras, {lista} FROM parrafos ORDER BY rowid"
+            )
+            self._con.execute("DROP TABLE parrafos")
+            self._con.execute("ALTER TABLE parrafos_nueva RENAME TO parrafos")
+            self._con.execute("CREATE INDEX IF NOT EXISTS idx_parrafos_libro ON parrafos(libro_id)")
+            self._con.execute("COMMIT")
+        except BaseException:
+            self._con.execute("ROLLBACK")
+            raise
+
     # --- alimentar -----------------------------------------------------------
 
     def _guardar_cifras(self, libro_id: int, texto: str) -> None:
@@ -118,7 +144,7 @@ class BaseReferencia:
                 f"VALUES (?, ?, {', '.join('?' * len(METRICAS))})",
                 (libro_id, m.palabras, *(m.valores[k] for k in METRICAS)),
             )
-            ids.append(cur.lastrowid)
+            ids.append(cur.lastrowid)  # = parrafos.id
             inicios.append(m.tramo.inicio)
             fines.append(m.tramo.fin)
         rasgos = cargar_rasgos()
@@ -267,8 +293,8 @@ class BaseReferencia:
             cuentas.setdefault(pid, {})[rid] = n
         X, y, libros, capas = [], [], [], []
         consulta = (
-            f"SELECT p.rowid, p.libro_id, p.palabras, l.capa, {', '.join('p.' + m for m in METRICAS)} "
-            "FROM parrafos p JOIN libros l ON l.id = p.libro_id ORDER BY p.libro_id, p.rowid"
+            f"SELECT p.id, p.libro_id, p.palabras, l.capa, {', '.join('p.' + m for m in METRICAS)} "
+            "FROM parrafos p JOIN libros l ON l.id = p.libro_id ORDER BY p.libro_id, p.id"
         )
         for pid, libro_id, palabras, capa, *valores in self._con.execute(consulta):
             fila = dict(zip(METRICAS, valores))

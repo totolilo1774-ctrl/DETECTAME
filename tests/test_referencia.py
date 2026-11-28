@@ -235,3 +235,32 @@ def test_alimentacion_atomica_tambien_en_rasgos_por_parrafo(base, libro_con_rasg
         base.alimentar(libro_con_rasgos, "G", "M", 1888, "clasicos")
     con = sqlite3.connect(base.ruta)
     assert con.execute("select count(*) from parrafos_rasgos").fetchone()[0] == 0
+
+
+def test_vacuum_no_corrompe_rasgos_por_parrafo(base, libro_con_rasgos, libro_txt, otro_txt):
+    base.alimentar(libro_txt, "A", "a", 1900, "clasicos")
+    base.alimentar(otro_txt, "B", "b", 1900, "clasicos")
+    l3 = base.alimentar(libro_con_rasgos, "C", "c", 1990, "moderna")
+    base.quitar(base.libros()[0].id)
+    base.quitar(base.libros()[0].id)
+    antes = base.filas_entrenamiento()
+    assert any(f["rasgo:no_solo_sino"] > 0 for f in antes[0])
+    con = sqlite3.connect(base.ruta)
+    con.execute("VACUUM")
+    con.close()
+    assert base.filas_entrenamiento() == antes
+    assert set(antes[2]) == {l3.id}
+
+
+def test_migracion_reconstruye_parrafos_con_id(base_formato_tarea7):
+    con = sqlite3.connect(base_formato_tarea7)
+    con.execute("INSERT INTO libros VALUES (1,'a','t',1900,'clasicos','/x',100,'h')")
+    cols = ", ".join(METRICAS)
+    con.execute(f"INSERT INTO parrafos (libro_id, palabras, {cols}) VALUES (1, 50, {', '.join('0.5' for _ in METRICAS)})")
+    con.commit()
+    con.close()
+    b = BaseReferencia(base_formato_tarea7)
+    assert b.avisos_apertura
+    X, y, libros, capas = b.filas_entrenamiento()
+    assert len(X) == 1 and libros == [1]
+    assert BaseReferencia(base_formato_tarea7).avisos_apertura == []
