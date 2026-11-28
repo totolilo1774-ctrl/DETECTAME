@@ -832,3 +832,44 @@ def test_juez_es_llamada_independiente(cliente_espia):
 **Cambios en la Tarea 12 (web) por el humanizador:** `POST /api/humanizar` `{"texto", "inicio", "fin"}` → `ResultadoHumanizar` (solo en modo corrector; 422 en modo juez). En el panel del fragmento, botón «Proponer alternativas» → tarjetas con la alternativa, sus cifras de antes y después y los botones «Aplicar», «Editar y aplicar» y «Descartar». Al aplicar, se reanaliza solo ese bloque y hay un «Deshacer» que mantiene la pila de cambios de la sesión. Tests: 422 en modo juez; aplicar y deshacer devuelven el texto original.
 
 > **Orden de ejecución actualizado:** 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, **17**, 10, 11, 12, 13, 14.
+
+### Task 18: Instalador para Windows (spec §7.9) — sustituye al lanzador `iniciar.bat` de la Tarea 14
+
+> La Tarea 14 queda reducida al `README.md` y a `python -m detectame` para desarrollo. Esta va al final.
+
+**Files:**
+- Create: `detectame/rutas.py`, `detectame/static/configuracion.html` (o una sección de `index.html`), `empaquetado/detectame.spec` (PyInstaller), `empaquetado/instalador.iss` (Inno Setup), `empaquetado/icono.ico`, `.github/workflows/windows.yml`, `docs/manual/instalar.md`
+- Modify: `detectame/config.py` (leer también `config.env` de la carpeta de datos), `detectame/__main__.py` (sin consola, instancia única, navegador), `detectame/web.py` (`GET/POST /api/configuracion`, `POST /api/salir`)
+- Test: `tests/test_rutas.py`, `tests/test_config.py`, `tests/test_web.py`
+
+**Interfaces:**
+- Produces: `def carpeta_datos() -> Path` (`%APPDATA%\Detectame` en Windows; `~/.local/share/detectame` en otros sistemas; con `DETECTAME_DATOS` se fuerza una ruta, útil para los tests). `ruta_base()`, `ruta_biblioteca()`, `ruta_modelo()` y `ruta_config()` cuelgan de ella. `cargar_ajustes()` mira primero las variables de entorno, después `.env` del directorio actual y por último `config.env` de la carpeta de datos. `def guardar_claves(anthropic: str | None, pangram: str | None) -> None` escribe `config.env` y nunca devuelve las claves por la API: `GET /api/configuracion` responde `{"anthropic": true/false, "pangram": true/false}`. Sin clave de Anthropic, la aplicación ya no se niega a arrancar: abre la pantalla de configuración. El nivel rápido funciona sin clave (el resto del texto de la restricción global queda así).
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_carpeta_datos_forzada(monkeypatch, tmp_path):
+    monkeypatch.setenv("DETECTAME_DATOS", str(tmp_path))
+    assert carpeta_datos() == tmp_path and ruta_base() == tmp_path / "referencia.sqlite"
+
+def test_config_env_de_la_carpeta_de_datos(monkeypatch, tmp_path):
+    monkeypatch.setenv("DETECTAME_DATOS", str(tmp_path)); monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    guardar_claves("a-clave", None)
+    assert cargar_ajustes().clave_anthropic == "a-clave"
+
+def test_api_configuracion_no_devuelve_claves(cliente):
+    cliente.post("/api/configuracion", json={"anthropic": "secreta"})
+    r = cliente.get("/api/configuracion").json()
+    assert r == {"anthropic": True, "pangram": False} and "secreta" not in str(r)
+
+def test_salir_apaga(cliente, monkeypatch):
+    llamado = []; monkeypatch.setattr("detectame.web._apagar", lambda: llamado.append(1))
+    assert cliente.post("/api/salir").status_code == 202 and llamado
+```
+
+- [ ] **Step 2: Run** `pytest tests/test_rutas.py tests/test_config.py tests/test_web.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement.** PyInstaller `--onedir --noconsole`, incluyendo `static/`, `rasgos.yaml`, `datos/` y las fuentes DejaVu, con importaciones ocultas de scikit-learn. Instancia única: si el puerto 8765 ya responde a `GET /api/salud`, solo se abre el navegador. Inno Setup: instalación por usuario (sin pedir administrador), accesos directos, desinstalador que **no** borra `%APPDATA%\Detectame`. El flujo `windows.yml` en `windows-latest` se dispara al etiquetar `v*` o a mano (`workflow_dispatch`). Pasos: Python 3.12, `pip install -r requirements.txt pyinstaller`, `pytest -q`, PyInstaller, `iscc empaquetado\instalador.iss`, y por último subir el `.exe` como artefacto y adjuntarlo a la *release* de la etiqueta. Prueba de humo en el propio runner: lanzar el `.exe` empaquetado con `DETECTAME_DATOS` temporal, esperar a que `/api/salud` responda, `POST /api/salir`, y comprobar que el proceso termina.
+- [ ] **Step 4: Run** `pytest -q`. Expected: PASS. Luego lanzar el flujo a mano en GitHub y verificar que el artefacto existe y que la prueba de humo pasa.
+- [ ] **Step 5: Commit** `feat: instalador para Windows construido en GitHub Actions`
+
+> **Orden de ejecución actualizado:** 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, 17, 10, 11, 12, 13, 14 (solo manual), **18**.

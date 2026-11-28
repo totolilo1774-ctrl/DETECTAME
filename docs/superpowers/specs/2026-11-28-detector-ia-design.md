@@ -42,7 +42,7 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
 
 ## 5. Restricciones (decididas)
 
-- **Se ejecuta en local** en el portátil del autor (ThinkPad con Windows). Se abre en el navegador (`http://localhost:...`), pero el servidor corre en su máquina. Arranque con un doble clic o un comando sencillo, porque el autor no es programador.
+- **Se ejecuta en local** en el portátil del autor (ThinkPad con Windows). Se abre en el navegador (`http://localhost:...`), pero el servidor corre en su máquina. Se instala con un instalador de Windows (§7.9), porque el autor no es programador.
 - **Repositorio aparte**, no dentro de `el-otro-reel-factory`. El autor creará el repositorio en GitHub y se conectará a la sesión.
 - **Claves en un archivo local** (`.env`) que nunca se sube a GitHub: `PANGRAM_API_KEY` y `ANTHROPIC_API_KEY`. La aplicación funciona solo con la de Anthropic (modo respaldo) y se niega a arrancar sin ninguna de las dos, con un mensaje claro.
 - **Interfaz en español.**
@@ -170,6 +170,15 @@ El autor sube **el libro entero de una vez** para revisarlo, no por partes. La a
   - *Completo*: añade la explicación y las pistas de Claude (y Pangram si hay créditos), con el coste estimado a la vista antes de confirmar. Orientativo: un libro de 50.000 palabras cuesta en Claude menos de 1 € con el modelo por defecto.
 - **Navegar un libro.** Se detectan los capítulos (líneas tipo «Capítulo 3», «III», «3.» o títulos aislados). Hay un índice lateral con el porcentaje de IA de cada capítulo y botones «siguiente fragmento sospechoso» y «anterior». Arriba, el resumen del libro: veredicto global, capítulos más sospechosos y rasgos más frecuentes frente a la base.
 - **Informe del juez** de un libro: veredicto global, tabla por capítulos y las pruebas agrupadas por capítulo.
+
+## 7.9 Instalador para Windows (petición del autor)
+
+- **Sin instalar Python.** La aplicación se empaqueta con PyInstaller (modo carpeta, con Python, scikit-learn y el resto dentro) y se envuelve en un instalador `Detectame-Instalador-x.y.z.exe` hecho con Inno Setup: siguiente, siguiente, terminar. Crea un acceso directo en el escritorio y en el menú Inicio y un desinstalador.
+- **Dónde se construye.** PyInstaller no compila para Windows desde Linux, así que el instalador lo fabrica GitHub Actions en una máquina Windows (`windows-latest`) cada vez que se etiqueta una versión (`v1.0.0`). El `.exe` queda adjunto a la *release* de GitHub, listo para descargar.
+- **Dónde viven los datos.** Nada en la carpeta del programa: la base, la biblioteca, el modelo entrenado y las claves van en `%APPDATA%\Detectame\`. Desinstalar o actualizar no borra la biblioteca ni la base.
+- **Claves sin tocar archivos.** La primera vez que se abre, la aplicación muestra una pantalla «Configuración» donde se pegan las claves de Anthropic y, si se quiere, de Pangram. Se guardan en `%APPDATA%\Detectame\config.env`. Se pueden cambiar después desde el mismo menú. El `.env` del modo desarrollador sigue funcionando.
+- **Arranque y cierre.** El acceso directo abre la aplicación sin ventana negra de consola y lanza el navegador. Un botón «Salir» en la página apaga el servidor. Si ya está abierta, el acceso directo solo abre otra pestaña.
+- **Aviso honrado.** El instalador no está firmado digitalmente (el certificado cuesta unos cientos de euros al año), así que Windows mostrará «Windows protegió su PC». Se pulsa «Más información» → «Ejecutar de todas formas». El manual lo explica con capturas.
 
 ## 8. Decisiones tomadas por el autor
 
