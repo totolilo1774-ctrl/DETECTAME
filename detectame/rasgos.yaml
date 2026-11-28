@@ -1,0 +1,186 @@
+# Rasgos de escritura de IA, adaptados al español de España a partir de las
+# categorías de "Wikipedia:Signs of AI writing".
+#
+# AVISO: la ironía, las enumeraciones absurdas y las frases cortas deliberadas
+# NO son rasgos de IA y no deben codificarse aquí. Un rasgo es una pista, no una
+# prueba: un autor humano también puede escribir "además" o "en definitiva".
+# Cada patrón es una expresión regular que no distingue mayúsculas de minúsculas.
+# `inicios_repetidos` no tiene patrones: se detecta con las métricas.
+
+rasgos:
+  - id: no_solo_sino
+    nombre: Estructura "no solo X, sino también Y"
+    descripcion: >
+      Contraposición enfática que la IA usa para dar aire de profundidad:
+      "no solo es útil, sino también necesario" o "no es solo X, es Y".
+    patrones:
+      - '\bno\s+(?:solo|sólo|únicamente|simplemente)\s+[^.!?;\n]{1,80}?,?\s*sino\s+(?:que\s+)?(?:también|además)\b'
+      - '\bno\s+es\s+(?:solo|sólo|simplemente|únicamente)\s+[^.!?;\n]{1,60}?,\s*(?:es|sino)\b'
+
+  - id: no_se_trata_de
+    nombre: Estructura "no se trata de X, sino de Y"
+    descripcion: >
+      Falsa disyuntiva para rebatir algo que nadie había afirmado:
+      "no se trata de ganar, sino de aprender".
+    patrones:
+      - '\bno\s+se\s+trata\s+(?:solo\s+|sólo\s+|simplemente\s+)?de\s+[^.!?;\n]{1,80}?,?\s*sino\s+de\b'
+
+  - id: trio_adjetivos
+    nombre: Tríos de adjetivos
+    descripcion: >
+      Tres adjetivos seguidos y casi sinónimos ("vibrante, dinámica y
+      fascinante"). La IA tiende al ritmo ternario por defecto.
+    patrones:
+      - '\b\w{2,}(?:os[oa]s?|iv[oa]s?|antes?|entes?|ables?|ibles?|ic[oa]s?|ales?)\s*,\s*\w{2,}(?:os[oa]s?|iv[oa]s?|antes?|entes?|ables?|ibles?|ic[oa]s?|ales?)\s*,?\s+y\s+\w{2,}(?:os[oa]s?|iv[oa]s?|antes?|entes?|ables?|ibles?|ic[oa]s?|ales?)\b'
+
+  - id: cierre_moralizante
+    nombre: Cierre moralizante
+    descripcion: >
+      Remate que explica la moraleja al lector ("nos recuerda que lo
+      importante es...", "lo verdaderamente importante es...") en lugar de
+      dejar que la escena hable sola.
+    patrones:
+      - '\bnos\s+(?:recuerda|enseña|invita\s+a\s+reflexionar)\s+(?:que|sobre)\b'
+      - '\blo\s+(?:verdaderamente|realmente)\s+importante\s+es\b'
+      - '\bes\s+un\s+recordatorio\s+(?:de|para)\b'
+      - '\b(?:al\s+fin\s+y\s+al\s+cabo|en\s+última\s+instancia),?\s+(?:lo\s+que\s+importa|todo\s+se\s+reduce|la\s+vida\s+es)\b'
+
+  - id: muletillas_conectores
+    nombre: Conectores de manual al inicio de frase
+    descripcion: >
+      Frases que arrancan con "Además,", "Asimismo,", "Por otro lado,",
+      "Igualmente,"... La IA los encadena con una regularidad que casi
+      ningún escritor mantiene.
+    patrones:
+      - '(?:^|[.!?…]\s+)(?:además|asimismo|igualmente|por\s+otro\s+lado|por\s+otra\s+parte|del\s+mismo\s+modo|de\s+igual\s+manera|por\s+añadidura|en\s+consecuencia|por\s+consiguiente),'
+
+  - id: tapiz_y_metaforas_huecas
+    nombre: Tapices, mosaicos y otras metáforas huecas
+    descripcion: >
+      Imágenes grandilocuentes y vacías como "un rico tapiz de culturas" o
+      "una sinfonía de emociones", que suenan a poesía sin decir nada concreto.
+    patrones:
+      - '\b(?:rico|complejo|vibrante|intrincado|fascinante)\s+(?:tapiz|mosaico|caleidoscopio)\b'
+      - '\b(?:tapiz|mosaico|crisol|caleidoscopio|sinfonía|lienzo)\s+de\s+(?:culturas|emociones|experiencias|colores|sensaciones|tradiciones|historias|voces|recuerdos|vidas|sueños)\b'
+      - '\bfaro\s+de\s+(?:esperanza|luz)\b'
+
+  - id: inicios_repetidos
+    nombre: Frases que empiezan igual
+    descripcion: >
+      Varias frases seguidas que arrancan con la misma palabra. Se mide con las
+      métricas del párrafo, no con una expresión regular.
+    patrones: []
+
+  - id: cabe_destacar
+    nombre: Fórmulas de énfasis "cabe destacar"
+    descripcion: >
+      Avisos al lector de que algo es importante ("cabe destacar", "es
+      importante señalar", "vale la pena mencionar") en vez de mostrarlo.
+    patrones:
+      - '\bcabe\s+(?:destacar|señalar|mencionar|resaltar|subrayar)\b'
+      - '\bes\s+(?:importante|fundamental|esencial)\s+(?:destacar|señalar|mencionar|resaltar|subrayar|tener\s+en\s+cuenta)\b'
+      - '\b(?:vale|merece)\s+la\s+pena\s+(?:destacar|mencionar|señalar|resaltar)\b'
+      - '\b(?:conviene|hay\s+que)\s+(?:destacar|subrayar|resaltar)\b'
+
+  - id: resumen_conclusion
+    nombre: Anuncios de conclusión
+    descripcion: >
+      Cierres que anuncian que van a resumir: "en resumen", "en definitiva",
+      "en conclusión", "en pocas palabras". La IA los pone casi siempre al final.
+    patrones:
+      - '\b(?:en\s+(?:definitiva|resumen|conclusión|síntesis|suma|pocas\s+palabras)|para\s+(?:concluir|resumir))\b'
+
+  - id: en_un_mundo_donde
+    nombre: Aperturas de "en un mundo donde"
+    descripcion: >
+      Entradas genéricas que sitúan el tema en la época: "en un mundo donde",
+      "en el mundo actual", "en la era digital", "hoy en día".
+    patrones:
+      - '\ben\s+un\s+mundo\s+(?:donde|en\s+el\s+que|cada\s+vez\s+más|en\s+constante)\b'
+      - '\ben\s+(?:el\s+mundo|la\s+sociedad|el\s+panorama|el\s+contexto)\s+actual(?:es)?\b'
+      - '\ben\s+la\s+era\s+(?:digital|de\s+la\s+información|moderna)\b'
+      - '\bhoy\s+en\s+día\b'
+
+  - id: sumergirse_en
+    nombre: Verbos de invitación al viaje
+    descripcion: >
+      Invitaciones al lector del tipo "sumergirse en", "adentrarse en",
+      "embarcarse en un viaje" o "desentrañar", propias de folleto turístico.
+    patrones:
+      - '\b(?:sumergirse|sumergirnos|sumergirte|sumérgete|sumérjase)\s+en\b'
+      - '\b(?:adentrarse|adentrarnos|adéntrate)\s+en\b'
+      - '\b(?:embarcarse|embarcarnos|embárcate)\s+en\s+(?:un|una)\s+(?:viaje|aventura|travesía)\b'
+      - '\bdesentrañar\s+(?:los\s+)?(?:misterios|secretos|entresijos|complejidades)\b'
+
+  - id: testimonio_de
+    nombre: Valoraciones tipo "es un testimonio de"
+    descripcion: >
+      Valoración solemne de lo narrado como "es un testimonio de", "es un
+      reflejo de" o "es un símbolo de", que resume el sentido en lugar de
+      mostrarlo.
+    patrones:
+      - '\b(?:es|son|fue|fueron|sigue\s+siendo|como)\s+(?:un|el)\s+(?:claro\s+|vivo\s+|elocuente\s+|poderoso\s+)?(?:testimonio|reflejo|símbolo|ejemplo)\s+de\b'
+
+  - id: papel_crucial
+    nombre: "Juega un papel crucial"
+    descripcion: >
+      Calco del inglés "plays a crucial role": "juega un papel crucial",
+      "desempeña un papel fundamental". Aparece mucho en texto generado.
+    patrones:
+      - '\b(?:juega|jugar|jugó|juegan|desempeña|desempeñar|desempeñan)\s+un\s+papel\s+(?:crucial|fundamental|clave|esencial|vital|importante|central)\b'
+
+  - id: vocabulario_inflado
+    nombre: Vocabulario inflado
+    descripcion: >
+      Adjetivos de catálogo publicitario ("cautivador", "inigualable",
+      "multifacético", "trascendental") que prometen mucho y no describen nada.
+    patrones:
+      - '\b(?:cautivador(?:a|es|as)?|inigualables?|multifacétic[oa]s?|polifacétic[oa]s?|trascendentales?|imprescindibles?|apasionantes?|ineludibles?)\b'
+      - '\bpaisaje\s+(?:cambiante|actual|digital)\b'
+
+  - id: gerundio_de_relleno
+    nombre: Gerundio de relleno al final de la frase
+    descripcion: >
+      Coletilla con gerundio que añade una interpretación vaga ("..., destacando
+      la importancia de...", "..., reflejando así..."), muy típica de la IA.
+    patrones:
+      - ',\s+(?:destacando|resaltando|subrayando|reflejando|evidenciando|consolidando|fomentando|promoviendo|garantizando|impulsando|poniendo\s+de\s+manifiesto)\s+(?:así\s+)?(?:la|el|los|las|su|sus|que|una?)\b'
+
+  - id: ofrece_vision
+    nombre: "Ofrece una visión..."
+    descripcion: >
+      Reseña de manual: "ofrece una visión única", "proporciona una perspectiva
+      completa". Habla del texto en lugar de contar algo.
+    patrones:
+      - '\b(?:ofrece|proporciona|brinda|aporta)\s+(?:una|un)\s+(?:visión|perspectiva|mirada|panorama|análisis)\s+(?:única|único|completa|completo|general|detallada|detallado|profunda|profundo|fascinante|renovada)\b'
+
+  - id: restos_de_asistente
+    nombre: Restos de chatbot
+    descripcion: >
+      Frases de asistente que se cuelan en el texto: "como modelo de lenguaje",
+      "espero que esto te ayude", "no dudes en preguntar".
+    patrones:
+      - '\bcomo\s+(?:un\s+)?(?:modelo\s+de\s+lenguaje|inteligencia\s+artificial)\b'
+      - '\bespero\s+que\s+(?:esto|esta\s+respuesta)\s+te\s+(?:sea\s+útil|ayude)\b'
+      - '\bno\s+dudes\s+en\s+(?:preguntar|contactar|consultar|pedir)\b'
+      - '¿te\s+gustaría\s+que\b'
+
+  - id: afirmaciones_grandilocuentes
+    nombre: Certezas grandilocuentes
+    descripcion: >
+      Aseveraciones tajantes sin base: "sin lugar a dudas", "es innegable que",
+      "no cabe duda de que". Dan énfasis en lugar de argumentos.
+    patrones:
+      - '\bsin\s+(?:lugar\s+a\s+)?dudas?\s+alguna\b|\bsin\s+lugar\s+a\s+dudas\b'
+      - '\b(?:es|resulta)\s+(?:innegable|indiscutible|incuestionable)\s+que\b'
+      - '\bno\s+cabe\s+duda\s+de\s+que\b'
+      - '\bno\s+se\s+puede\s+negar\s+que\b'
+
+  - id: marcas_de_formato
+    nombre: Restos de formato Markdown
+    descripcion: >
+      Negritas con asteriscos o títulos con almohadillas, restos de copiar
+      la salida de un chatbot a un texto literario.
+    patrones:
+      - '\*\*[^*\n]+\*\*'
+      - '^#{1,6}\s+\S'
