@@ -30,7 +30,7 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
 - Cuentas de usuario, multiusuario o compartir informes por enlace.
 - Despliegue en internet. Es local (ver §5).
 - Detección de plagio, aunque Pangram la ofrezca.
-- Reescritura automática del texto completo («humanizador»).
+- Reescritura automática del texto completo. El humanizador (§7.8) solo propone alternativas por fragmento y el autor elige: nunca aplica cambios por su cuenta (decisión del autor).
 
 ## 4. Antiobjetivos (cosas que la harían un fracaso aunque funcione)
 
@@ -143,6 +143,22 @@ Decidido por el autor: además de Pangram, la aplicación entrena **su propio cl
 - Pangram, si hay créditos y clave: segunda opinión mostrada al lado. Si discrepan en extremos opuestos (uno ≥ 70 % y el otro ≤ 30 %), bloque «Discrepancia».
 - Sin detector entrenado: manda Pangram si está; si no, la lectura de Claude en modo respaldo con su aviso.
 - Claude sigue explicando y sugiriendo, pero nunca fija el porcentaje.
+
+### 7.8 Humanizador con control de calidad (petición del autor)
+
+**Qué es y qué no es.** No es un humanizador de los que cambian palabras por sinónimos raros o meten faltas para despistar al detector. Propone, para un fragmento marcado, reescrituras que **suenen al autor**, que conserven el sentido y que mejoren las cifras de verdad. **El autor elige siempre**: propone alternativas y no aplica nada por su cuenta. Solo existe en el modo corrector; el modo juez no lo ofrece.
+
+**Flujo.**
+1. En un fragmento marcado, el botón «Proponer alternativas».
+2. Claude recibe el fragmento con su contexto (el párrafo anterior y el siguiente), las evidencias y la predicción que lo marcaron, el **perfil de voz del autor** y **2 o 3 párrafos reales suyos** como muestra, tomados de sus libros en `biblioteca/`, capa «propia», y elegidos por parecido de tema y tono (los de mayor solapamiento de vocabulario con el fragmento). Pide 4 alternativas.
+   - *Perfil de voz*: estadísticas de la capa «propia»: distribución de longitud de frase, inicios de párrafo, frecuencia de cada rasgo (incluidos los que el autor no usa nunca) y uso del diálogo.
+3. **Filtro de cifras (código).** Cada alternativa se vuelve a medir. Se descarta si no baja la probabilidad del detector propio en al menos 15 puntos, si introduce algún rasgo de `rasgos.yaml` o si cambia la longitud en más de un 40 %.
+4. **Filtro de sentido (segunda llamada a Claude, independiente).** Para cada superviviente, un juez con instrucciones propias responde en JSON a cuatro preguntas: ¿conserva el significado y los hechos?, ¿es español de España natural?, ¿hay palabras rebuscadas o metidas con calzador?, ¿mantiene el registro y el humor del original? Se descarta si falla cualquiera.
+5. **Filtro de trampas (código).** Se rechazan las alternativas con palabras que no estén en un diccionario español (lista de palabras de LibreOffice/Hunspell `es_ES` incluida en el proyecto), salvo nombres propios y palabras presentes en el original; las que tengan caracteres invisibles u homoglifos; y las que tengan signos de apertura sin cerrar.
+6. Se muestran **como mucho 3**, cada una con su antes y su después: «del 84 % al 22 % de IA; frases de entre 17 y 21 palabras → entre 4 y 31». El autor puede aplicar una, editarla antes de aplicarla o descartarlas todas. Si no sobrevive ninguna: «No he encontrado una alternativa que mejore sin traicionar el texto.»
+7. Al aplicar, el fragmento se reanaliza solo y el cambio se puede deshacer.
+
+**Sin detector propio entrenado**, el filtro de cifras usa las métricas y los rasgos frente a la base, sin probabilidad, y lo avisa.
 
 ### 7.7 Libros completos (petición del autor)
 

@@ -763,3 +763,72 @@ def test_reentreno_tras_crecer(detector_entrenado, base_sintetica, libro_extra):
 - **Tarea 2 (ya hecha) + Tarea 11:** añadir `def detectar_capitulos(texto: str) -> list[Tramo]` en `textos.py`. Encabezados: líneas aisladas que empiezan por «Capítulo»/«CAPÍTULO» + número o romano, un romano solo, un número con punto solo, o una línea corta en mayúsculas entre líneas en blanco. Si no hay ninguno, un único capítulo. `Informe` añade `capitulos: list[ResumenCapitulo]` (`tramo`, `titulo`, `porcentaje_ia`, `hallazgos: int`) y `nivel: Literal["rapido", "completo"]`. `analizar(..., nivel, progreso: Callable[[int, int], None] | None = None)`. En nivel rápido no se llama a Claude ni a Pangram. En completo los bloques se procesan con `ThreadPoolExecutor(max_workers=4)` y se recomponen en su orden. Tests: un libro sintético de 20 bloques en nivel rápido no llama a Claude; el progreso se notifica 20 veces; el orden de los hallazgos es el del texto aunque los bloques terminen desordenados; los capítulos se detectan en un texto con «Capítulo I» … «Capítulo III».
 - **Tarea 12:** `POST /api/analizar` devuelve `{"tarea": id}` al instante. `GET /api/tareas/{id}` → `{"estado": "en_curso"|"hecho"|"error", "hecho": n, "total": m, "informe"?: Informe, "error"?: str}`. Las tareas viven en memoria mientras el servidor está encendido. La página guarda el id en `localStorage` para retomarlo al volver. Selector de nivel. Índice lateral de capítulos con su porcentaje y botones «siguiente/anterior fragmento sospechoso». El texto se pinta por capítulos bajo demanda para que una novela entera no atasque el navegador. Tests: la tarea pasa a `hecho` y devuelve el informe; un error en el análisis da `estado: "error"` con el mensaje en español.
 - **Tarea 13:** el PDF de un libro lleva la tabla por capítulos y las pruebas agrupadas por capítulo.
+
+### Task 17: Humanizador con control de calidad (spec §7.8)
+
+> Se ejecuta después de la Tarea 16 y de la 9, antes de la 10.
+
+**Files:**
+- Create: `detectame/humanizador.py`, `detectame/voz.py`, `detectame/datos/es_ES.dic.txt` (lista de palabras derivada del diccionario Hunspell es_ES de LibreOffice, licencia LGPL/MPL; incluir el aviso de licencia en `detectame/datos/LICENCIA-diccionario.txt`)
+- Test: `tests/test_voz.py`, `tests/test_humanizador.py`
+
+**Interfaces:**
+- Consumes: `BaseReferencia` (Tareas 7 y 15), `calcular_metricas`, `buscar_rasgos`, `cargar_rasgos` (Tarea 6), `Detector` (Tarea 16), `Evidencia` (Tarea 8), `leer_archivo`, `dividir_en_parrafos` (Tarea 2) y el cliente Anthropic (patrón de la Tarea 9).
+- Produces:
+  - `voz.py`: `@dataclass class PerfilVoz: longitudes_frase: list[int]; inicios_frecuentes: list[str]; rasgos_por_10000: dict[str, float]; rasgos_nunca: list[str]; proporcion_dialogo: float; palabras: int`; `def perfil_de_voz(base: BaseReferencia) -> PerfilVoz | None` (capa «propia»; `None` si no hay libros propios); `def muestras_propias(base: BaseReferencia, fragmento: str, n: int = 3) -> list[str]` (párrafos de los archivos de `biblioteca/` de la capa «propia» con mayor coeficiente de Jaccard de vocabulario, sin palabras vacías, frente al fragmento; los párrafos de menos de 40 palabras no cuentan).
+  - `humanizador.py`: `@dataclass class Alternativa: texto: str; prob_antes: float | None; prob_despues: float | None; resumen_cifras: str; veredicto_juez: dict[str, bool]`; `@dataclass class ResultadoHumanizar: alternativas: list[Alternativa]; descartadas: dict[str, int]; aviso: str | None` (motivo del descarte → número de alternativas, p. ej. `{"cifras": 1, "sentido": 2, "trampas": 0}`); `def proponer(fragmento: Tramo, texto: str, evidencias: list[Evidencia], deps: Dependencias) -> ResultadoHumanizar`; `def pasa_cifras(...)`, `def pasa_trampas(alternativa: str, original: str, diccionario: set[str]) -> tuple[bool, str]`, `def juzgar_sentido(original: str, alternativa: str, cliente, modelo) -> dict[str, bool]`.
+  - Constantes: `MEJORA_MINIMA = 0.15`, `VARIACION_LONGITUD_MAX = 0.40`, `ALTERNATIVAS_PEDIDAS = 4`, `ALTERNATIVAS_MOSTRADAS = 3`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_perfil_de_voz_sin_libros_propios(base_sin_propia):
+    assert perfil_de_voz(base_sin_propia) is None
+
+def test_muestras_propias_por_vocabulario(base_con_propia_en_biblioteca):
+    [m] = muestras_propias(base_con_propia_en_biblioteca, "El jefe llamó a Antonio a su despacho", n=1)
+    assert "despacho" in m
+
+def test_trampas_palabra_inventada():
+    ok, motivo = pasa_trampas("Era un día esplendoroficante.", "Era un día espléndido.", {"era", "un", "día", "espléndido"})
+    assert not ok and "diccionario" in motivo
+
+def test_trampas_respeta_nombres_y_palabras_del_original():
+    dic = {"llegó", "tarde"}
+    assert pasa_trampas("Antonio llegó tarde.", "Antonio llegó tarde otra vez.", dic)[0]
+
+def test_trampas_homoglifos_y_signos():
+    assert not pasa_trampas("Hоla", "Hola", {"hola"})[0]          # 'о' cirílica
+    assert not pasa_trampas("¿Vienes", "¿Vienes?", {"vienes"})[0]
+
+def test_filtro_cifras_descarta_si_no_mejora(deps_falsas_detector):
+    r = proponer(tramo_sospechoso(), TEXTO, [], deps_falsas_detector(alternativas=["igual de uniforme"], mejora=0.05))
+    assert r.alternativas == [] and r.descartadas["cifras"] == 1
+    assert r.aviso == "No he encontrado una alternativa que mejore sin traicionar el texto."
+
+def test_filtro_cifras_descarta_si_introduce_rasgo(deps_falsas_detector):
+    r = proponer(tramo_sospechoso(), TEXTO, [], deps_falsas_detector(alternativas=["En definitiva, cabe destacar que..."], mejora=0.5))
+    assert r.descartadas["cifras"] == 1
+
+def test_filtro_sentido_descarta(deps_falsas_detector):
+    r = proponer(tramo_sospechoso(), TEXTO, [], deps_falsas_detector(alternativas=["buena"], mejora=0.5, juez={"significado": False}))
+    assert r.descartadas["sentido"] == 1
+
+def test_como_mucho_tres_y_con_cifras(deps_falsas_detector):
+    r = proponer(tramo_sospechoso(), TEXTO, [], deps_falsas_detector(alternativas=["a", "b", "c", "d"], mejora=0.5))
+    assert len(r.alternativas) == 3 and all("% de IA" in a.resumen_cifras for a in r.alternativas)
+
+def test_juez_es_llamada_independiente(cliente_espia):
+    juzgar_sentido("orig", "alt", cliente_espia, "claude-opus-5-5")
+    kw = cliente_espia.beta.messages.create.call_args.kwargs
+    assert "Humanizar" not in kw["system"] and kw["output_config"]["format"]["type"] == "json_schema"
+```
+
+- [ ] **Step 2: Run** `pytest tests/test_voz.py tests/test_humanizador.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Las dos llamadas a Claude siguen el patrón de la Tarea 9: `beta.messages.create` con `fallbacks="default"`, salida estructurada y comprobación de `stop_reason`. El prompt del redactor, en español, da el perfil de voz en cifras y las muestras como modelo de voz, no para copiarlas. Prohíbe los rasgos de la lista, los sinónimos rebuscados y los errores deliberados, y le pide conservar hechos, nombres, registro y humor. El prompt del juez es independiente: no ve el prompt del redactor ni sabe que el objetivo es esquivar un detector. Solo compara original y alternativa. Las llamadas al juez se lanzan en paralelo (`ThreadPoolExecutor(max_workers=4)`). `resumen_cifras`, con formato español: «del {p0} % al {p1} % de IA; frases de entre {a} y {b} palabras → entre {c} y {d}». Sin detector, «sin probabilidad: detector no entrenado» y el criterio de cifras pasa a exigir que deje de ser evidencia en el comparador.
+- [ ] **Step 4: Run** `pytest -q`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat: humanizador con filtros de cifras, sentido y trampas`
+
+**Cambios en la Tarea 12 (web) por el humanizador:** `POST /api/humanizar` `{"texto", "inicio", "fin"}` → `ResultadoHumanizar` (solo en modo corrector; 422 en modo juez). En el panel del fragmento, botón «Proponer alternativas» → tarjetas con la alternativa, sus cifras de antes y después y los botones «Aplicar», «Editar y aplicar» y «Descartar». Al aplicar, se reanaliza solo ese bloque y hay un «Deshacer» que mantiene la pila de cambios de la sesión. Tests: 422 en modo juez; aplicar y deshacer devuelven el texto original.
+
+> **Orden de ejecución actualizado:** 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, **17**, 10, 11, 12, 13, 14.
