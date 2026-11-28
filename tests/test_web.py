@@ -1,0 +1,317 @@
+import io
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from detectame import web
+from detectame.analisis import Dependencias
+from detectame.config import Ajustes
+from detectame.demo import ClaudeDemo, PangramDemo
+from detectame.detector import Medicion
+from detectame.metricas import cargar_rasgos
+from detectame.web import Rutas, crear_app, nombre_seguro
+from tests.conftest import texto_de_prueba
+from tests.test_analisis import DetectorFalso, parrafos
+
+AJUSTES = Ajustes(clave_anthropic="x", clave_pangram=None, modelo="claude-opus-5-5", palabras_bloque=3000)
+
+
+def deps(**cambios):
+    datos = dict(pangram=None, claude=ClaudeDemo(), ajustes=AJUSTES, base=None, rasgos=cargar_rasgos(), detector=None)
+    datos.update(cambios)
+    return Dependencias(**datos)
+
+
+@pytest.fixture
+def rutas(tmp_path):
+    return Rutas(datos=tmp_path / "datos", biblioteca=tmp_path / "biblioteca")
+
+
+@pytest.fixture
+def cliente(rutas):
+    return TestClient(crear_app(deps(), rutas))
+
+
+@pytest.fixture
+def txt_ejemplo() -> bytes:
+    return texto_de_prueba(1).encode("utf-8")
+
+
+@pytest.fixture
+def docx_ejemplo() -> bytes:
+    from docx import Document
+
+    doc = Document()
+    doc.add_paragraph("Érase una vez un pueblo pequeño.")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def esperar(cliente, tarea, limite=10.0):
+    fin = time.monotonic() + limite
+    while time.monotonic() < fin:
+        r = cliente.get(f"/api/tareas/{tarea}")
+        assert r.status_code == 200
+        estado = r.json()
+        if estado["estado"] != "en_curso":
+            return estado
+        time.sleep(0.02)
+    raise AssertionError("la tarea no ha terminado a tiempo")
+
+
+def analizar(cliente, **cuerpo):
+    datos = {"texto": parrafos(3, 60), "modo": "corrector", "nivel": "completo"}
+    datos.update(cuerpo)
+    return cliente.post("/api/analizar", json=datos)
+
+
+# --- Portada y estáticos ----------------------------------------------------------------
+
+def test_portada(cliente):
+    r = cliente.get("/")
+    assert r.status_code == 200 and "Detectame" in r.text
+    assert cliente.get("/static/app.js").status_code == 200
+    assert cliente.get("/static/estilo.css").status_code == 200
+
+
+def test_estado(cliente):
+    e = cliente.get("/api/estado").json()
+    assert e == {"demo": False, "claude": True, "pangram": False, "detector": False}
+
+
+def test_escucha_solo_en_local():
+    assert web.HOST == "127.0.0.1"
+
+
+# --- Leer y presupuesto ------------------------------------------------------------------
+
+def test_subir_docx(cliente, docx_ejemplo):
+    assert "Érase" in cliente.post("/api/leer", files={"archivo": ("a.docx", docx_ejemplo)}).json()["texto"]
+
+
+def test_leer_formato_no_admitido(cliente):
+    r = cliente.post("/api/leer", files={"archivo": ("a.mobi", b"xx")})
+    assert r.status_code == 422 and "Formato no admitido" in r.json()["error"]
+
+
+def test_presupuesto(cliente):
+    p = cliente.post("/api/presupuesto", json={"texto": parrafos(3, 60), "nivel": "completo"}).json()
+    assert p["palabras"] == 180 and p["bloques"] == 1 and "€ de Claude" in p["resumen"]
+    r = cliente.post("/api/presupuesto", json={"texto": parrafos(3, 60), "nivel": "rapido"}).json()
+    assert r["coste_claude_estimado_eur"] == 0 and r["resumen"].endswith("gratis")
+
+
+# --- Análisis en segundo plano ---------------------------------------------------------
+
+def test_analizar_devuelve_tarea_e_informe(cliente):
+    r = analizar(cliente)
+    assert r.status_code == 200 and set(r.json()) == {"tarea"}
+    estado = esperar(cliente, r.json()["tarea"])
+    assert estado["estado"] == "hecho" and estado["hecho"] == estado["total"] == 1
+    inf = estado["informe"]
+    assert {"veredicto", "hallazgos", "ventanas", "marcas", "grupos", "capitulos"} <= inf.keys()
+    assert inf["hallazgos"] and inf["marcas"][0]["explicacion"]
+
+
+def test_rapido_sin_detector_da_sin_veredicto(cliente):
+    estado = esperar(cliente, analizar(cliente, nivel="rapido").json()["tarea"])
+    v = estado["informe"]["veredicto"]
+    assert v["categoria"] == "sin veredicto" and v["sin_veredicto_texto"]
+
+
+def test_rapido_con_detector(rutas):
+    cliente = TestClient(crear_app(deps(detector=DetectorFalso(0.9)), rutas))
+    inf = esperar(cliente, analizar(cliente, nivel="rapido").json()["tarea"])["informe"]
+    assert inf["veredicto"]["porcentaje_texto"] == "90 %" and inf["grupos"]
+
+
+def test_texto_corto_422(cliente):
+    r = analizar(cliente, texto="Hola", modo="juez")
+    assert r.status_code == 422 and "80 palabras" in r.json()["error"]
+
+
+def test_modo_invalido_422(cliente):
+    r = analizar(cliente, modo="otro")
+    assert r.status_code == 422 and "modo" in r.json()["error"].lower()
+
+
+def test_nivel_invalido_422(cliente):
+    r = analizar(cliente, nivel="medio")
+    assert r.status_code == 422 and "nivel" in r.json()["error"].lower()
+
+
+def test_cuerpo_mal_formado_422_en_espanol(cliente):
+    r = cliente.post("/api/analizar", json={"modo": "juez"})
+    assert r.status_code == 422 and "error" in r.json()
+
+
+def test_completo_sin_clave_422_y_rapido_funciona(rutas):
+    cliente = TestClient(crear_app(deps(claude=None), rutas))
+    r = analizar(cliente)
+    assert r.status_code == 422 and r.json()["error"].startswith("Falta la clave de Anthropic")
+    assert esperar(cliente, analizar(cliente, nivel="rapido").json()["tarea"])["estado"] == "hecho"
+    assert cliente.get("/api/estado").json()["claude"] is False
+
+
+def test_error_del_analisis_en_espanol(rutas):
+    def romper(**_):
+        raise RuntimeError("se ha roto el cable")
+
+    claude = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=romper)))
+    cliente = TestClient(crear_app(deps(claude=claude), rutas))
+    estado = esperar(cliente, analizar(cliente).json()["tarea"])
+    assert estado["estado"] == "error" and "informe" not in estado
+    assert estado["error"] == "No se ha podido terminar el análisis: se ha roto el cable"
+
+
+def test_tarea_desconocida_404(cliente):
+    r = cliente.get("/api/tareas/no-existe")
+    assert r.status_code == 404 and "análisis" in r.json()["error"]
+
+
+def test_libro_entero_con_pangram_y_capitulos(rutas):
+    texto = "\n\n".join(f"Capítulo {i}\n\n{parrafos(3, 60, primero=10 * i)}" for i in range(1, 4))
+    ajustes = Ajustes("x", "p", "claude-opus-5-5", 200)
+    cliente = TestClient(crear_app(deps(pangram=PangramDemo(), ajustes=ajustes, detector=DetectorFalso(0.7)), rutas))
+    estado = esperar(cliente, analizar(cliente, texto=texto, modo="juez").json()["tarea"])
+    inf = estado["informe"]
+    assert estado["total"] > 1 and [c["titulo"] for c in inf["capitulos"]] == ["Capítulo 1", "Capítulo 2", "Capítulo 3"]
+    assert inf["veredicto"]["segunda_opinion_texto"].startswith("Pangram:")
+
+
+def test_pdf_aun_no(cliente):
+    r = cliente.post("/api/informe.pdf", json={"informe": {}})
+    assert r.status_code == 501 and "próxima versión" in r.json()["error"]
+
+
+# --- Alimentar -------------------------------------------------------------------------
+
+def alimentar(cliente, contenido, nombre="a.txt", **campos):
+    datos = {"autor": "Galdós", "titulo": "Miau", "anio": "1888", "capa": "clasicos"}
+    datos.update(campos)
+    return cliente.post("/api/alimentar", files={"archivo": (nombre, contenido)}, data=datos)
+
+
+def test_alimentar_rechaza_2022(cliente, txt_ejemplo, rutas):
+    r = alimentar(cliente, txt_ejemplo, anio="2022", capa="moderna")
+    assert r.status_code == 422 and "anterior a 2022" in r.json()["error"]
+    assert not any(rutas.biblioteca.iterdir())  # la copia rechazada no se queda
+
+
+def test_alimentar_y_listar(cliente, txt_ejemplo, rutas):
+    r = alimentar(cliente, txt_ejemplo)
+    assert r.status_code == 200 and r.json()["titulo"] == "Miau"
+    assert (rutas.biblioteca / "a.txt").read_bytes() == txt_ejemplo
+    datos = cliente.get("/api/libros").json()
+    assert [lb["titulo"] for lb in datos["libros"]] == ["Miau"]
+    assert datos["palabras_por_capa"]["clasicos"] > 0 and "200.000" in datos["aviso_base"]
+    assert datos["puede_entrenar"] is False and datos["motivo_entrenar"].startswith("Faltan")
+    assert datos["necesita_reentreno"] is False and datos["medicion"] is None
+
+
+def test_alimentar_anio_no_numerico(cliente, txt_ejemplo):
+    r = alimentar(cliente, txt_ejemplo, anio="mil")
+    assert r.status_code == 422 and "año" in r.json()["error"]
+
+
+def test_alimentar_sin_titulo(cliente, txt_ejemplo):
+    r = alimentar(cliente, txt_ejemplo, titulo="  ")
+    assert r.status_code == 422 and "título" in r.json()["error"]
+
+
+@pytest.mark.parametrize("nombre", ["../../malo.txt", "..\\..\\malo.txt", "/etc/malo.txt", "carpeta/sub/malo.txt"])
+def test_alimentar_nombre_sin_rutas(cliente, txt_ejemplo, rutas, nombre):
+    assert alimentar(cliente, txt_ejemplo, nombre=nombre).status_code == 200
+    assert [p.name for p in rutas.biblioteca.iterdir()] == ["malo.txt"]
+    assert not (rutas.biblioteca.parent / "malo.txt").exists()
+
+
+def test_alimentar_no_pisa_archivos(cliente, rutas):
+    alimentar(cliente, texto_de_prueba(1).encode(), nombre="libro.txt")
+    alimentar(cliente, texto_de_prueba(2).encode(), nombre="libro.txt", titulo="Otro")
+    assert sorted(p.name for p in rutas.biblioteca.iterdir()) == ["libro (2).txt", "libro.txt"]
+
+
+def test_nombre_seguro(tmp_path):
+    assert nombre_seguro("..", tmp_path).name == "libro"
+    assert nombre_seguro('a<b>:c?.epub', tmp_path).name == "a_b__c_.epub"
+    assert nombre_seguro(".oculto.txt", tmp_path).name == "oculto.txt"
+    assert nombre_seguro("x.txt", tmp_path).parent == tmp_path
+
+
+def test_quitar_borra_la_copia(cliente, txt_ejemplo, rutas):
+    libro = alimentar(cliente, txt_ejemplo).json()
+    assert cliente.delete(f"/api/libros/{libro['id']}").status_code == 204
+    assert cliente.get("/api/libros").json()["libros"] == []
+    assert not (rutas.biblioteca / "a.txt").exists()
+    r = cliente.delete(f"/api/libros/{libro['id']}")
+    assert r.status_code == 404 and "error" in r.json()
+
+
+def test_proponer(cliente, txt_ejemplo):
+    r = cliente.post("/api/proponer", files=[
+        ("archivos", ("Clásicos/Galdós - Miau (1888).txt", txt_ejemplo)),
+        ("archivos", ("x.mobi", b"xx")),
+    ])
+    a, b = r.json()
+    assert (a["autor"], a["titulo"], a["anio"], a["aviso"]) == ("Galdós", "Miau", 1888, None)
+    assert b["aviso"].startswith("Formato no admitido")
+
+
+def test_recalcular(cliente, txt_ejemplo):
+    alimentar(cliente, txt_ejemplo)
+    assert cliente.post("/api/recalcular").json() == {"avisos": []}
+
+
+def test_entrenar_sin_datos_422(cliente):
+    r = cliente.post("/api/entrenar")
+    assert r.status_code == 422 and r.json()["error"].startswith("Faltan")
+
+
+def test_entrenar_devuelve_medicion_y_recarga(cliente, rutas, monkeypatch):
+    medicion = Medicion(0.9, 0.03, None, 0.85, 10, "2026-11-28T10:00:00", 300_000)
+    llamadas = []
+
+    def entrenar_falso(base, ruta):
+        llamadas.append(Path(ruta))
+        return medicion
+
+    monkeypatch.setattr(web, "puede_entrenar", lambda base: (True, ""))
+    monkeypatch.setattr(web, "entrenar", entrenar_falso)
+    monkeypatch.setattr(web.Detector, "cargar", classmethod(lambda cls, ruta: DetectorFalso(0.5)))
+    r = cliente.post("/api/entrenar")
+    assert r.status_code == 200 and r.json()["resumen"]["aciertos"] == "90 %"
+    assert llamadas == [rutas.modelo]
+    datos = cliente.get("/api/libros").json()
+    assert datos["medicion"]["resumen"]["falsos_positivos_humanos"] == "3 %"
+    assert cliente.get("/api/estado").json()["detector"] is True
+
+
+# --- Arranque desde el entorno ---------------------------------------------------------
+
+def test_app_sin_clave_arranca(tmp_path):
+    cliente = TestClient(web.app_desde_entorno({"DETECTAME_DATOS": str(tmp_path / "d")}))
+    assert cliente.get("/").status_code == 200
+    r = analizar(cliente)
+    assert r.status_code == 422 and "Falta la clave de Anthropic" in r.json()["error"]
+    assert (tmp_path / "d" / "referencia.sqlite").exists()
+
+
+def test_app_demo(tmp_path):
+    cliente = TestClient(web.app_desde_entorno({"DETECTAME_DATOS": str(tmp_path / "d"), "DETECTAME_FALSO": "1"}))
+    assert cliente.get("/api/estado").json()["demo"] is True
+    estado = esperar(cliente, analizar(cliente, modo="juez").json()["tarea"])
+    assert estado["estado"] == "hecho" and estado["informe"]["hallazgos"]
+
+
+def test_rutas_por_defecto(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    r = Rutas.desde_entorno({})
+    assert (r.datos, r.biblioteca) == (tmp_path / "datos", tmp_path / "biblioteca")
+    r = Rutas.desde_entorno({"DETECTAME_DATOS": str(tmp_path / "x")})
+    assert (r.datos, r.biblioteca) == (tmp_path / "x", tmp_path / "x" / "biblioteca")
+    assert r.base == tmp_path / "x" / "referencia.sqlite" and r.modelo == tmp_path / "x" / "modelo.joblib"

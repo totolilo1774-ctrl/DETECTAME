@@ -138,6 +138,9 @@ class BaseReferencia:
             self._con.execute("ROLLBACK")
             raise
 
+    def cerrar(self) -> None:
+        self._con.close()
+
     # --- alimentar -----------------------------------------------------------
 
     def _guardar_cifras(self, libro_id: int, texto: str) -> None:

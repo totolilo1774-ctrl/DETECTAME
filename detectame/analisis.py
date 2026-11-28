@@ -52,6 +52,14 @@ class TextoCorto(ValueError):
     """El texto no llega al mínimo de palabras para juzgarlo."""
 
 
+def comprobar_longitud(texto: str) -> int:
+    """Palabras del texto; `TextoCorto` si no llega al mínimo."""
+    palabras = contar_palabras(texto)
+    if palabras < PALABRAS_MINIMAS:
+        raise TextoCorto(f"Texto demasiado corto para juzgarlo con fundamento (mínimo {PALABRAS_MINIMAS} palabras).")
+    return palabras
+
+
 @dataclass
 class Presupuesto:
     palabras: int
@@ -276,9 +284,7 @@ def analizar(
     nivel: Literal["rapido", "completo"] = "completo",
     progreso: Callable[[int, int], None] | None = None,
 ) -> Informe:
-    palabras = contar_palabras(texto)
-    if palabras < PALABRAS_MINIMAS:
-        raise TextoCorto(f"Texto demasiado corto para juzgarlo con fundamento (mínimo {PALABRAS_MINIMAS} palabras).")
+    palabras = comprobar_longitud(texto)
     tramos = trocear(texto, deps.ajustes.palabras_bloque)
     total = len(tramos)
     avisar = progreso or (lambda hechos, total: None)

@@ -33,6 +33,7 @@ class Veredicto:
     segunda_opinion: float | None = None
     fiabilidad: str | None = None
     pangram_parcial: bool = False  # la cifra de Pangram cubre solo parte de los bloques
+    pangram_bloques: tuple[int, int] | None = None  # (analizados, totales) cuando es parcial
 
 
 def _entero(p: float) -> int:
@@ -131,4 +132,5 @@ def componer_veredicto(
         segunda_opinion=segunda,
         fiabilidad=_fiabilidad(medicion),
         pangram_parcial=parcial,
+        pangram_bloques=pangram_cobertura if parcial else None,
     )
