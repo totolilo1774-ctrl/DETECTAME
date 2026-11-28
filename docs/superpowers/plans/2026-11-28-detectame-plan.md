@@ -655,3 +655,105 @@ def test_sin_clave_sale_con_mensaje(monkeypatch, capsys, tmp_path):
 - [ ] **Step 3: Implement.** `iniciar.bat`: si no existe `.venv`, `py -3 -m venv .venv` e instalar `requirements.txt`; si no existe `.env`, copiar `.env.ejemplo`, abrirlo en el Bloc de notas y avisar; después, `.venv\Scripts\python -m detectame`. `README.md` en español para alguien que no programa: cómo conseguir las dos claves, cómo alimentar la base (dónde descargar clásicos legalmente: Biblioteca Virtual Miguel de Cervantes y Project Gutenberg; el corte de 2022; la capa de control con `scripts/generar_textos_ia.py`), el doble clic, qué significa cada modo y qué limitaciones tiene.
 - [ ] **Step 4: Run** `pytest -v` (toda la batería). Expected: todo en verde.
 - [ ] **Step 5: Commit** `feat: lanzador para Windows y manual`
+
+---
+
+> **Orden de ejecución tras añadir el detector propio:** 1, 2, 5, 6, 7, **15**, 8, **16**, 3, 4, 9, 10, 11, 12, 13, 14. Las tareas 15 y 16 se añadieron después y llevan número alto solo para no renumerar el resto.
+
+### Task 15: Rasgos por grupo de párrafos en la base
+
+**Files:**
+- Modify: `detectame/referencia.py`
+- Test: `tests/test_referencia.py`
+
+**Interfaces:**
+- Consumes: `BaseReferencia` (Tarea 7), `buscar_rasgos`, `calcular_metricas` (Tarea 6).
+- Produces: tabla `parrafos_rasgos(parrafo_id, rasgo_id, apariciones)` (solo filas con apariciones > 0, `ON DELETE CASCADE`) rellenada en `alimentar` y `recalcular`. Cada coincidencia se asigna al grupo de párrafos que contiene su inicio. `def filas_entrenamiento(self) -> tuple[list[dict[str, float]], list[int], list[int], list[str]]`: rasgos por grupo (las claves de `METRICAS` más `rasgo:<id>` con la frecuencia por 1.000 palabras), etiquetas (0 humano, 1 `ia_control`), `libro_id` de cada grupo y capa de cada grupo. `def fuentes_control(self) -> set[str]` devuelve los autores distintos de `ia_control`. Una base creada con la Tarea 7 se migra sola al abrirla: crea la tabla y avisa de que conviene pulsar «Recalcular».
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_rasgos_por_parrafo_suman_lo_del_libro(base, libro_con_rasgos):
+    l = base.alimentar(libro_con_rasgos, "X", "Y", 1990, "moderna")
+    X, y, libros, capas = base.filas_entrenamiento()
+    total = sum(f.get("rasgo:no_solo_sino", 0) * 0 + 1 for f in X if f.get("rasgo:no_solo_sino"))
+    assert base.frecuencia("no_solo_sino", "moderna")[0] == contar_en_tabla(base, "no_solo_sino")
+    assert set(y) == {0} and set(libros) == {l.id} and set(capas) == {"moderna"}
+
+def test_control_etiqueta_uno_y_fuentes(base, libro_txt, otro_txt):
+    base.alimentar(libro_txt, "ChatGPT", "c1", 2025, "ia_control")
+    base.alimentar(otro_txt, "Gemini", "c2", 2025, "ia_control")
+    assert base.fuentes_control() == {"ChatGPT", "Gemini"}
+    assert set(base.filas_entrenamiento()[1]) == {1}
+
+def test_migracion_de_base_antigua(tmp_path, base_formato_tarea7):
+    b = BaseReferencia(base_formato_tarea7)
+    assert "Recalcular" in " ".join(b.avisos_apertura)
+```
+
+- [ ] **Step 2: Run** `pytest tests/test_referencia.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement.** `avisos_apertura: list[str]` es atributo de `BaseReferencia`.
+- [ ] **Step 4: Run** `pytest -q`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat: rasgos por grupo de párrafos para entrenar`
+
+### Task 16: Detector propio (clasificador entrenado con la base)
+
+**Files:**
+- Create: `detectame/detector.py`
+- Modify: `requirements.txt` (`scikit-learn`, `joblib`, versiones fijadas)
+- Test: `tests/test_detector.py`
+
+**Interfaces:**
+- Consumes: `BaseReferencia.filas_entrenamiento`, `fuentes_control`, `palabras` (Tareas 7 y 15); `MetricasParrafo`, `Coincidencia` (Tarea 6).
+- Produces:
+  - `PALABRAS_HUMANAS_MIN = 200_000`; `PALABRAS_CONTROL_MIN = 30_000`; `FUENTES_CONTROL_MIN = 3`.
+  - `@dataclass class Medicion: aciertos: float; falsos_positivos_humanos: float; falsos_positivos_propios: float | None; aciertos_ia: float; grupos: int; fecha: str; palabras_base: int`.
+  - `@dataclass class Contribucion: clave: str; nombre: str; peso: float` (porcentaje del empuje total hacia IA).
+  - `@dataclass class Prediccion: tramo: Tramo; probabilidad_ia: float; contribuciones: list[Contribucion]; texto: str`.
+  - `def puede_entrenar(base) -> tuple[bool, str]` (el motivo en español cuando no se puede, p. ej. «Faltan 12.000 palabras de IA de control» o «Hacen falta textos de al menos 3 IA distintas; hay 2»).
+  - `def entrenar(base, ruta_modelo: Path) -> Medicion` (guarda `modelo.joblib` y `modelo.json` con la medición y el número de palabras de la base).
+  - `class Detector:` `cargar(ruta_modelo) -> Detector | None`; `medicion: Medicion`; `necesita_reentreno(base) -> bool` (la base ha crecido > 10 %); `predecir(metricas: list[MetricasParrafo], coincidencias: list[Coincidencia], rasgos: list[Rasgo]) -> list[Prediccion]`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_no_entrena_sin_datos(base_pequena):
+    ok, motivo = puede_entrenar(base_pequena)
+    assert not ok and "palabras" in motivo
+
+def test_exige_tres_fuentes(base_grande_dos_fuentes):
+    ok, motivo = puede_entrenar(base_grande_dos_fuentes)
+    assert not ok and "3 IA distintas" in motivo
+
+def test_separa_textos_sinteticos_y_mide(base_sintetica, tmp_path):
+    # humanos: longitudes de frase muy variables; control: frases uniformes con "cabe destacar"
+    m = entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    assert m.aciertos > 0.9 and 0 <= m.falsos_positivos_humanos < 0.1
+    assert (tmp_path / "modelo.json").exists()
+
+def test_validacion_separa_por_libro(base_sintetica, tmp_path, monkeypatch):
+    vistos = espiar_particiones(monkeypatch)
+    entrenar(base_sintetica, tmp_path / "m.joblib")
+    assert all(not (set(tr) & set(te)) for tr, te in vistos.libros_por_particion)
+
+def test_prediccion_explica_con_porcentajes(detector_entrenado):
+    [p] = detector_entrenado.predecir(metricas_uniformes(), [], cargar_rasgos())
+    assert p.probabilidad_ia > 0.5 and abs(sum(c.peso for c in p.contribuciones) - 100) < 1e-6 or len(p.contribuciones) <= 3
+    assert "% IA" in p.texto and "del peso viene de" in p.texto
+
+def test_reentreno_tras_crecer(detector_entrenado, base_sintetica, libro_extra):
+    base_sintetica.alimentar(libro_extra, "X", "Z", 1950, "clasicos")  # +15 %
+    assert detector_entrenado.necesita_reentreno(base_sintetica)
+```
+
+- [ ] **Step 2: Run** `pytest tests/test_detector.py -v`. Expected: FAIL.
+- [ ] **Step 3: Implement.** `StandardScaler` + `LogisticRegression(class_weight="balanced", max_iter=1000)`. Pesos de muestra por capa: cada capa humana pesa `1 / palabras_de_la_capa`, normalizado para que las tres sumen lo mismo. Las ausentes no cuentan. Validación con `GroupKFold(n_splits=min(5, nº de libros))` agrupando por `libro_id`. El modelo final se entrena con todo. Contribución de cada rasgo = `coef × valor estandarizado`. Solo cuentan las positivas (hacia IA), expresadas como porcentaje de su suma. Se dan las tres mayores. Texto: «{p} % IA. El {w1} % del peso viene de {nombre1}, el {w2} % de {nombre2} y el {w3} % de {nombre3}.» Nombres legibles: los de `rasgos.yaml` y, para las métricas, «la uniformidad de las frases», «la pobreza de vocabulario», «los inicios repetidos» y «la longitud media de frase». Números con formato español.
+- [ ] **Step 4: Run** `pytest -q`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat: detector propio entrenado con la base`
+
+### Cambios en tareas posteriores por el detector propio
+
+- **Tarea 10 (Veredicto):** `componer_veredicto(propio: list[Prediccion] | None, pangram: ResultadoPangram | None, lectura: LecturaVerificada, medicion: Medicion | None, nota_parcial=None)`. `Veredicto.fuente` ∈ `{"propio", "pangram", "respaldo"}`. Se añaden `segunda_opinion: float | None` (Pangram cuando la fuente es «propio») y `fiabilidad: str | None`, con la frase de la medición: «Este detector confunde el {fp} % de los párrafos humanos con IA (el {fpp} % de los tuyos).» Discrepancia entre propio y Pangram en extremos opuestos (≥ 0,70 frente a ≤ 0,30). Tests nuevos: el propio manda cuando existe; Pangram es solo segunda opinión; respaldo sin ninguno de los dos.
+- **Tarea 11 (Orquestación):** `Dependencias` añade `detector: Detector | None`. Por bloque se calcula `detector.predecir(...)`. Las `Prediccion` se desplazan al texto completo y van en `Informe.predicciones`. El porcentaje global es la media ponderada por palabras.
+- **Tarea 12 (Web):** `POST /api/entrenar` → `Medicion` (422 con el motivo de `puede_entrenar`); `GET /api/libros` incluye `puede_entrenar`, `necesita_reentreno` y la última `Medicion`. La pestaña Alimentar tiene el botón «Entrenar» y muestra la medición. En el panel del fragmento, el orden es: la frase de la predicción, las cifras del comparador y la explicación de Claude.
+- **Tarea 13 (PDF):** incluye la fiabilidad medida del detector y, si existe, la segunda opinión de Pangram.

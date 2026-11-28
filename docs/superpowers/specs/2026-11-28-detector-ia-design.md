@@ -119,7 +119,32 @@ Un rasgo cuya frecuencia en el texto no supera claramente la de la base (menos d
 
 **Contrapeso de IA.** Para saber no solo cómo es lo humano sino cómo es la máquina, la base incluye una cuarta capa interna, *IA de control*, con textos generados por Claude sobre temas y registros parecidos. Se marca aparte, nunca se mezcla con las tres capas humanas y sirve para decir «este párrafo se parece más a la capa de control que a la humana».
 
-### 7.6 Textos largos
+### 7.6 Detector propio (sin API)
+
+Decidido por el autor: además de Pangram, la aplicación entrena **su propio clasificador** con la base de referencia, para funcionar sin API y sin coste. Pangram pasa a ser **segunda opinión opcional**.
+
+**Qué es.** Una regresión logística (scikit-learn) por grupo de párrafos. Usa como rasgos las métricas de §7.1.3 y la frecuencia por 1.000 palabras de cada rasgo de `rasgos.yaml`, estandarizadas. Etiqueta 0 para las capas humanas y 1 para `ia_control`. Se elige este modelo porque es explicable al milímetro: la contribución de cada rasgo al resultado es su coeficiente por su valor estandarizado.
+
+**Datos que necesita.** La base guarda, por grupo de párrafos, las métricas y además cuántas veces aparece cada rasgo, solo los que aparecen. Sigue sin guardar texto. Para entrenar hacen falta como mínimo 200.000 palabras humanas y 30.000 de `ia_control`, de al menos **tres fuentes de IA distintas** (el campo autor de la capa de control es el modelo: «ChatGPT», «Gemini», «Claude», «Llama»…). Así se evita que aprenda a reconocer a una sola máquina.
+
+**Trampas que corrige.**
+- *Época.* Pesos por capa para que «moderna» pese al menos tanto como «clásicos»: que no aprenda «antiguo = humano».
+- *Desequilibrio.* Pesos de clase equilibrados.
+- *Fugas.* La validación separa por libro: ningún libro aparece a la vez en entrenamiento y en prueba.
+
+**Medición honrada.** Al entrenar se hace validación cruzada por libros (5 particiones) y se guardan: aciertos globales, tasa de falsos positivos sobre párrafos humanos, la misma tasa solo sobre los libros del autor (capa «propia») y aciertos sobre IA. Estas cifras se muestran siempre junto al veredicto («este detector confunde el 3 % de tus párrafos con IA»).
+
+**Entrenamiento.** Botón «Entrenar» en la pestaña Alimentar. Se habilita cuando hay datos suficientes y recomienda reentrenar cuando la base ha crecido más de un 10 % desde el último entrenamiento. El modelo y su informe se guardan en `datos/modelo.joblib` y `datos/modelo.json`.
+
+**Explicación.** Por cada grupo de párrafos, la probabilidad de IA y los tres rasgos que más empujan hacia IA, con su peso en porcentaje, en frases generadas por código: «87 % IA. El 40 % del peso viene de la uniformidad de las frases, el 25 % de la falta de inicios variados y el 15 % de "cabe destacar"». Se combina con las cifras del comparador (§7.5).
+
+**Reglas del veredicto revisadas** (sustituyen a §7.2 donde choquen):
+- Veredicto principal: el del detector propio si está entrenado, como media de las probabilidades de los grupos ponderada por palabras.
+- Pangram, si hay créditos y clave: segunda opinión mostrada al lado. Si discrepan en extremos opuestos (uno ≥ 70 % y el otro ≤ 30 %), bloque «Discrepancia».
+- Sin detector entrenado: manda Pangram si está; si no, la lectura de Claude en modo respaldo con su aviso.
+- Claude sigue explicando y sugiriendo, pero nunca fija el porcentaje.
+
+### 7.7 Textos largos
 
 Los capítulos o novelas enteras se trocean por párrafos en bloques que respeten los límites de cada API. Los resultados se recomponen sobre el texto original. Antes de enviar, se muestra el número de palabras y una estimación de coste.
 
@@ -134,6 +159,7 @@ Los capítulos o novelas enteras se trocean por párrafos en bloques que respete
 - Corpus humano para la prueba de español: la novela del autor *No quiero ir a trabajar* (PDF, 174 páginas).
 - Alimentador con tres capas: clásicos, moderna anterior a 2022 y propia. El objetivo es poder alimentarla siempre con más literatura real.
 - La clave de la aplicación es que el motivo sea claro y exacto.
+- Detector propio entrenado con la base (§7.6); Pangram como segunda opinión opcional.
 
 ## 9. Decisiones del constructor (propuestas, corregibles)
 
