@@ -72,15 +72,16 @@ def test_pdf_maquetado_sin_numeros_ni_guiones(pdf_maquetado):
     texto = leer_archivo("libro.pdf", pdf_maquetado)
     assert "pala- bra" not in texto and "palabra" in texto
     assert "pala-" not in texto
-    assert not re.search(r"^\s*\d+\s*$", texto, re.M)
-    assert texto.count("NO QUIERO IR A TRABAJAR") <= 1  # cabecera repetida eliminada
+    # el cuerpo del fixture no tiene cifras: ningún número de página sobrevive, ni suelto ni pegado
+    assert not re.search(r"\d", texto)
+    assert texto.count("NO QUIERO IR A TRABAJAR") == 0  # cabecera repetida eliminada
 
 
 def test_pdf_reconstruye_parrafos(pdf_maquetado):
     parrafos = [p.texto for p in dividir_en_parrafos(leer_archivo("libro.pdf", pdf_maquetado))]
     assert parrafos[0].startswith("Era una mañana") and parrafos[0].endswith("Caminó despacio.")
     assert "\n" not in parrafos[0]
-    assert "—No quiero ir —dijo en voz baja." in parrafos
+    assert "«No quiero ir», dijo en voz baja." in parrafos
     assert any(p.startswith("El autobús") and p.endswith("otra manera.") for p in parrafos)
 
 
