@@ -1,0 +1,200 @@
+"""Lectura de archivos y división de textos en párrafos, frases y bloques.
+
+Todos los `Tramo` apuntan al texto original: `texto[t.inicio:t.fin] == t.texto`,
+y `texto` nunca tiene espacios al principio ni al final.
+"""
+
+import io
+import re
+import statistics
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import PurePath
+
+ABREVIATURAS = {"sr", "sra", "srta", "dr", "dra", "d", "dña", "etc", "pág", "págs", "núm", "av", "ud", "uds"}
+
+
+@dataclass(frozen=True)
+class Tramo:
+    inicio: int  # posición en caracteres del texto completo
+    fin: int  # exclusivo
+    texto: str
+
+
+def contar_palabras(texto: str) -> int:
+    return len(re.findall(r"\w+", texto))
+
+
+# --- Lectura de archivos ---------------------------------------------------
+
+def leer_archivo(nombre: str, datos: bytes) -> str:
+    extension = PurePath(nombre).suffix.lower()
+    if extension in (".txt", ".md"):
+        return _leer_texto_plano(datos)
+    if extension == ".docx":
+        return _leer_docx(datos)
+    if extension == ".pdf":
+        return _leer_pdf(datos)
+    raise ValueError(f"Formato no admitido: {extension or nombre}")
+
+
+def _leer_texto_plano(datos: bytes) -> str:
+    try:
+        texto = datos.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        texto = datos.decode("latin-1")
+    return texto.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _leer_docx(datos: bytes) -> str:
+    from docx import Document
+
+    documento = Document(io.BytesIO(datos))
+    return "\n\n".join(p.text.strip() for p in documento.paragraphs if p.text.strip())
+
+
+_FIN_DE_FRASE = (".", "?", "!", "…", ":", "»", '"', "”", ")")
+_RAYAS = ("—", "–")
+
+
+def _leer_pdf(datos: bytes) -> str:
+    from pypdf import PdfReader
+
+    paginas = []
+    for pagina in PdfReader(io.BytesIO(datos)).pages:
+        lineas = [l.strip() for l in (pagina.extract_text() or "").splitlines()]
+        paginas.append([l for l in lineas if l and not re.fullmatch(r"\d+", l)])
+
+    repetidas = _lineas_repetidas(paginas)
+    lineas = [
+        linea
+        for pagina in paginas
+        for linea in pagina
+        if _normalizar(linea) not in repetidas
+    ]
+    return _reconstruir_parrafos(lineas)
+
+
+def _normalizar(linea: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "", linea)).strip().lower()
+
+
+def _lineas_repetidas(paginas: list[list[str]]) -> set[str]:
+    """Cabeceras y pies: primera y última línea de página presentes en >30 % de las páginas (y en 2 al menos)."""
+    if len(paginas) < 2:
+        return set()
+    cuenta: Counter[str] = Counter()
+    for pagina in paginas:
+        bordes = {_normalizar(l) for l in pagina[:1] + pagina[-1:]}
+        cuenta.update(b for b in bordes if b)
+    return {linea for linea, veces in cuenta.items() if veces >= 2 and veces / len(paginas) > 0.3}
+
+
+def _reconstruir_parrafos(lineas: list[str]) -> str:
+    if not lineas:
+        return ""
+    # Un renglón de final de párrafo es claramente más corto que el ancho de caja.
+    ancho = statistics.quantiles([len(l) for l in lineas], n=10)[-1] if len(lineas) > 1 else len(lineas[0])
+    parrafos: list[str] = []
+    actual = lineas[0]
+    for anterior, linea in zip(lineas, lineas[1:]):
+        termina = anterior.endswith(_FIN_DE_FRASE)
+        if termina and (len(anterior) < 0.85 * ancho or linea.startswith(_RAYAS)):
+            parrafos.append(actual)
+            actual = linea
+        elif re.search(r"[^\W\d_]-$", anterior) and linea[:1].islower():
+            actual = actual[:-1] + linea  # palabra partida a final de renglón
+        else:
+            actual += " " + linea
+    parrafos.append(actual)
+    return "\n\n".join(parrafos)
+
+
+# --- División en párrafos y frases ----------------------------------------
+
+def _recortar(texto: str, inicio: int, fin: int, desplazamiento: int = 0) -> Tramo | None:
+    trozo = texto[inicio:fin]
+    limpio = trozo.strip()
+    if not limpio:
+        return None
+    ini = inicio + (len(trozo) - len(trozo.lstrip()))
+    return Tramo(ini + desplazamiento, ini + len(limpio) + desplazamiento, limpio)
+
+
+def dividir_en_parrafos(texto: str) -> list[Tramo]:
+    tramos, inicio = [], 0
+    for corte in re.finditer(r"\n[ \t\r]*\n\s*", texto):
+        tramo = _recortar(texto, inicio, corte.start())
+        if tramo:
+            tramos.append(tramo)
+        inicio = corte.end()
+    tramo = _recortar(texto, inicio, len(texto))
+    if tramo:
+        tramos.append(tramo)
+    return tramos
+
+
+_LIMITE_FRASE = re.compile(r"([.?!…]+)([»\"”’)\]]*)(\s+)(?=[A-ZÁÉÍÓÚÑÜ—–¿¡«\"“(\[])")
+
+
+def _es_limite_real(parrafo: str, m: re.Match) -> bool:
+    terminador, cierre = m.group(1), m.group(2)
+    siguiente = parrafo[m.end():m.end() + 2]
+    # Inciso del narrador: «—¿Y ahora qué? —dijo.» sigue en la misma frase.
+    if terminador[-1] in "?!" and siguiente[:1] in _RAYAS and siguiente[1:].islower():
+        return False
+    if terminador == "." and not cierre:
+        palabra = re.search(r"([^\W\d_]+)$", parrafo[:m.start()])
+        if palabra and (palabra.group(1).lower() in ABREVIATURAS or (len(palabra.group(1)) == 1 and palabra.group(1).isupper())):
+            return False
+    return True
+
+
+def dividir_en_frases(texto: str) -> list[Tramo]:
+    frases = []
+    for parrafo in dividir_en_parrafos(texto):
+        inicio = 0
+        for m in _LIMITE_FRASE.finditer(parrafo.texto):
+            if _es_limite_real(parrafo.texto, m):
+                frases.append(_recortar(parrafo.texto, inicio, m.end(2), parrafo.inicio))
+                inicio = m.end()
+        frases.append(_recortar(parrafo.texto, inicio, len(parrafo.texto), parrafo.inicio))
+    return [f for f in frases if f]
+
+
+# --- Bloques ---------------------------------------------------------------
+
+def _agrupar(texto: str, unidades: list[Tramo], max_palabras: int) -> list[Tramo]:
+    """Agrupa unidades consecutivas en tramos contiguos del original sin pasar de `max_palabras`."""
+    bloques: list[Tramo] = []
+    primera = ultima = None
+    palabras = 0
+    for u in unidades:
+        n = contar_palabras(u.texto)
+        if primera is not None and palabras + n > max_palabras:
+            bloques.append(Tramo(primera.inicio, ultima.fin, texto[primera.inicio:ultima.fin]))
+            primera, palabras = None, 0
+        if primera is None:
+            primera = u
+        ultima = u
+        palabras += n
+    if primera is not None:
+        bloques.append(Tramo(primera.inicio, ultima.fin, texto[primera.inicio:ultima.fin]))
+    return bloques
+
+
+def trocear(texto: str, max_palabras: int) -> list[Tramo]:
+    """Bloques de párrafos enteros; un párrafo largo se parte por frases y una frase larga queda sola."""
+    unidades: list[Tramo] = []
+    for parrafo in dividir_en_parrafos(texto):
+        if contar_palabras(parrafo.texto) <= max_palabras:
+            unidades.append(parrafo)
+            continue
+        unidades.extend(_trocear_parrafo(texto, parrafo, max_palabras))
+    return _agrupar(texto, unidades, max_palabras)
+
+
+def _trocear_parrafo(texto: str, parrafo: Tramo, max_palabras: int) -> list[Tramo]:
+    frases = [Tramo(f.inicio + parrafo.inicio, f.fin + parrafo.inicio, f.texto)
+              for f in dividir_en_frases(parrafo.texto)]
+    return _agrupar(texto, frases, max_palabras)

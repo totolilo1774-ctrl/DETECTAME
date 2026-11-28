@@ -1,0 +1,108 @@
+import re
+
+import pytest
+
+from detectame.textos import (
+    Tramo,
+    contar_palabras,
+    dividir_en_frases,
+    dividir_en_parrafos,
+    leer_archivo,
+    trocear,
+)
+
+
+def test_frases_respetan_abreviaturas_y_dialogo():
+    t = "Llegó el Sr. Gómez. —¿Y ahora qué? —dijo. Nadie contestó..."
+    assert [f.texto for f in dividir_en_frases(t)] == [
+        "Llegó el Sr. Gómez.",
+        "—¿Y ahora qué? —dijo.",
+        "Nadie contestó...",
+    ]
+
+
+def test_tramos_apuntan_al_original():
+    t = "Uno dos.\n\nTres cuatro."
+    for tr in dividir_en_frases(t) + dividir_en_parrafos(t):
+        assert t[tr.inicio:tr.fin] == tr.texto
+
+
+def test_tramos_sin_espacios_en_los_bordes_y_con_saltos_sueltos():
+    t = "  Uno dos.  \n\n\n  Tres\ncuatro. Cinco.  \n"
+    tramos = dividir_en_frases(t) + dividir_en_parrafos(t)
+    assert [p.texto for p in dividir_en_parrafos(t)] == ["Uno dos.", "Tres\ncuatro. Cinco."]
+    assert [f.texto for f in dividir_en_frases(t)] == ["Uno dos.", "Tres\ncuatro.", "Cinco."]
+    for tr in tramos:
+        assert t[tr.inicio:tr.fin] == tr.texto == tr.texto.strip()
+
+
+def test_texto_vacio():
+    assert dividir_en_frases("  \n ") == []
+    assert dividir_en_parrafos("") == []
+    assert trocear("", 100) == []
+
+
+def test_trocear_corta_en_parrafo_y_no_supera_maximo():
+    t = "\n\n".join(["palabra " * 40] * 10)
+    bloques = trocear(t, max_palabras=100)
+    assert len(bloques) == 5
+    assert all(contar_palabras(b.texto) <= 100 for b in bloques)
+    assert all(b.texto.endswith("palabra") for b in bloques)
+    assert re.sub(r"\s", "", "".join(t[b.inicio:b.fin] for b in bloques)) == re.sub(r"\s", "", t)
+    assert all(b.texto == t[b.inicio:b.fin] for b in bloques)
+
+
+def test_parrafo_gigante_se_corta_por_frases():
+    t = "Frase corta aquí. " * 300
+    bloques = trocear(t, 100)
+    assert len(bloques) > 1
+    assert all(contar_palabras(b.texto) <= 100 for b in bloques)
+    assert all(b.texto.endswith(".") and b.texto == t[b.inicio:b.fin] for b in bloques)
+
+
+def test_frase_mas_larga_que_el_maximo_es_su_propio_bloque():
+    larga = " ".join(["largo"] * 30) + "."
+    t = "Corta una.\n\n" + larga + " Corta dos."
+    bloques = trocear(t, 10)
+    assert larga in [b.texto for b in bloques]
+    assert [contar_palabras(b.texto) for b in bloques if b.texto != larga] == [2, 2]
+
+
+def test_pdf_maquetado_sin_numeros_ni_guiones(pdf_maquetado):
+    texto = leer_archivo("libro.pdf", pdf_maquetado)
+    assert "pala- bra" not in texto and "palabra" in texto
+    assert "pala-" not in texto
+    assert not re.search(r"^\s*\d+\s*$", texto, re.M)
+    assert texto.count("NO QUIERO IR A TRABAJAR") <= 1  # cabecera repetida eliminada
+
+
+def test_pdf_reconstruye_parrafos(pdf_maquetado):
+    parrafos = [p.texto for p in dividir_en_parrafos(leer_archivo("libro.pdf", pdf_maquetado))]
+    assert parrafos[0].startswith("Era una mañana") and parrafos[0].endswith("Caminó despacio.")
+    assert "\n" not in parrafos[0]
+    assert "—No quiero ir —dijo en voz baja." in parrafos
+    assert any(p.startswith("El autobús") and p.endswith("otra manera.") for p in parrafos)
+
+
+def test_docx_se_lee_por_parrafos(docx_sencillo):
+    texto = leer_archivo("a.docx", docx_sencillo)
+    assert [p.texto for p in dividir_en_parrafos(texto)] == [
+        "Primer párrafo del documento.",
+        "Segundo párrafo, con otra frase.",
+    ]
+
+
+def test_txt_y_md():
+    assert leer_archivo("a.txt", "Hola\r\nmundo".encode("utf-8")) == "Hola\nmundo"
+    assert leer_archivo("A.MD", "# Título".encode("utf-8")) == "# Título"
+    assert leer_archivo("a.txt", "año".encode("latin-1")) == "año"
+
+
+def test_formato_no_admitido():
+    with pytest.raises(ValueError, match="Formato no admitido"):
+        leer_archivo("x.odt", b"")
+
+
+def test_tramo_es_inmutable():
+    with pytest.raises(Exception):
+        Tramo(0, 1, "a").inicio = 3  # type: ignore[misc]
