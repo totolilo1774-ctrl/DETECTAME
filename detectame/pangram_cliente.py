@@ -1,5 +1,6 @@
 """Envoltorio del SDK de Pangram: segunda opinión opcional sobre un texto."""
 
+import re
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 
@@ -54,45 +55,18 @@ def _normalizar(original: str) -> tuple[str, list[int]]:
     return "".join(salida), origen
 
 
-_ANCLA = 8  # caracteres que deben coincidir para dar por recuperado el alineamiento
-_DESVIO_MAXIMO = 300  # mayor desfase que se busca antes de recurrir a SequenceMatcher
+_TOKEN = re.compile(r"\w+|[^\w\s]")
 
 
 def _alinear(a: str, b: str) -> list[tuple[int, int, int]]:
-    """Bloques coincidentes (i, j, tamaño) entre dos textos casi idénticos, en tiempo lineal.
-
-    Recorre ambos a la vez y, ante una diferencia, busca el menor desfase (sustitución, borrado o inserción)
-    tras el cual vuelven a coincidir ANCLA caracteres. Si no lo encuentra, delega el resto en SequenceMatcher.
-    """
-    n, m = len(a), len(b)
-    bloques: list[tuple[int, int, int]] = []
-    i = j = 0
-    while i < n and j < m:
-        k = 0
-        while i + k < n and j + k < m and a[i + k] == b[j + k]:
-            k += 1
-        if k:
-            bloques.append((i, j, k))
-            i, j = i + k, j + k
-            continue
-        for d in range(1, _DESVIO_MAXIMO + 1):
-            hallado = next(
-                (
-                    (ii, jj)
-                    for ii, jj in ((i + d, j + d), (i + d, j), (i, j + d))
-                    if ii < n and jj < m and a[ii:ii + _ANCLA] == b[jj:jj + _ANCLA]
-                    and len(a[ii:ii + _ANCLA]) == len(b[jj:jj + _ANCLA])
-                ),
-                None,
-            )
-            if hallado:
-                i, j = hallado
-                break
-        else:
-            for x, y, tam in SequenceMatcher(None, a[i:], b[j:], autojunk=False).get_matching_blocks():
-                if tam:
-                    bloques.append((i + x, j + y, tam))
-            return bloques
+    """Bloques coincidentes (i, j, tamaño) en caracteres, alineando por palabras y signos con SequenceMatcher."""
+    ta = [(m.group(), m.start()) for m in _TOKEN.finditer(a)]
+    tb = [(m.group(), m.start()) for m in _TOKEN.finditer(b)]
+    bloques = []
+    for x, y, tam in SequenceMatcher(None, [t for t, _ in ta], [t for t, _ in tb], autojunk=False).get_matching_blocks():
+        for k in range(tam):
+            texto, i = ta[x + k]
+            bloques.append((i, tb[y + k][1], len(texto)))
     return bloques
 
 
@@ -100,7 +74,7 @@ def recolocar(original: str, devuelto: str, ventanas: list[VentanaPangram]) -> l
     """Traslada las ventanas, medidas sobre el texto que devuelve Pangram (normalizado), al texto original.
 
     Primero aplica al original las normalizaciones conocidas (comillas, espacios y saltos repetidos) con un
-    mapa de índices; lo que aún difiera se alinea con _alinear. Cada extremo se lleva al carácter coincidente más cercano
+    mapa de índices; lo que aún difiera se alinea por palabras con SequenceMatcher. Cada extremo se lleva al carácter coincidente más cercano
     hacia dentro de la ventana, de modo que el tramo resultante nunca incluye texto vecino ajeno.
     """
     if original == devuelto or not ventanas:

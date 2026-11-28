@@ -130,3 +130,65 @@ def test_rendimiento_diferencias_arbitrarias():
     # el tramo de cada ventana en el original cae donde debe (mismo texto salvo las alteraciones)
     for v, w in zip(vs, salida):
         assert abs(w.inicio - v.inicio) < 100
+
+
+def _frases(n, salto=" "):
+    return [f"Frase {i} que la gente de los pueblos vio en la casa de los otros." for i in range(n)]
+
+
+def _comprobar(original, devuelto, objetivos):
+    vs = []
+    for o in objetivos:
+        i = devuelto.index(o)
+        vs.append(ventana(i, i + len(o)))
+    for o, w in zip(objetivos, recolocar(original, devuelto, vs)):
+        assert original[w.inicio:w.fin] == o
+
+
+def test_frases_borradas_en_prosa_repetitiva():
+    f = _frases(200)
+    original = " ".join(f)
+    devuelto = " ".join(f[:50] + f[52:])
+    _comprobar(original, devuelto, ["Frase 40 que la gente", "Frase 100 que la gente de los pueblos", f[199]])
+
+
+def test_frase_insertada():
+    f = _frases(200)
+    original = " ".join(f[:80] + ["Una frase intrusa totalmente distinta."] + f[80:])
+    devuelto = " ".join(f)
+    _comprobar(original, devuelto, ["Frase 79 que la gente", "Frase 80 que la gente", "Frase 150 que la gente"])
+
+
+def test_insercion_de_400_caracteres():
+    f = _frases(200)
+    original = " ".join(f)
+    devuelto = " ".join(f[:60]) + " " + "x" * 400 + " " + " ".join(f[60:])
+    _comprobar(original, devuelto, ["Frase 59 que la gente", "Frase 61 que la gente", "Frase 190 que la gente"])
+
+
+def test_normalizaciones_mixtas_y_palabra_cambiada():
+    original = "Ella dijo «vamos»  ya.\n\nÉl contestó «quizá»  tarde.\n\nLuego calló del todo."
+    devuelto = 'Ella dijo "vamos" ya.\nÉl contestó "tal vez" tarde.\nLuego calló del todo.'
+    _comprobar(original, devuelto, ["Luego calló del todo.", "Ella dijo"])
+
+
+def test_ventana_tras_divergencia_de_500_caracteres():
+    f = _frases(200)
+    original = " ".join(f[:40]) + " " + "q" * 500 + " " + " ".join(f[40:])
+    devuelto = " ".join(f[:40]) + " " + "z" * 500 + " " + " ".join(f[40:])
+    _comprobar(original, devuelto, ["Frase 41 que la gente", "Frase 120 que la gente"])
+
+
+def test_rendimiento_sustituciones_insercion_y_borrado():
+    original, azar = _bloque(3)
+    d = list(original.replace("«", '"').replace("»", '"'))
+    for _ in range(400):
+        d[azar.randrange(len(d))] = azar.choice("xyz")
+    d = "".join(d)
+    d = d[:9000] + "Un añadido muy largo " * 20 + d[9000:]
+    d = d[:15000] + d[15030:]
+    vs = _ventanas(d)
+    t = time.perf_counter()
+    salida = recolocar(original, d, vs)
+    assert time.perf_counter() - t < 1
+    assert all(0 <= v.inicio <= v.fin <= len(original) for v in salida)
