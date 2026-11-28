@@ -286,7 +286,7 @@ def test_sin_empuje_hacia_ia_no_hay_contribuciones(detector_entrenado):
     clf.coef_ = np.zeros_like(clf.coef_)
     [p] = detector_entrenado.predecir([humano], [], cargar_rasgos())
     assert p.contribuciones == []
-    assert p.texto.endswith("% IA. Ningún rasgo empuja hacia la IA en este fragmento.")
+    assert p.texto.endswith("IA. Ningún rasgo empuja hacia la IA en este fragmento.")
 
 
 @pytest.mark.parametrize(
@@ -309,13 +309,77 @@ def test_gramatica_de_la_frase(contribs, esperado):
     assert texto == f"87 % IA. {esperado}"
 
 
-def test_nombres_legibles_de_metricas():
-    assert det.NOMBRES_METRICAS == {
-        "variacion_frases": "la uniformidad de las frases",
-        "riqueza_lexica": "la pobreza de vocabulario",
-        "inicios_repetidos": "los inicios repetidos",
-        "longitud_media_frase": "la longitud media de frase",
-    }
+def test_nombre_de_metrica_segun_signo():
+    assert det.NOMBRES_METRICAS["variacion_frases"] == ("la variedad de las frases", "la uniformidad de las frases")
+    assert det.NOMBRES_METRICAS["riqueza_lexica"][1] == "la pobreza de vocabulario"
+    assert det.NOMBRES_METRICAS["inicios_repetidos"][0] == "la abundancia de inicios repetidos"
+
+
+def _fijar_modelo(detector, coefs, medias=None):
+    """Sustituye coeficientes y estandarizador para forzar un caso concreto."""
+    clf = detector._pipe.named_steps["clf"]
+    sc = detector._pipe.named_steps["scaler"]
+    clf.coef_ = np.array([[coefs.get(f, 0.0) for f in detector._features]])
+    clf.intercept_ = np.zeros(1)
+    sc.mean_ = np.array([(medias or {}).get(f, 0.0) for f in detector._features])
+    sc.scale_ = np.ones(len(detector._features))
+    sc.var_ = np.ones(len(detector._features))
+
+
+def test_rasgo_con_coeficiente_negativo_y_sin_coincidencias_no_se_cita(detector_entrenado):
+    _fijar_modelo(
+        detector_entrenado,
+        {"rasgo:cabe_destacar": -2.0, "longitud_media_frase": 0.1},
+        {"rasgo:cabe_destacar": 5.0, "longitud_media_frase": 10.0},
+    )
+    g = _grupo({"variacion_frases": 0, "riqueza_lexica": 0, "inicios_repetidos": 0, "longitud_media_frase": 20.0})
+    [p] = detector_entrenado.predecir([g], [], cargar_rasgos())
+    assert [c.clave for c in p.contribuciones] == ["longitud_media_frase"]
+    assert "cabe destacar" not in p.texto
+    assert p.contribuciones[0].nombre == "las frases largas"
+    print(p.texto)
+
+
+def test_metrica_se_nombra_por_el_signo_del_valor(detector_entrenado):
+    _fijar_modelo(
+        detector_entrenado,
+        {"variacion_frases": -1.0, "riqueza_lexica": -1.0},
+        {"variacion_frases": 0.5, "riqueza_lexica": 0.5},
+    )
+    # variación por encima de la media y riqueza por debajo, ambas con coeficiente negativo
+    g = _grupo({"variacion_frases": 0.9, "riqueza_lexica": 0.3, "inicios_repetidos": 0, "longitud_media_frase": 0})
+    [p] = detector_entrenado.predecir([g], [], cargar_rasgos())
+    nombres = {c.clave: c.nombre for c in p.contribuciones}
+    # variación alta con coef < 0 empuja hacia lo humano (no se cita); riqueza baja con coef < 0 sí
+    assert nombres == {"riqueza_lexica": "la pobreza de vocabulario"}
+    assert "uniformidad" not in p.texto
+    print(p.texto)
+
+
+def test_metrica_con_valor_alto_usa_el_nombre_de_alto(detector_entrenado):
+    _fijar_modelo(detector_entrenado, {"inicios_repetidos": 1.0}, {"inicios_repetidos": 0.1})
+    g = _grupo({"variacion_frases": 0, "riqueza_lexica": 0, "inicios_repetidos": 0.5, "longitud_media_frase": 0})
+    [p] = detector_entrenado.predecir([g], [], cargar_rasgos())
+    assert [c.nombre for c in p.contribuciones] == ["la abundancia de inicios repetidos"]
+    print(p.texto)
+
+
+@pytest.mark.parametrize(
+    "prob, esperado",
+    [(0.996, "Más del 99 % IA."), (0.99, "Más del 99 % IA."), (0.004, "Menos del 1 % IA."), (0.0, "Menos del 1 % IA."),
+     (0.87, "87 % IA."), (0.985, "99 % IA."), (0.01, "1 % IA."), (0.5, "50 % IA.")],
+)
+def test_cabeza_acotada(prob, esperado):
+    assert det._cabeza(prob) == esperado
+    assert not det._redactar(prob, [])[0].islower()
+
+
+def test_medicion_sin_medir():
+    m = Medicion(None, None, None, None, 0, "2026-01-01T00:00:00", 1)
+    assert set(m.resumen().values()) == {"sin medir"}
+    m2 = Medicion(0.9, 0.03, None, 0.95, 10, "x", 1)
+    assert m2.resumen() == {"aciertos": "90 %", "falsos_positivos_humanos": "3 %",
+                            "falsos_positivos_propios": "sin medir", "aciertos_ia": "95 %"}
 
 
 # --- carga y reentreno ------------------------------------------------------------------

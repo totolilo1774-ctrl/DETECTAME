@@ -32,23 +32,38 @@ CRECIMIENTO_REENTRENO = 1.10
 PESO_MIN = 1.0  # no se cita un rasgo que aporta menos del 1 % del empuje
 SEMILLA = 0
 
+# (nombre si el valor está por encima de la media, nombre si está por debajo)
 NOMBRES_METRICAS = {
-    "variacion_frases": "la uniformidad de las frases",
-    "riqueza_lexica": "la pobreza de vocabulario",
-    "inicios_repetidos": "los inicios repetidos",
-    "longitud_media_frase": "la longitud media de frase",
+    "variacion_frases": ("la variedad de las frases", "la uniformidad de las frases"),
+    "riqueza_lexica": ("la riqueza de vocabulario", "la pobreza de vocabulario"),
+    "inicios_repetidos": ("la abundancia de inicios repetidos", "la escasez de inicios repetidos"),
+    "longitud_media_frase": ("las frases largas", "las frases cortas"),
 }
+SIN_MEDIR = "sin medir"
 
 
 @dataclass
 class Medicion:
-    aciertos: float
-    falsos_positivos_humanos: float
+    aciertos: float | None  # None = no se pudo medir
+    falsos_positivos_humanos: float | None
     falsos_positivos_propios: float | None
-    aciertos_ia: float
+    aciertos_ia: float | None
     grupos: int
     fecha: str
     palabras_base: int
+
+    def resumen(self) -> dict[str, str]:
+        """Cada cifra como porcentaje en español, o «sin medir»."""
+
+        def f(x: float | None) -> str:
+            return SIN_MEDIR if x is None else pct(100 * x)
+
+        return {
+            "aciertos": f(self.aciertos),
+            "falsos_positivos_humanos": f(self.falsos_positivos_humanos),
+            "falsos_positivos_propios": f(self.falsos_positivos_propios),
+            "aciertos_ia": f(self.aciertos_ia),
+        }
 
 
 @dataclass
@@ -135,12 +150,11 @@ def _medir(y: np.ndarray, capas: np.ndarray, pred: np.ndarray, valido: np.ndarra
     humano = valido & (y == 0)
     propia = valido & (capas == "propia")
     ia = valido & (y == 1)
-    aciertos = _tasa(valido, pred == y)
     return Medicion(
-        aciertos=aciertos if aciertos is not None else 0.0,
-        falsos_positivos_humanos=_tasa(humano, pred == 1) or 0.0,
+        aciertos=_tasa(valido, pred == y),
+        falsos_positivos_humanos=_tasa(humano, pred == 1),
         falsos_positivos_propios=_tasa(propia, pred == 1),
-        aciertos_ia=_tasa(ia, pred == 1) or 0.0,
+        aciertos_ia=_tasa(ia, pred == 1),
         grupos=int(valido.sum()),
         fecha=datetime.now().isoformat(timespec="seconds"),
         palabras_base=palabras,
@@ -194,8 +208,18 @@ def entrenar(base: BaseReferencia, ruta_modelo: Path) -> Medicion:
 # --- Explicación ------------------------------------------------------------------------
 
 
+def _cabeza(probabilidad: float) -> str:
+    """«Más del 99 % IA.» / «Menos del 1 % IA.» / entero redondeado: nunca certeza absoluta."""
+    p = 100 * probabilidad
+    if p >= 99:
+        return "Más del 99 % IA."
+    if p < 1:
+        return "Menos del 1 % IA."
+    return f"{num(p)} % IA."
+
+
 def _redactar(probabilidad: float, contribuciones: list[Contribucion]) -> str:
-    cabeza = f"{pct(100 * probabilidad)} IA."
+    cabeza = _cabeza(probabilidad)
     if not contribuciones:
         return f"{cabeza} Ningún rasgo empuja hacia la IA en este fragmento."
     primero, *resto = contribuciones
@@ -247,11 +271,12 @@ class Detector:
                     X[fila, col] = m.valores[nombre]
         return X
 
-    def _nombre(self, clave: str, rasgos: list[Rasgo]) -> str:
+    def _nombre(self, clave: str, z: float, rasgos: list[Rasgo]) -> str:
         if clave.startswith("rasgo:"):
             nombre = next((r.nombre for r in rasgos if r.id == clave[6:]), clave[6:])
             return f"«{nombre}»"
-        return NOMBRES_METRICAS.get(clave, clave)
+        alto, bajo = NOMBRES_METRICAS.get(clave, (clave, clave))
+        return alto if z > 0 else bajo
 
     def predecir(
         self, metricas: list[MetricasParrafo], coincidencias: list[Coincidencia], rasgos: list[Rasgo]
@@ -261,15 +286,21 @@ class Detector:
         X = self._vector(metricas, coincidencias)
         scaler, clf = self._pipe.named_steps["scaler"], self._pipe.named_steps["clf"]
         probabilidades = self._pipe.predict_proba(X)[:, 1]
-        empujes = scaler.transform(X) * clf.coef_[0]  # coeficiente × valor estandarizado
+        z = scaler.transform(X)
+        coef = clf.coef_[0]
+        empujes = z * coef  # coeficiente × valor estandarizado
+        # Un rasgo solo se cita si está presente: coeficiente > 0 y frecuencia por encima de la media.
+        # (Con coeficiente < 0 un empuje positivo vendría de su ausencia, que no es una prueba.)
+        es_rasgo = np.array([f.startswith("rasgo:") for f in self._features])
+        empujes = np.where(es_rasgo & (coef <= 0), 0.0, empujes)
         resultado = []
-        for m, p, fila in zip(metricas, probabilidades, empujes):
+        for m, p, fila, zf in zip(metricas, probabilidades, empujes, z):
             p = float(p)
             positivos = np.where(fila > 0)[0]
             total = float(fila[positivos].sum())
             orden = sorted(positivos, key=lambda j: -fila[j])[:3]
             contribuciones = [
-                Contribucion(self._features[j], self._nombre(self._features[j], rasgos), 100.0 * float(fila[j]) / total)
+                Contribucion(self._features[j], self._nombre(self._features[j], float(zf[j]), rasgos), 100.0 * float(fila[j]) / total)
                 for j in orden
             ]
             contribuciones = [c for c in contribuciones if c.peso >= PESO_MIN]
