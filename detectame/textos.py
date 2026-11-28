@@ -290,3 +290,46 @@ def _trocear_parrafo(texto: str, parrafo: Tramo, max_palabras: int) -> list[Tram
     frases = [Tramo(f.inicio + parrafo.inicio, f.fin + parrafo.inicio, f.texto)
               for f in dividir_en_frases(parrafo.texto)]
     return _agrupar(texto, frases, max_palabras)
+
+
+# --- Capítulos -------------------------------------------------------------
+
+_ROMANO = r"(?=[IVXLCDM])M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})"
+_ENCABEZADO_FUERTE = re.compile(
+    rf"(?:(?:Capítulo|CAPÍTULO)\s+(?:\d{{1,4}}|{_ROMANO})\b(?:[.:—–-]?\s*\S.{{0,80}})?\.?|{_ROMANO}\.?|\d{{1,4}}\.)"
+)
+_MAX_TITULO_MAYUSCULAS = 60
+_MAX_PALABRAS_TITULO = 8
+
+
+def _titulo_en_mayusculas(linea: str) -> bool:
+    letras = [c for c in linea if c.isalpha()]
+    return (
+        len(letras) >= 3
+        and len(linea) <= _MAX_TITULO_MAYUSCULAS
+        and contar_palabras(linea) <= _MAX_PALABRAS_TITULO
+        and all(c.isupper() for c in letras)
+        and not linea.endswith((".", ",", ";"))
+    )
+
+
+def encontrar_encabezados(texto: str) -> list[Tramo]:
+    """Líneas sueltas que abren capítulo: «Capítulo 3»/«CAPÍTULO III» (con o sin título detrás),
+    un número romano solo, un número con punto solo, o una línea corta en mayúsculas entre líneas en blanco."""
+    encabezados = []
+    for parrafo in dividir_en_parrafos(texto):
+        primera = parrafo.texto.split("\n", 1)[0].strip()
+        solo = "\n" not in parrafo.texto
+        if _ENCABEZADO_FUERTE.fullmatch(primera) or (solo and _titulo_en_mayusculas(primera)):
+            encabezados.append(Tramo(parrafo.inicio, parrafo.inicio + len(primera), primera))
+    return encabezados
+
+
+def detectar_capitulos(texto: str) -> list[Tramo]:
+    """Tramos contiguos que cubren el texto, cada uno desde su encabezado hasta el siguiente.
+    El texto anterior al primer encabezado es un tramo aparte; sin encabezados, un único tramo."""
+    inicios = [e.inicio for e in encontrar_encabezados(texto)]
+    if not inicios or inicios[0] > 0 and texto[:inicios[0]].strip():
+        inicios.insert(0, 0)
+    cortes = inicios + [len(texto)]
+    return [t for a, b in zip(cortes, cortes[1:]) if (t := _recortar(texto, a, b))]

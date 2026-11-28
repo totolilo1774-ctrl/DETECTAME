@@ -110,3 +110,16 @@ def test_categoria_coherente_con_la_cifra_mostrada():
     assert componer_veredicto([pred(0.696, 5)], None, lectura("x"), None).categoria == "probablemente IA"
     assert componer_veredicto([pred(0.304, 5)], None, lectura("x"), None).categoria == "probablemente humano"
     assert componer_veredicto([pred(0.696, 5)], pangram(0.304), lectura("x"), None).discrepancia
+
+
+def test_sin_lectura_de_claude_no_dice_que_claude_leyo():
+    aviso = "Análisis rápido sin detector entrenado: solo hay cifras de comparación."
+    v = componer_veredicto(None, None, lectura("mixto"), None, sin_claude=aviso)
+    assert v.fuente == "respaldo" and v.porcentaje_ia is None
+    assert v.aviso == aviso and "Claude" not in v.aviso
+    assert v.categoria == "sin veredicto" and v.lectura_claude == ""
+
+
+def test_sin_lectura_de_claude_con_propio_no_cambia_el_veredicto():
+    v = componer_veredicto([pred(0.9, 10)], None, lectura("mixto"), None, sin_claude="x")
+    assert v.fuente == "propio" and v.aviso is None and v.lectura_claude == ""

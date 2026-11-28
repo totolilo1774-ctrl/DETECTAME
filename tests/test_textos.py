@@ -139,3 +139,37 @@ def test_epub_noteref_en_linea_no_parte_el_parrafo():
         z.writestr("c.opf", '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
         z.writestr("a.xhtml", cuerpo)
     assert leer_archivo("l.epub", buf.getvalue()) == "x y"
+
+
+# --- Capítulos ---------------------------------------------------------------
+
+from detectame.textos import detectar_capitulos  # noqa: E402
+
+
+def _cuerpo(n):
+    return f"Este es el cuerpo del capítulo número {n}, con varias frases. Sigue la historia."
+
+
+def test_capitulos_con_numeros_romanos():
+    t = "\n\n".join(f"Capítulo {r}\n\n{_cuerpo(i)}" for i, r in enumerate(["I", "II", "III"]))
+    caps = detectar_capitulos(t)
+    assert [c.texto.splitlines()[0] for c in caps] == ["Capítulo I", "Capítulo II", "Capítulo III"]
+    for c in caps:
+        assert t[c.inicio:c.fin] == c.texto
+    assert caps[0].inicio == 0 and caps[-1].fin == len(t)
+
+
+def test_sin_capitulos_un_solo_tramo():
+    t = "Una frase cualquiera.\n\nOtra frase más."
+    assert detectar_capitulos(t) == [Tramo(0, len(t), t)]
+
+
+def test_otros_encabezados_y_prologo():
+    t = "Prólogo sin título.\n\nIV\n\nTexto.\n\n2.\n\nMás texto.\n\nEL REGRESO\n\nFin.\n\nCAPÍTULO 7: La huida\nY se fue."
+    caps = detectar_capitulos(t)
+    assert [c.texto.splitlines()[0] for c in caps] == ["Prólogo sin título.", "IV", "2.", "EL REGRESO", "CAPÍTULO 7: La huida"]
+
+
+def test_no_son_encabezados():
+    t = "Hola.\n\nCapítulo aparte, dijo ella.\n\nNO LO SÉ, GRITÓ ÉL MIENTRAS SE MARCHABA CORRIENDO POR LA CALLE MAYOR DEL PUEBLO.\n\nCapitulo"
+    assert len(detectar_capitulos(t)) == 1

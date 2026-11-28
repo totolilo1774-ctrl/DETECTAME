@@ -19,6 +19,8 @@ AVISO_RESPALDO = (
     "La fiabilidad es claramente menor."
 )
 
+SIN_VEREDICTO = "sin veredicto"
+
 
 @dataclass
 class Veredicto:
@@ -88,7 +90,10 @@ def componer_veredicto(
     lectura: LecturaVerificada,
     medicion: Medicion | None,
     nota_parcial: str | None = None,
+    sin_claude: str | None = None,
 ) -> Veredicto:
+    """`sin_claude`: aviso que sustituye al del respaldo cuando Claude no ha leído el texto
+    (análisis rápido, o todas sus lecturas fallaron); entonces no se atribuye ninguna lectura a Claude."""
     aviso = None
     discrepancia = None
     segunda = None
@@ -106,8 +111,8 @@ def componer_veredicto(
     else:
         fuente = "respaldo"
         porcentaje = None
-        categoria = lectura.lectura_global
-        aviso = AVISO_RESPALDO
+        categoria = SIN_VEREDICTO if sin_claude else lectura.lectura_global
+        aviso = sin_claude or AVISO_RESPALDO
     if nota_parcial:
         nota = nota_parcial if nota_parcial.rstrip()[-1:] in ".…!?" else f"{nota_parcial}."
         aviso = f"{aviso} {nota}" if aviso else nota
@@ -117,7 +122,7 @@ def componer_veredicto(
         categoria=categoria,
         aviso=aviso,
         discrepancia=discrepancia,
-        lectura_claude=lectura.lectura_global,
+        lectura_claude="" if sin_claude else lectura.lectura_global,
         segunda_opinion=segunda,
         fiabilidad=_fiabilidad(medicion),
     )
