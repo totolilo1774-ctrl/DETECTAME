@@ -246,7 +246,7 @@ class BaseReferencia:
         ).fetchone()
         return fila[0]
 
-    def percentil(self, metrica: str, valor: float, capa: str | None = None) -> float | None:
+    def _valores_ordenados(self, metrica: str, capa: str | None) -> list[float]:
         if metrica not in METRICAS:
             raise ValueError(f"Métrica desconocida: {metrica}.")
         capas = CAPAS_HUMANAS if capa is None else (capa,)
@@ -262,9 +262,20 @@ class BaseReferencia:
                 )
             ]
             self._cache[clave] = valores
+        return valores
+
+    def percentil(self, metrica: str, valor: float, capa: str | None = None) -> float | None:
+        valores = self._valores_ordenados(metrica, capa)
         if not valores:
             return None
         return 100.0 * bisect.bisect_right(valores, valor) / len(valores)
+
+    def mediana(self, metrica: str, capa: str | None = None) -> float | None:
+        valores = self._valores_ordenados(metrica, capa)
+        if not valores:
+            return None
+        n = len(valores)
+        return valores[n // 2] if n % 2 else (valores[n // 2 - 1] + valores[n // 2]) / 2
 
     def frecuencia(self, rasgo_id: str, capa: str | None = None) -> tuple[int, int] | None:
         capas = CAPAS_HUMANAS if capa is None else (capa,)

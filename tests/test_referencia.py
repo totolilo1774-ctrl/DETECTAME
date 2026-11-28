@@ -264,3 +264,11 @@ def test_migracion_reconstruye_parrafos_con_id(base_formato_tarea7):
     X, y, libros, capas = b.filas_entrenamiento()
     assert len(X) == 1 and libros == [1]
     assert BaseReferencia(base_formato_tarea7).avisos_apertura == []
+
+
+def test_mediana_por_capa(base_con_dos_capas):
+    m = base_con_dos_capas.mediana("longitud_media_frase")
+    assert m is not None and base_con_dos_capas.percentil("longitud_media_frase", m) >= 50
+    assert base_con_dos_capas.mediana("longitud_media_frase", capa="propia") is None
+    with pytest.raises(ValueError):
+        base_con_dos_capas.mediana("no_existe")
