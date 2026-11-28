@@ -82,3 +82,31 @@ def test_fiabilidad():
     v = componer_veredicto([pred(0.5, 5)], None, lectura("x"), medicion(fp_h=None))
     assert v.fiabilidad == "Este detector todavía no tiene una medición de fiabilidad."
     assert componer_veredicto([pred(0.5, 5)], None, lectura("x"), None).fiabilidad is None
+
+
+def test_fiabilidad_casi_cero_sin_articulo():
+    v = componer_veredicto([pred(0.5, 5)], None, lectura("x"), medicion(fp_h=0.0005, fp_p=0.0005))
+    assert v.fiabilidad == (
+        "Este detector confunde menos del 0,1 % de los párrafos humanos con IA (menos del 0,1 % de los tuyos)."
+    )
+
+
+def test_nota_parcial_no_duplica_puntuacion():
+    for nota in ("Pangram analizó 4 de 10 bloques.", "Pangram analizó 4 de 10…", "¿Parcial?", "Aviso!"):
+        v = componer_veredicto(None, None, lectura("x"), None, nota_parcial=nota)
+        assert v.aviso.endswith(nota) and not v.aviso.endswith(nota[-1] * 2) and ".." not in v.aviso
+
+
+def test_discrepancia_etiqueta_cifras():
+    v = componer_veredicto([pred(0.8, 5)], pangram(0.2), lectura("x"), None)
+    assert v.discrepancia == (
+        "El detector propio da un 80 % de IA y Pangram un 20 %. No coinciden: mira las pruebas antes de fiarte de ninguno."
+    )
+    v = componer_veredicto([pred(0.8, 5)], pangram(0.0005), lectura("x"), None)
+    assert "Pangram menos del 0,1 %." in v.discrepancia
+
+
+def test_categoria_coherente_con_la_cifra_mostrada():
+    assert componer_veredicto([pred(0.696, 5)], None, lectura("x"), None).categoria == "probablemente IA"
+    assert componer_veredicto([pred(0.304, 5)], None, lectura("x"), None).categoria == "probablemente humano"
+    assert componer_veredicto([pred(0.696, 5)], pangram(0.304), lectura("x"), None).discrepancia

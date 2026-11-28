@@ -5,7 +5,7 @@ from typing import Literal
 
 from detectame.claude_lector import LecturaVerificada
 from detectame.detector import Medicion, Prediccion
-from detectame.formato import pct
+from detectame.formato import pct, redondear
 from detectame.pangram_cliente import ResultadoPangram
 from detectame.textos import contar_palabras
 
@@ -32,10 +32,15 @@ class Veredicto:
     fiabilidad: str | None = None
 
 
+def _entero(p: float) -> int:
+    """Porcentaje entero tal y como se muestra (para que categoría y cifra no se contradigan)."""
+    return int(redondear(100 * p, 0))
+
+
 def _categoria(p: float) -> str:
-    if p >= UMBRAL_ALTO:
+    if _entero(p) >= 100 * UMBRAL_ALTO:
         return "probablemente IA"
-    if p <= UMBRAL_BAJO:
+    if _entero(p) <= 100 * UMBRAL_BAJO:
         return "probablemente humano"
     return "mixto"
 
@@ -48,24 +53,31 @@ def _media_ponderada(propio: list[Prediccion]) -> float:
     return sum(p.probabilidad_ia * w for p, w in zip(propio, pesos)) / total
 
 
+def _articulo(texto: str, articulo: str) -> str:
+    """«el 3 %», pero «menos del 0,1 %» sin artículo."""
+    return texto if texto.startswith("menos") else f"{articulo} {texto}"
+
+
 def _fiabilidad(medicion: Medicion | None) -> str | None:
     if medicion is None:
         return None
     fp = medicion.falsos_positivos_humanos
     if fp is None:
         return "Este detector todavía no tiene una medición de fiabilidad."
-    frase = f"Este detector confunde el {pct(100 * fp)} de los párrafos humanos con IA"
+    frase = f"Este detector confunde {_articulo(pct(100 * fp), 'el')} de los párrafos humanos con IA"
     fpp = medicion.falsos_positivos_propios
     if fpp is not None:
-        frase += f" (el {pct(100 * fpp)} de los tuyos)"
+        frase += f" ({_articulo(pct(100 * fpp), 'el')} de los tuyos)"
     return frase + "."
 
 
 def _discrepancia(a: float, b: float) -> str | None:
-    if (a >= UMBRAL_ALTO and b <= UMBRAL_BAJO) or (a <= UMBRAL_BAJO and b >= UMBRAL_ALTO):
+    alto, bajo = 100 * UMBRAL_ALTO, 100 * UMBRAL_BAJO
+    ea, eb = _entero(a), _entero(b)
+    if (ea >= alto and eb <= bajo) or (ea <= bajo and eb >= alto):
         return (
-            f"El detector propio y Pangram no coinciden: {pct(100 * a)} frente a {pct(100 * b)}. "
-            "Mira las pruebas antes de fiarte de ninguno."
+            f"El detector propio da {_articulo(pct(100 * a), 'un')} de IA y Pangram "
+            f"{_articulo(pct(100 * b), 'un')}. No coinciden: mira las pruebas antes de fiarte de ninguno."
         )
     return None
 
@@ -97,7 +109,8 @@ def componer_veredicto(
         categoria = lectura.lectura_global
         aviso = AVISO_RESPALDO
     if nota_parcial:
-        aviso = f"{aviso} {nota_parcial}." if aviso else f"{nota_parcial}."
+        nota = nota_parcial if nota_parcial.rstrip()[-1:] in ".…!?" else f"{nota_parcial}."
+        aviso = f"{aviso} {nota}" if aviso else nota
     return Veredicto(
         fuente=fuente,
         porcentaje_ia=porcentaje,
