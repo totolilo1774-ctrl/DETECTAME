@@ -873,3 +873,12 @@ def test_salir_apaga(cliente, monkeypatch):
 - [ ] **Step 5: Commit** `feat: instalador para Windows construido en GitHub Actions`
 
 > **Orden de ejecución actualizado:** 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, 17, 10, 11, 12, 13, 14 (solo manual), **18**.
+
+### Task 19: Comparador solo hacia el lado de la IA (spec §7.5, revisión tras la prueba real)
+
+**Files:** Modify `detectame/comparador.py`, `detectame/referencia.py` (`proponer_metadatos`); Test `tests/test_comparador.py`, `tests/test_referencia.py`.
+
+- `UMBRAL_PERCENTIL = 1.0`. `DIRECCIONES_FIJAS = {"variacion_frases": "bajo", "riqueza_lexica": "bajo", "inicios_repetidos": "alto", "longitud_media_frase": "ambos"}`. `def direccion_ia(base, metrica) -> Literal["bajo","alto","ambos"]`: si `ia_control` tiene ≥ 30.000 palabras de ≥ 3 fuentes, «bajo» si la mediana de control < mediana humana, si no «alto»; en otro caso, la dirección fija. Una métrica es evidencia solo si su percentil cae en el 1 % extremo **del lado de la IA**.
+- `proponer_metadatos`: un año < 1400 o posterior al año actual se descarta (`anio=None`) y el aviso dice «Fecha del EPUB no válida; pon el año de la obra.».
+- Tests: el extremo alto de riqueza léxica no produce evidencia; el bajo sí; el percentil 3 ya no es evidencia y el 0,5 sí; con una capa de control cuya mediana está por encima, la dirección de esa métrica pasa a «alto»; `dc:date` igual a 0101 da `anio=None` con aviso.
+- Verificación real (sin commit de datos): repetir la prueba de la base con las novelas del Drive y anotar los indicios por cada 1.000 palabras de la novela del autor y del texto de IA. Lo esperado es que caigan en el texto humano y suban en proporción en el de IA.

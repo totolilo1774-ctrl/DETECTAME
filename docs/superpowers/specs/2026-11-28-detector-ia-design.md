@@ -113,7 +113,9 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
 - el **percentil** de la métrica frente a la base entera y frente a cada capa («solo el 2 % de los párrafos humanos es tan uniforme; clásicos 1 %, moderna 3 %, tus libros 0 %»);
 - la **frecuencia** del rasgo en el texto frente a la base («aquí, 2 veces en 300 palabras; en la base, 1 vez cada 90.000»).
 
-Un rasgo cuya frecuencia en el texto no supera claramente la de la base (menos del triple) no se presenta como indicio. Así se protege el estilo del autor: si la novela española usa el «no solo… sino también», no cuenta contra él.
+Un rasgo cuya frecuencia en el texto no supera claramente la de la base (menos del triple) no se presenta como indicio.
+
+**Solo cuenta la rareza hacia el lado de la IA** (decisión del autor tras la prueba con su biblioteca: comparando los dos extremos al 5 %, su novela daba 2,5 indicios por 1.000 palabras y un texto de IA solo 5,1). Una métrica es indicio si su percentil humano es ≤ 1 en la dirección de la IA. Sin capa de control, las direcciones son fijas: variación de frases baja, riqueza léxica baja, inicios repetidos altos y longitud media de frase en cualquier extremo, porque la IA puede pecar por los dos lados. Con capa de control (al menos 30.000 palabras de 3 fuentes), la dirección de cada métrica es el lado en el que cae la mediana de `ia_control` respecto a la humana. Los extremos del otro lado no se muestran nunca como indicio. Así se protege el estilo del autor: si la novela española usa el «no solo… sino también», no cuenta contra él.
 
 **Base mínima.** Hasta que la base no reúna 200.000 palabras, las explicaciones usan solo los rasgos de manual y avisan: «Base de referencia pequeña: las comparaciones aún no son fiables.»
 
