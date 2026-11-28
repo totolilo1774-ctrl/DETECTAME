@@ -5,6 +5,7 @@ cualquier cifra que se cite después tiene que aparecer en una de ellas.
 """
 
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from detectame.metricas import METRICAS, Coincidencia, MetricasParrafo, Rasgo
@@ -19,17 +20,33 @@ FRASE_CONTROL = " Se parece más a la capa de IA de control que a la humana."
 
 NOMBRES_CAPA = {"clasicos": "clásicos", "moderna": "moderna", "propia": "tus libros"}
 
-# métrica -> (nombre, extremo si es bajo, extremo si es alto, unidad/formato del valor)
+# métrica -> (nombre, cola de la frase si es bajo, cola si es alto, formato del valor)
+# La cola sigue a «… de los párrafos humanos de tu base» y concuerda con «tiene/empieza/repite».
 _METRICAS_TEXTO = {
-    "variacion_frases": ("Variación de la longitud de las frases", "uniforme", "variado", "num"),
-    "riqueza_lexica": ("Riqueza de vocabulario", "pobre en vocabulario", "rico en vocabulario", "num"),
+    "variacion_frases": (
+        "Variación de la longitud de las frases",
+        "tiene las frases tan uniformes en longitud",
+        "tiene las frases tan variadas en longitud",
+        "num",
+    ),
+    "riqueza_lexica": (
+        "Riqueza de vocabulario",
+        "tiene un vocabulario tan pobre",
+        "tiene un vocabulario tan rico",
+        "num",
+    ),
     "inicios_repetidos": (
         "Frases que empiezan igual que la anterior",
-        "poco repetitivo al empezar las frases",
-        "repetitivo al empezar las frases",
+        "empieza tan pocas frases igual que la anterior",
+        "empieza tantas frases igual que la anterior",
         "pct",
     ),
-    "longitud_media_frase": ("Longitud media de las frases", "de frases cortas", "de frases largas", "palabras"),
+    "longitud_media_frase": (
+        "Longitud media de las frases",
+        "tiene las frases tan cortas",
+        "tiene las frases tan largas",
+        "palabras",
+    ),
 }
 
 
@@ -47,23 +64,42 @@ class Evidencia:
     texto: str
 
 
+def _redondear(x: float, decimales: int) -> Decimal:
+    return Decimal(repr(x)).quantize(Decimal(1).scaleb(-decimales), rounding=ROUND_HALF_UP)
+
+
 def _num(x: float, decimales: int = 0) -> str:
-    """Formato español: coma decimal y punto de millar."""
-    s = f"{x:,.{decimales}f}"
-    return s.replace(",", "\0").replace(".", ",").replace("\0", ".")
+    """Formato español (RAE): coma decimal; punto de millar solo desde cinco cifras enteras."""
+    d = _redondear(x, decimales)
+    entero, _, frac = f"{abs(d):f}".partition(".")
+    if len(entero) >= 5:
+        entero = f"{int(entero):,}".replace(",", ".")
+    return ("-" if d < 0 else "") + entero + (f",{frac}" if frac else "")
 
 
 def _pct(p: float) -> str:
-    """Porcentaje entero, o con un decimal si es menor que 1 (y no es 0)."""
-    if 0 < p < 1:
-        return _num(p, 1)
-    return _num(round(p))
+    """Porcentaje con «%»: entero; con un decimal si es menor que 1; «menos del 0,1 %» si es casi cero."""
+    if p == 0:
+        return "0 %"
+    if p < 0.1:
+        return "menos del 0,1 %"
+    if p < 1 and _redondear(p, 1) < 1:
+        return f"{_num(p, 1)} %"
+    return f"{_num(p)} %"
+
+
+def _cabeza_metrica(raro: float) -> str:
+    if raro == 0:
+        return "Ningún párrafo humano de tu base"
+    if raro < 0.1:
+        return f"{_pct(raro).capitalize()} de los párrafos humanos de tu base"
+    return f"Solo el {_pct(raro)} de los párrafos humanos de tu base"
 
 
 def _valor_legible(metrica: str, v: float) -> str:
     formato = _METRICAS_TEXTO[metrica][3]
     if formato == "pct":
-        return f"{_pct(100 * v)} %"
+        return _pct(100 * v)
     if formato == "palabras":
         return f"{_num(v, 1)} palabras"
     return _num(v, 2)
@@ -81,11 +117,11 @@ def _evidencia_metrica(m: MetricasParrafo, metrica: str, base: BaseReferencia) -
     for c in CAPAS_HUMANAS:
         pc = por_capa[c]
         if pc is not None:
-            partes.append(f"{NOMBRES_CAPA[c]} {_pct(pc if es_bajo else 100 - pc)} %")
+            partes.append(f"{NOMBRES_CAPA[c]} {_pct(pc if es_bajo else 100 - pc)}")
     raro = p if es_bajo else 100 - p
     texto = (
         f"{nombre}: {_valor_legible(metrica, valor)}. "
-        f"Solo el {_pct(raro)} % de los párrafos humanos de tu base es tan {bajo if es_bajo else alto}"
+        f"{_cabeza_metrica(raro)} {bajo if es_bajo else alto}"
         f" ({', '.join(partes)})."
     )
     parecido = None

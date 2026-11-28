@@ -80,21 +80,62 @@ def test_base_pequena_avisa_y_no_compara(base_pequena):
 def test_metrica_extrema_da_evidencia_con_cifras(base_grande):
     [e] = [e for e in comparar(metricas_uniformes(), [], cargar_rasgos(), 300, base_grande)[0] if e.tipo == "metrica"]
     assert e.clave == "variacion_frases" and e.percentil <= 5 and "%" in e.texto and "clásicos" in e.texto
-    assert "uniforme" in e.texto and "tus libros" in e.texto and e.texto.startswith("Variación de la longitud")
+    assert "tan uniformes en longitud" in e.texto and "tus libros" in e.texto and e.texto.startswith("Variación de la longitud")
     assert e.parecido_control is None  # sin capa de control
 
 
 def test_metrica_alta_usa_el_complemento(base_grande):
     [e] = comparar(_metricas(base_grande, riqueza_lexica=5.0), [], [], 300, base_grande)[0]
-    assert e.percentil == 100.0 and "variado" not in e.texto and "rico en vocabulario" in e.texto
-    assert "Solo el 0 %" in e.texto
+    assert e.percentil == 100.0
+    assert "Ningún párrafo humano de tu base tiene un vocabulario tan rico (" in e.texto
+    assert "Solo el 0 %" not in e.texto
 
 
 def test_formato_espanol(base_grande):
     [e] = comparar(_metricas(base_grande, longitud_media_frase=0.1), [], [], 300, base_grande)[0]
-    assert "0,1 palabras" in e.texto and "de frases cortas" in e.texto
+    assert "0,1 palabras" in e.texto and "tiene las frases tan cortas" in e.texto
     [e] = comparar(_metricas(base_grande, inicios_repetidos=0.0), [], [], 300, base_grande)[0]
-    assert "Solo el 0 %" in e.texto and "inicios" not in e.texto.lower() or "Frases que empiezan" in e.texto
+    assert e.texto.startswith("Frases que empiezan igual que la anterior: 0 %. Ningún párrafo humano de tu base empieza tan pocas frases")
+
+
+@pytest.mark.parametrize("metrica,bajo,alto", [
+    ("variacion_frases", "tiene las frases tan uniformes en longitud", "tiene las frases tan variadas en longitud"),
+    ("riqueza_lexica", "tiene un vocabulario tan pobre", "tiene un vocabulario tan rico"),
+    ("inicios_repetidos", "empieza tan pocas frases igual que la anterior", "empieza tantas frases igual que la anterior"),
+    ("longitud_media_frase", "tiene las frases tan cortas", "tiene las frases tan largas"),
+])
+def test_cada_metrica_y_direccion_es_gramatical(base_grande, metrica, bajo, alto):
+    v_bajo = MEDIOS[metrica] * 0.5 + 1e-9  # 3 de 300 párrafos: 1 %
+    [e] = comparar(_metricas(base_grande, **{metrica: v_bajo}), [], [], 300, base_grande)[0]
+    assert f"Solo el 1 % de los párrafos humanos de tu base {bajo} (clásicos 1 %, moderna 1 %, tus libros 1 %)." in e.texto
+    v_alto = MEDIOS[metrica] * (1.5 - 1 / 99) + 1e-9  # 297 de 300: queda el 1 %
+    [e] = comparar(_metricas(base_grande, **{metrica: v_alto}), [], [], 300, base_grande)[0]
+    assert f"Solo el 1 % de los párrafos humanos de tu base {alto} (" in e.texto
+
+
+@pytest.mark.parametrize("p,esperado", [
+    (0, "0 %"), (0.04, "menos del 0,1 %"), (0.1, "0,1 %"), (0.44, "0,4 %"), (0.96, "1 %"), (1.0, "1 %"),
+    (2.5, "3 %"), (3.4, "3 %"), (96.5, "97 %"),
+])
+def test_porcentajes(p, esperado):
+    from detectame.comparador import _pct
+    assert _pct(p) == esperado
+
+
+@pytest.mark.parametrize("x,dec,esperado", [
+    (9, 0, "9"), (1234, 0, "1234"), (9000, 0, "9000"), (12345, 0, "12.345"), (90000, 0, "90.000"),
+    (200000, 0, "200.000"), (2.5, 1, "2,5"), (0.125, 2, "0,13"), (1234.5, 1, "1234,5"),
+])
+def test_numeros_espanoles(x, dec, esperado):
+    from detectame.comparador import _num
+    assert _num(x, dec) == esperado
+
+
+def test_frase_casi_cero_y_ninguno(base_grande):
+    from detectame.comparador import _cabeza_metrica
+    assert _cabeza_metrica(0) == "Ningún párrafo humano de tu base"
+    assert _cabeza_metrica(0.04) == "Menos del 0,1 % de los párrafos humanos de tu base"
+    assert _cabeza_metrica(3.0) == "Solo el 3 % de los párrafos humanos de tu base"
 
 
 def test_capa_vacia_no_aparece_en_el_texto(base_sin_propia):
