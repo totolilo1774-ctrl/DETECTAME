@@ -76,17 +76,31 @@ class ClaudeFalso:
 
 
 class PangramFalso:
+    """Falla desde el bloque `falla_desde`. Sin depender de tiempos: un fallo espera a que hayan
+    empezado todos los bloques anteriores (lo que cualquier ejecución en orden garantiza) y, si todos
+    fallan, a que hayan empezado las HILOS primeras llamadas (barrera)."""
+
     def __init__(self, bloques, fracciones=None, falla_desde=None):
         self.bloques = bloques
         self.fracciones = fracciones
         self.falla_desde = falla_desde
         self.llamadas = 0
+        self._estado = threading.Condition()
+        self._iniciados: set[int] = set()
+        self._barrera = threading.Barrier(analisis.HILOS) if falla_desde == 0 else None
 
     def predict(self, texto, model="default"):
-        self.llamadas += 1
         i = self.bloques.index(texto)
+        with self._estado:
+            self.llamadas += 1
+            self._iniciados.add(i)
+            self._estado.notify_all()
         if self.falla_desde is not None and i >= self.falla_desde:
-            time.sleep(0.2)  # que los bloques anteriores ya hayan arrancado: resultado determinista
+            if self._barrera is not None:
+                self._barrera.wait(timeout=5)
+            with self._estado:
+                anteriores = set(range(self.falla_desde))
+                assert self._estado.wait_for(lambda: anteriores <= self._iniciados, timeout=5)
             raise ValueError("sin saldo")
         f = self.fracciones[i] if self.fracciones else 0.5
         primera = texto.index(".") + 1
@@ -186,7 +200,8 @@ def test_pangram_falla_en_todos_y_deja_de_llamarlo():
     inf = analizar(texto, "juez", deps)
     assert inf.veredicto.fuente == "respaldo" and inf.ventanas == [] and not inf.veredicto.pangram_parcial
     assert any("Pangram no está disponible" in a for a in inf.avisos)
-    assert deps.pangram.llamadas == 4  # los 4 primeros ya estaban en marcha; los demás no se llaman
+    # Las HILOS primeras ya estaban en marcha; tras el primer fallo no se llama más.
+    assert deps.pangram.llamadas == analisis.HILOS
 
 
 def test_claude_falla_en_un_bloque():
