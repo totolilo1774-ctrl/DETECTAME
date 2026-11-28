@@ -146,6 +146,7 @@ Decidido por el autor: además de Pangram, la aplicación entrena **su propio cl
 - Pangram, si hay créditos y clave: segunda opinión mostrada al lado. Si discrepan en extremos opuestos (uno ≥ 70 % y el otro ≤ 30 %), bloque «Discrepancia».
 - Sin detector entrenado: manda Pangram si está; si no, la lectura de Claude en modo respaldo con su aviso.
 - Claude sigue explicando y sugiriendo, pero nunca fija el porcentaje.
+- Si Pangram solo analizó parte del libro (se acabó el saldo o falló a medias), su cifra se muestra igualmente como segunda opinión, calculada sobre los bloques que sí analizó y con la nota «Pangram analizó N de M bloques» (decisión del autor).
 
 ### 7.8 Humanizador con control de calidad (petición del autor)
 
