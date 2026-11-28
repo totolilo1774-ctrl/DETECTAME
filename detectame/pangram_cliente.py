@@ -8,6 +8,7 @@ import requests
 from pangram import PangramRequestError, PangramText
 
 from detectame.formato import num, pct
+from detectame.normalizacion import normalizar_con_indices
 
 UMBRAL_HUMANO_MAXIMO = 0.30
 UMBRAL_IA_MINIMO = 0.70
@@ -37,22 +38,9 @@ class PangramNoDisponible(Exception):
     """Pangram no ha podido analizar el texto (sin saldo, sin red, clave errónea...)."""
 
 
-_COMILLAS = {c: '"' for c in "«»“”„‟"} | {c: "'" for c in "‘’‚‛"}
-
-
 def _normalizar(original: str) -> tuple[str, list[int]]:
     """Aplica al original las normalizaciones habituales de Pangram, anotando de dónde sale cada carácter."""
-    salida: list[str] = []
-    origen: list[int] = []
-    previo = ""
-    for i, c in enumerate(original):
-        c = _COMILLAS.get(c, c)
-        if c in " \n" and previo == c:
-            continue  # los espacios y saltos de línea repetidos se colapsan
-        salida.append(c)
-        origen.append(i)
-        previo = c
-    return "".join(salida), origen
+    return normalizar_con_indices(original)
 
 
 _TOKEN = re.compile(r"\w+|[^\w\s]")
