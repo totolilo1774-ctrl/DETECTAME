@@ -112,6 +112,7 @@ def test_capitulos_con_porcentaje():
     caps = [ResumenCapitulo(tramo(0, 54), "Uno", 0.25, 1), ResumenCapitulo(tramo(56, 85), "Dos", None, 0)]
     c = vista_informe(informe(capitulos=caps), RASGOS)["capitulos"]
     assert c[0]["porcentaje_texto"] == "25 %" and c[1]["porcentaje_texto"] == "—"
+    assert c[0]["intensidad"] == 0 and c[1]["intensidad"] == 0
 
 
 def test_presupuesto_en_una_linea():

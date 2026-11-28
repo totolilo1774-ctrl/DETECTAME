@@ -36,7 +36,7 @@ def _porcentaje(p: float | None) -> str | None:
     return None if p is None else pct(100 * p)
 
 
-def _fecha(iso: str) -> str:
+def fecha_texto(iso: str) -> str:
     f = datetime.fromisoformat(iso)
     return f"{f.day} de {_MESES[f.month - 1]} de {f.year}, {f:%H:%M}"
 
@@ -136,11 +136,13 @@ def vista_informe(inf: Informe, rasgos: list[Rasgo]) -> dict:
     d = inf.a_dict()
     d["veredicto"] = _veredicto(d["veredicto"])
     d["palabras_texto"] = num(inf.palabras)
-    d["fecha_texto"] = _fecha(inf.fecha)
+    d["fecha_texto"] = fecha_texto(inf.fecha)
     d["marcas"] = _marcas(inf, {r.id: r.nombre for r in rasgos})
     d["grupos"] = _grupos(inf)
     for c, cap in zip(d["capitulos"], inf.capitulos):
         c["porcentaje_texto"] = _porcentaje(cap.porcentaje_ia) or SIN_CIFRA
+        p = cap.porcentaje_ia
+        c["intensidad"] = intensidad(p) if p is not None and p >= UMBRAL_SOPORTE else 0
     return d
 
 

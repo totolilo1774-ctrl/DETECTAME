@@ -288,6 +288,7 @@ def test_entrenar_devuelve_medicion_y_recarga(cliente, rutas, monkeypatch):
     assert llamadas == [rutas.modelo]
     datos = cliente.get("/api/libros").json()
     assert datos["medicion"]["resumen"]["falsos_positivos_humanos"] == "3 %"
+    assert r.json()["fecha_texto"] == "28 de noviembre de 2026, 10:00"
     assert cliente.get("/api/estado").json()["detector"] is True
 
 

@@ -32,7 +32,7 @@ from detectame.referencia import (
     CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
 )
 from detectame.textos import leer_archivo, trocear
-from detectame.vista import vista_informe, vista_presupuesto
+from detectame.vista import fecha_texto, vista_informe, vista_presupuesto
 
 HOST = "127.0.0.1"
 PUERTO = 8765
@@ -139,7 +139,7 @@ class PeticionPresupuesto(BaseModel):
 def _medicion(m: Medicion | None) -> dict | None:
     if m is None:
         return None
-    return {**asdict(m), "resumen": m.resumen(), "palabras_base_texto": num(m.palabras_base)}
+    return {**asdict(m), "resumen": m.resumen(), "palabras_base_texto": num(m.palabras_base), "fecha_texto": fecha_texto(m.fecha)}
 
 
 def _libro(lb: Libro) -> dict:
@@ -284,6 +284,7 @@ def crear_app(deps: Dependencias, rutas: Rutas, demo: bool = False) -> FastAPI:
                 "palabras_por_capa": por_capa,
                 "palabras_por_capa_texto": {c: num(n) for c, n in por_capa.items()},
                 "palabras_originales": originales,
+                "palabras_originales_texto": num(originales),
                 "aviso_base": aviso,
                 "avisos_apertura": base.avisos_apertura,
                 "puede_entrenar": ok,

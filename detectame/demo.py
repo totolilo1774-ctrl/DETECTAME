@@ -15,6 +15,7 @@ from detectame.metricas import buscar_rasgos, cargar_rasgos
 from detectame.textos import contar_palabras, dividir_en_frases, dividir_en_parrafos
 
 MAX_HALLAZGOS = 4
+MAX_RASGOS = 2  # deja sitio a hallazgos sin rasgo de la lista (opinión del modelo)
 
 
 def _bloque_del_mensaje(contenido: str) -> str:
@@ -50,7 +51,7 @@ class ClaudeDemo:
 
         for c in buscar_rasgos(texto, self._rasgos):
             f = frase_de(c.tramo.inicio)
-            if f is None or f.inicio in citadas:
+            if f is None or f.inicio in citadas or len(hallazgos) >= MAX_RASGOS:
                 continue
             citadas.add(f.inicio)
             hallazgos.append({
