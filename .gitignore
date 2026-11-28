@@ -4,3 +4,4 @@ __pycache__/
 corpus/
 .superpowers/
 .pytest_cache/
+datos/

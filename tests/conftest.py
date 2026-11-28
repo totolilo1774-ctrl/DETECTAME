@@ -91,3 +91,80 @@ def epub_minimo() -> bytes:
         z.writestr("OEBPS/cap1.xhtml", cap1)
         z.writestr("OEBPS/cap2.xhtml", cap2)
     return buf.getvalue()
+
+
+# --- Base de referencia ------------------------------------------------------
+
+FRASE_UNICA_DEL_LIBRO = "El zorrocloco violeta devoraba teoremas bajo la luna de Orbajosa"
+
+_VOCABULARIO = (
+    "casa pueblo camino sombra tarde mujer hombre silencio puerta ventana río monte "
+    "viejo lento oscuro claro cansado largo triste alegre humo pan vino agua piedra "
+    "calle plaza niño abuelo carta noche mañana viento campo fuego libro mesa risa"
+).split()
+
+
+def texto_de_prueba(semilla: int, parrafos: int = 12, frase_unica: bool = False) -> str:
+    import random
+
+    azar = random.Random(semilla)
+    salida = []
+    for p in range(parrafos):
+        frases = []
+        for _ in range(azar.randint(3, 6)):
+            largo = azar.choice([3, 6, 11, 17, 25])
+            frases.append(" ".join(azar.choices(_VOCABULARIO, k=largo)).capitalize() + ".")
+        if frase_unica and p == 0:
+            frases.append(FRASE_UNICA_DEL_LIBRO + ".")
+        salida.append(" ".join(frases))
+    return "\n\n".join(salida)
+
+
+def epub_con_fecha(anio: int, autor: str = "Benito Pérez Galdós", titulo: str = "Miau") -> bytes:
+    import zipfile
+
+    container = '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'
+    opf = (
+        '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        f"<dc:title>{titulo}</dc:title><dc:creator>{autor}</dc:creator>"
+        f"<dc:date>{anio}-05-01T00:00:00Z</dc:date></metadata>"
+        '<manifest><item id="c1" href="cap1.xhtml" media-type="application/xhtml+xml"/></manifest>'
+        '<spine><itemref idref="c1"/></spine></package>'
+    )
+    cap = '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hola.</p></body></html>'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", container)
+        z.writestr("OEBPS/content.opf", opf)
+        z.writestr("OEBPS/cap1.xhtml", cap)
+    return buf.getvalue()
+
+
+@pytest.fixture
+def epub_con_fecha_2015() -> bytes:
+    return epub_con_fecha(2015)
+
+
+@pytest.fixture
+def base(tmp_path):
+    from detectame.referencia import BaseReferencia
+
+    return BaseReferencia(tmp_path / "datos" / "base.sqlite")
+
+
+@pytest.fixture
+def libro_txt(tmp_path):
+    ruta = tmp_path / "miau.txt"
+    ruta.write_text(texto_de_prueba(1, frase_unica=True), encoding="utf-8")
+    return ruta
+
+
+@pytest.fixture
+def base_con_dos_capas(base, tmp_path):
+    for semilla, capa, anio in ((2, "clasicos", 1888), (3, "moderna", 2010)):
+        ruta = tmp_path / f"libro{semilla}.txt"
+        ruta.write_text(texto_de_prueba(semilla, parrafos=30), encoding="utf-8")
+        base.alimentar(ruta, f"Autor{semilla}", f"Titulo{semilla}", anio, capa)
+    return base

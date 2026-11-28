@@ -1,0 +1,266 @@
+"""Base de referencia: métricas y frecuencias de libros humanos (y del control de IA) en SQLite.
+
+No se guarda ningún texto de los libros, solo cifras por párrafo y recuentos de rasgos,
+más autor, título y ruta del archivo.
+"""
+
+import hashlib
+import re
+import sqlite3
+import xml.etree.ElementTree as ET
+import zipfile
+import io
+from dataclasses import dataclass
+from pathlib import Path
+
+from detectame.metricas import METRICAS, buscar_rasgos, calcular_metricas, cargar_rasgos
+from detectame.textos import contar_palabras, leer_archivo
+
+CAPAS_HUMANAS = ("clasicos", "moderna", "propia")
+CAPA_CONTROL = "ia_control"
+CAPAS = CAPAS_HUMANAS + (CAPA_CONTROL,)
+ANIO_CORTE = 2022
+PALABRAS_MINIMAS = 200_000
+MIN_PALABRAS_PARRAFO = 40  # el mismo valor por defecto que usa el análisis
+EXTENSIONES = (".txt", ".md", ".docx", ".pdf", ".epub")
+
+
+class LibroRechazado(ValueError):
+    pass
+
+
+@dataclass
+class Libro:
+    id: int
+    autor: str
+    titulo: str
+    anio: int
+    capa: str
+    ruta: str
+    palabras: int
+    huella: str
+
+
+@dataclass
+class Propuesta:
+    archivo: str
+    autor: str | None
+    titulo: str | None
+    anio: int | None
+    aviso: str | None
+
+
+def _huella(texto: str) -> str:
+    normal = " ".join(texto.lower().split())
+    return hashlib.sha256(normal.encode("utf-8")).hexdigest()
+
+
+_COLUMNAS_LIBRO = "id, autor, titulo, anio, capa, ruta, palabras, huella"
+
+
+class BaseReferencia:
+    def __init__(self, ruta: Path):
+        self.ruta = Path(ruta)
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        self._con = sqlite3.connect(self.ruta)
+        self._con.execute("PRAGMA foreign_keys = ON")
+        columnas = ", ".join(f"{m} REAL NOT NULL" for m in METRICAS)
+        with self._con:
+            self._con.executescript(
+                f"""
+                CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS libros (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    autor TEXT NOT NULL, titulo TEXT NOT NULL, anio INTEGER NOT NULL,
+                    capa TEXT NOT NULL, ruta TEXT NOT NULL, palabras INTEGER NOT NULL,
+                    huella TEXT NOT NULL UNIQUE
+                );
+                CREATE TABLE IF NOT EXISTS parrafos (
+                    libro_id INTEGER NOT NULL REFERENCES libros(id) ON DELETE CASCADE,
+                    palabras INTEGER NOT NULL, {columnas}
+                );
+                CREATE INDEX IF NOT EXISTS idx_parrafos_libro ON parrafos(libro_id);
+                CREATE TABLE IF NOT EXISTS rasgos (
+                    libro_id INTEGER NOT NULL REFERENCES libros(id) ON DELETE CASCADE,
+                    rasgo_id TEXT NOT NULL, apariciones INTEGER NOT NULL,
+                    PRIMARY KEY (libro_id, rasgo_id)
+                );
+                """
+            )
+            self._con.execute(
+                "INSERT OR IGNORE INTO meta (clave, valor) VALUES ('min_palabras', ?)",
+                (str(MIN_PALABRAS_PARRAFO),),
+            )
+
+    # --- alimentar -----------------------------------------------------------
+
+    def _guardar_cifras(self, libro_id: int, texto: str) -> None:
+        for m in calcular_metricas(texto, MIN_PALABRAS_PARRAFO):
+            self._con.execute(
+                f"INSERT INTO parrafos (libro_id, palabras, {', '.join(METRICAS)}) "
+                f"VALUES (?, ?, {', '.join('?' * len(METRICAS))})",
+                (libro_id, m.palabras, *(m.valores[k] for k in METRICAS)),
+            )
+        rasgos = cargar_rasgos()
+        cuentas = {r.id: 0 for r in rasgos}
+        for c in buscar_rasgos(texto, rasgos):
+            cuentas[c.rasgo_id] += 1
+        self._con.executemany(
+            "INSERT INTO rasgos (libro_id, rasgo_id, apariciones) VALUES (?, ?, ?)",
+            [(libro_id, rid, n) for rid, n in cuentas.items()],
+        )
+
+    def alimentar(self, ruta_archivo: Path, autor: str, titulo: str, anio: int, capa: str) -> Libro:
+        if capa not in CAPAS:
+            raise LibroRechazado(f"Capa desconocida: {capa}.")
+        if capa in ("clasicos", "moderna") and anio >= ANIO_CORTE:
+            raise LibroRechazado(f'Para la capa "{capa}" el libro tiene que ser anterior a {ANIO_CORTE}.')
+        ruta_archivo = Path(ruta_archivo)
+        texto = leer_archivo(ruta_archivo.name, ruta_archivo.read_bytes())
+        palabras = contar_palabras(texto)
+        if palabras == 0:
+            raise LibroRechazado("No he encontrado texto en ese archivo.")
+        huella = _huella(texto)
+        if self._con.execute("SELECT 1 FROM libros WHERE huella = ?", (huella,)).fetchone():
+            raise LibroRechazado("Ese libro ya está en la base.")
+        with self._con:
+            cur = self._con.execute(
+                "INSERT INTO libros (autor, titulo, anio, capa, ruta, palabras, huella) VALUES (?,?,?,?,?,?,?)",
+                (autor, titulo, anio, capa, str(ruta_archivo), palabras, huella),
+            )
+            self._guardar_cifras(cur.lastrowid, texto)
+        return Libro(cur.lastrowid, autor, titulo, anio, capa, str(ruta_archivo), palabras, huella)
+
+    # --- gestión -------------------------------------------------------------
+
+    def libros(self) -> list[Libro]:
+        filas = self._con.execute(f"SELECT {_COLUMNAS_LIBRO} FROM libros ORDER BY id").fetchall()
+        return [Libro(*f) for f in filas]
+
+    def quitar(self, libro_id: int) -> None:
+        with self._con:
+            self._con.execute("DELETE FROM libros WHERE id = ?", (libro_id,))
+
+    def recalcular(self) -> list[str]:
+        """Recalcula cifras y rasgos de cada libro desde su archivo; avisa de los que no están."""
+        avisos = []
+        for libro in self.libros():
+            ruta = Path(libro.ruta)
+            if not ruta.is_file():
+                avisos.append(f'No encuentro el archivo de "{libro.titulo}": {libro.ruta}')
+                continue
+            try:
+                texto = leer_archivo(ruta.name, ruta.read_bytes())
+            except ValueError as e:
+                avisos.append(f'No puedo leer el archivo de "{libro.titulo}": {e}')
+                continue
+            with self._con:
+                self._con.execute("DELETE FROM parrafos WHERE libro_id = ?", (libro.id,))
+                self._con.execute("DELETE FROM rasgos WHERE libro_id = ?", (libro.id,))
+                self._con.execute(
+                    "UPDATE libros SET palabras = ?, huella = ? WHERE id = ?",
+                    (contar_palabras(texto), _huella(texto), libro.id),
+                )
+                self._guardar_cifras(libro.id, texto)
+        with self._con:
+            self._con.execute(
+                "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('min_palabras', ?)",
+                (str(MIN_PALABRAS_PARRAFO),),
+            )
+        return avisos
+
+    # --- consultas -----------------------------------------------------------
+
+    @staticmethod
+    def _marcadores(capas: tuple[str, ...]) -> str:
+        return ", ".join("?" * len(capas))
+
+    def palabras(self, capas: tuple[str, ...] = CAPAS_HUMANAS) -> int:
+        capas = tuple(capas)
+        if not capas:
+            return 0
+        fila = self._con.execute(
+            f"SELECT COALESCE(SUM(palabras), 0) FROM libros WHERE capa IN ({self._marcadores(capas)})", capas
+        ).fetchone()
+        return fila[0]
+
+    def percentil(self, metrica: str, valor: float, capa: str | None = None) -> float | None:
+        if metrica not in METRICAS:
+            raise ValueError(f"Métrica desconocida: {metrica}.")
+        capas = CAPAS_HUMANAS if capa is None else (capa,)
+        total, menores = self._con.execute(
+            f"SELECT COUNT(*), COALESCE(SUM(p.{metrica} <= ?), 0) FROM parrafos p "
+            f"JOIN libros l ON l.id = p.libro_id WHERE l.capa IN ({self._marcadores(capas)})",
+            (valor, *capas),
+        ).fetchone()
+        return 100.0 * menores / total if total else None
+
+    def frecuencia(self, rasgo_id: str, capa: str | None = None) -> tuple[int, int] | None:
+        capas = CAPAS_HUMANAS if capa is None else (capa,)
+        marcas = self._marcadores(capas)
+        n_libros = self._con.execute(f"SELECT COUNT(*) FROM libros WHERE capa IN ({marcas})", capas).fetchone()[0]
+        if not n_libros:
+            return None
+        apariciones = self._con.execute(
+            f"SELECT COALESCE(SUM(r.apariciones), 0) FROM rasgos r JOIN libros l ON l.id = r.libro_id "
+            f"WHERE r.rasgo_id = ? AND l.capa IN ({marcas})",
+            (rasgo_id, *capas),
+        ).fetchone()[0]
+        return apariciones, self.palabras(capas)
+
+
+# --- Propuesta de metadatos ---------------------------------------------------
+
+_NOMBRE = re.compile(r"^\s*(?P<autor>.+?)\s*-\s*(?P<titulo>.+?)\s*(?:\((?P<anio>\d{4})\))?\s*$")
+_SOLO_TITULO_ANIO = re.compile(r"^\s*(?P<titulo>.+?)\s*\((?P<anio>\d{4})\)\s*$")
+_AVISO_EDICION = "La fecha del EPUB puede ser la de la edición digital; pon el año de la obra."
+
+
+def _desde_nombre(nombre: str) -> tuple[str | None, str | None, int | None]:
+    base = Path(nombre).stem
+    m = _NOMBRE.match(base)
+    if m:
+        return m["autor"], m["titulo"], int(m["anio"]) if m["anio"] else None
+    m = _SOLO_TITULO_ANIO.match(base)
+    if m:
+        return None, m["titulo"], int(m["anio"])
+    return None, base.strip() or None, None
+
+
+def _local(etiqueta: str) -> str:
+    return etiqueta.rsplit("}", 1)[-1]
+
+
+def _desde_epub(datos: bytes) -> tuple[str | None, str | None, int | None]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            contenedor = ET.fromstring(z.read("META-INF/container.xml"))
+            opf_ruta = next(e.get("full-path") for e in contenedor.iter() if _local(e.tag) == "rootfile")
+            opf = ET.fromstring(z.read(opf_ruta))
+    except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError):
+        return None, None, None
+    campos: dict[str, str] = {}
+    for e in opf.iter():
+        nombre = _local(e.tag)
+        if nombre in ("creator", "title", "date") and nombre not in campos and e.text and e.text.strip():
+            campos[nombre] = e.text.strip()
+    anio = None
+    if "date" in campos and (m := re.search(r"\d{4}", campos["date"])):
+        anio = int(m.group())
+    return campos.get("creator"), campos.get("title"), anio
+
+
+def proponer_metadatos(nombre_archivo: str, datos: bytes) -> Propuesta:
+    ext = Path(nombre_archivo).suffix.lower()
+    if ext not in EXTENSIONES:
+        return Propuesta(nombre_archivo, None, None, None, f"Formato no admitido: {ext}")
+    autor, titulo, anio = _desde_nombre(nombre_archivo)
+    aviso = None
+    if ext == ".epub":
+        a, t, y = _desde_epub(datos)
+        autor, titulo = a or autor, t or titulo
+        if y is not None:
+            anio = y
+            if y >= ANIO_CORTE:
+                aviso = _AVISO_EDICION
+    return Propuesta(nombre_archivo, autor, titulo, anio, aviso)

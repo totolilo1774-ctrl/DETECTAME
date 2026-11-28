@@ -1,0 +1,147 @@
+import sqlite3
+
+import pytest
+
+from detectame.metricas import METRICAS, cargar_rasgos
+from detectame.referencia import BaseReferencia, LibroRechazado, proponer_metadatos
+from tests.conftest import FRASE_UNICA_DEL_LIBRO, epub_con_fecha, texto_de_prueba
+
+
+def test_rechaza_2022_en_moderna(base, libro_txt):
+    with pytest.raises(LibroRechazado, match="anterior a 2022"):
+        base.alimentar(libro_txt, "X", "Y", 2022, "moderna")
+
+
+def test_admite_2023_en_propia(base, libro_txt):
+    assert base.alimentar(libro_txt, "Autor", "Mío", 2023, "propia").capa == "propia"
+
+
+def test_capa_desconocida(base, libro_txt):
+    with pytest.raises(LibroRechazado, match="Capa"):
+        base.alimentar(libro_txt, "X", "Y", 1900, "otra")
+
+
+def test_duplicado_no_cuenta_dos_veces(base, libro_txt, tmp_path):
+    base.alimentar(libro_txt, "Galdós", "Miau", 1888, "clasicos")
+    copia = tmp_path / "copia.txt"
+    copia.write_bytes(libro_txt.read_bytes())
+    with pytest.raises(LibroRechazado, match="ya está en la base"):
+        base.alimentar(copia, "Galdós", "Miau", 1888, "clasicos")
+
+
+def test_no_guarda_texto(base, libro_txt):
+    base.alimentar(libro_txt, "Galdós", "Miau", 1888, "clasicos")
+    volcado = "\n".join(sqlite3.connect(base.ruta).iterdump())
+    assert FRASE_UNICA_DEL_LIBRO not in volcado
+
+
+def test_percentil_y_capas(base_con_dos_capas):
+    p = base_con_dos_capas.percentil("variacion_frases", 0.0)
+    assert 0 <= p <= 5
+    assert base_con_dos_capas.percentil("variacion_frases", 0.0, capa="propia") is None
+
+
+def test_percentil_definicion(base_con_dos_capas):
+    assert base_con_dos_capas.percentil("variacion_frases", 1e9) == 100.0
+    assert base_con_dos_capas.percentil("longitud_media_frase", 1e9, capa="clasicos") == 100.0
+
+
+def test_percentil_metrica_desconocida(base_con_dos_capas):
+    with pytest.raises(ValueError):
+        base_con_dos_capas.percentil("no_existe", 1.0)
+
+
+def test_control_no_cuenta_como_humano(base, libro_txt):
+    base.alimentar(libro_txt, "Claude", "Control", 2026, "ia_control")
+    assert base.palabras() == 0 and base.palabras(("ia_control",)) > 0
+    assert base.percentil("variacion_frases", 1e9) is None
+    assert base.frecuencia("hoy_en_dia") is None
+
+
+def test_propuesta_desde_nombre():
+    p = proponer_metadatos("Benito Pérez Galdós - Miau (1888).txt", b"texto")
+    assert (p.autor, p.titulo, p.anio, p.aviso) == ("Benito Pérez Galdós", "Miau", 1888, None)
+
+
+def test_propuesta_nombre_tolerante_y_parcial():
+    p = proponer_metadatos("Galdós-Miau(1888).txt", b"x")
+    assert (p.autor, p.titulo, p.anio) == ("Galdós", "Miau", 1888)
+    q = proponer_metadatos("Miau.txt", b"x")
+    assert (q.autor, q.titulo, q.anio) == (None, "Miau", None)
+
+
+def test_propuesta_formato_no_admitido():
+    p = proponer_metadatos("cosa.xyz", b"x")
+    assert p.aviso == "Formato no admitido: .xyz"
+
+
+def test_propuesta_epub_con_fecha_de_edicion(epub_con_fecha_2015):
+    p = proponer_metadatos("miau.epub", epub_con_fecha_2015)
+    assert p.anio == 2015 and "edición digital" not in (p.aviso or "")
+    assert (p.autor, p.titulo) == ("Benito Pérez Galdós", "Miau")
+    p2 = proponer_metadatos("miau.epub", epub_con_fecha(2023))
+    assert "edición digital" in p2.aviso
+
+
+def test_epub_gana_al_nombre():
+    p = proponer_metadatos("Otro - Cosa (1900).epub", epub_con_fecha(1888))
+    assert (p.autor, p.titulo, p.anio) == ("Benito Pérez Galdós", "Miau", 1888)
+
+
+def test_quitar_y_recalcular(base, libro_txt):
+    l = base.alimentar(libro_txt, "Galdós", "Miau", 1888, "clasicos")
+    libro_txt.unlink()
+    avisos = base.recalcular()
+    assert any("Miau" in a and "No encuentro el archivo" in a for a in avisos)
+    assert len(base.libros()) == 1  # intacto
+    base.quitar(l.id)
+    assert base.libros() == []
+
+
+def test_quitar_borra_filas_hijas(base, libro_txt):
+    l = base.alimentar(libro_txt, "Galdós", "Miau", 1888, "clasicos")
+    base.quitar(l.id)
+    con = sqlite3.connect(base.ruta)
+    assert con.execute("select count(*) from parrafos").fetchone()[0] == 0
+    assert con.execute("select count(*) from rasgos").fetchone()[0] == 0
+
+
+def test_rasgos_con_ceros_y_frecuencia(base, tmp_path):
+    ruta = tmp_path / "ia.txt"
+    ruta.write_text(
+        "Hoy en día todo cambia. " + texto_de_prueba(5, parrafos=6), encoding="utf-8"
+    )
+    base.alimentar(ruta, "A", "B", 1900, "clasicos")
+    con = sqlite3.connect(base.ruta)
+    n = con.execute("select count(*) from rasgos").fetchone()[0]
+    assert n == len(cargar_rasgos())
+    apar, pal = base.frecuencia("hoy_en_dia")
+    assert apar >= 1 and pal == base.palabras()
+    assert base.frecuencia("hoy_en_dia", capa="propia") is None
+    assert base.frecuencia("muletillas_conectores")[0] >= 0
+
+
+def test_meta_guarda_min_palabras(base):
+    con = sqlite3.connect(base.ruta)
+    assert con.execute("select valor from meta where clave='min_palabras'").fetchone()[0] == "40"
+
+
+def test_alimentacion_atomica(base, libro_txt, monkeypatch):
+    import detectame.referencia as r
+
+    def falla(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(r, "buscar_rasgos", falla)
+    with pytest.raises(RuntimeError):
+        base.alimentar(libro_txt, "G", "M", 1888, "clasicos")
+    con = sqlite3.connect(base.ruta)
+    for t in ("libros", "parrafos", "rasgos"):
+        assert con.execute(f"select count(*) from {t}").fetchone()[0] == 0
+
+
+def test_metricas_columnas(base, libro_txt):
+    base.alimentar(libro_txt, "G", "M", 1888, "clasicos")
+    con = sqlite3.connect(base.ruta)
+    cols = {c[1] for c in con.execute("pragma table_info(parrafos)")}
+    assert set(METRICAS) <= cols
