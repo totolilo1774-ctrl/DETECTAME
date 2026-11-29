@@ -34,7 +34,8 @@ Para continuar:
 2. Si Detectame ya estaba abierto y vuelves a pulsar el acceso directo, no arranca un segundo programa: abre otra ventana sobre el mismo.
 3. La primera vez verás la pestaña **Configuración**. Pega tu clave de **Anthropic** (necesaria para el análisis completo, las explicaciones con palabras y las propuestas de reescritura) y, si tienes una, la clave opcional de **Pangram**. Pulsa **Guardar claves**.
 4. Al terminar cada análisis se abre al lado la ventana **Detectame · Resultados**, con el veredicto, la explicación del fragmento elegido y la lista de fragmentos señalados; si la cierras, vuelve con **Ver resultados**.
-5. Cuando termines, cierra la ventana o pulsa **Salir** (arriba a la derecha).
+5. La pestaña **Rasgos de IA** explica qué busca el programa en un texto, con ejemplos y cómo lo escribiría una persona; el PDF del Juez añade al final los rasgos que aparecen en ese informe.
+6. Cuando termines, cierra la ventana o pulsa **Salir** (arriba a la derecha).
 
 ## 5. Dónde se guardan tus datos
 
@@ -65,13 +66,21 @@ Detectame no se conecta a Google: lee carpetas de tu ordenador. Para usar los li
 
 Ojo con los **Documentos de Google**: en esa unidad no son archivos de verdad sino accesos directos a la web, y Detectame no puede leerlos. Ábrelos en Drive y descárgalos antes con **Archivo → Descargar → Microsoft Word (.docx)**.
 
-## 7. Cómo actualizar sin perder tu biblioteca
+## 7. Añadir textos de IA (la capa «IA de control»)
+
+Para entrenar su detector, Detectame necesita, además de tus libros, textos escritos por IA: al menos de **3 IA distintas** y **30.000 palabras** en total. En la pestaña **Alimentar**, el recuadro **Textos de IA para comparar** te dice cuánto llevas.
+
+- **La forma rápida:** pulsa **Añadir textos de IA de ejemplo**. Detectame trae seis relatos escritos por tres modelos de Claude y los añade solos. Si vuelves a pulsarlo, no los repite. Como son todos de la misma casa, conviene sumar textos de otras IA.
+- **Pegar un texto:** pide a ChatGPT, Gemini u otra IA un relato o un capítulo, copia su respuesta y pégala en **Pegar texto de IA**. Elige en **Qué IA lo escribió** cuál ha sido (si no está en la lista, elige **Otra** y escribe su nombre), ponle un título si quieres y pulsa **Añadir a la capa de IA**. Tiene que tener al menos 150 palabras. El texto se guarda en tu `biblioteca\` como un archivo `.txt`.
+
+## 8. Cómo actualizar sin perder tu biblioteca
 
 1. Cierra Detectame pulsando el botón **Salir** dentro de la aplicación.
 2. Descarga el nuevo `Detectame-Instalador-x.y.z.exe` desde GitHub y ejecútalo siguiendo los mismos pasos.
 3. El instalador actualiza solo los archivos del programa. Tu base de referencia, tus libros de `biblioteca\`, tu modelo entrenado y tus claves en `%APPDATA%\Detectame` permanecen intactos.
+4. Si la versión nueva mide los libros de otra manera, **Alimentar** te pedirá pulsar **Recalcular**. Solo se rehacen los libros que lo necesitan, varios a la vez; si ya está todo al día, te lo dice.
 
-## 8. Cómo desinstalar
+## 9. Cómo desinstalar
 
 1. Abre **Configuración de Windows → Aplicaciones → Aplicaciones instaladas** (o usa el acceso directo **Desinstalar Detectame** en el menú Inicio) y elige **Desinstalar**.
 2. Por seguridad, el desinstalador **no borra** la carpeta `%APPDATA%\Detectame`, para que nunca pierdas tu biblioteca ni tu base por accidente.

@@ -104,7 +104,7 @@ def test_epub_gana_al_nombre():
 def test_quitar_y_recalcular(base, libro_txt):
     l = base.alimentar(libro_txt, "Galdós", "Miau", 1888, "clasicos")
     libro_txt.unlink()
-    avisos = base.recalcular()
+    avisos = base.recalcular(todo=True)
     assert any("Miau" in a and "No encuentro el archivo" in a for a in avisos)
     assert len(base.libros()) == 1  # intacto
     base.quitar(l.id)
@@ -236,7 +236,7 @@ def test_recalcular_rellena_rasgos_por_parrafo(base, libro_con_rasgos):
     con.execute("delete from parrafos_rasgos")
     con.commit()
     con.close()
-    base.recalcular()
+    base.recalcular(todo=True)
     assert contar_en_tabla(base, "no_solo_sino") == antes
 
 
@@ -324,7 +324,7 @@ def test_recalcular_continua_ante_error_raro_y_hace_rollback_del_fallido(base, l
         return leer_real(nombre, datos)
 
     monkeypatch.setattr(ref, "leer_archivo", leer_con_fallo)
-    avisos = base.recalcular()
+    avisos = base.recalcular(todo=True, procesos=1)  # el parche de leer_archivo no llega a otros procesos
     assert any("Miau" in a for a in avisos)
     assert base._con.execute("SELECT COUNT(*) FROM parrafos WHERE libro_id = ?", (l1.id,)).fetchone()[0] == antes_l1
     assert contar_en_tabla(base, "no_solo_sino") == antes_l2
@@ -334,15 +334,15 @@ def test_recalcular_continua_ante_error_raro_y_hace_rollback_del_fallido(base, l
     with base._con:
         base._con.execute("DELETE FROM parrafos_rasgos WHERE libro_id = ?", (l2.id,))
 
-    guardar_real = base._guardar_cifras
+    guardar_real = base._escribir_medida
 
-    def guardar_con_fallo(libro_id, texto):
+    def guardar_con_fallo(libro_id, medida):
         if libro_id == l1.id:
             raise RuntimeError("fallo inesperado en cálculo")
-        return guardar_real(libro_id, texto)
+        return guardar_real(libro_id, medida)
 
-    monkeypatch.setattr(base, "_guardar_cifras", guardar_con_fallo)
-    avisos2 = base.recalcular()
+    monkeypatch.setattr(base, "_escribir_medida", guardar_con_fallo)
+    avisos2 = base.recalcular(todo=True)
     assert any("Miau" in a for a in avisos2)
     assert base._con.execute("SELECT COUNT(*) FROM parrafos WHERE libro_id = ?", (l1.id,)).fetchone()[0] == antes_l1
     assert contar_en_tabla(base, "no_solo_sino") == antes_l2
@@ -370,7 +370,7 @@ def test_base_con_metricas_antiguas_avisa_hasta_recalcular(tmp_path, libro_txt):
     assert AVISO_METRICAS_ANTIGUAS not in b.avisos_apertura
     b.alimentar(libro_txt, "A", "T", 1990, "moderna")
     with b._con:
-        b._con.execute("DELETE FROM meta WHERE clave = 'version_metricas'")  # como una base de antes
+        b._con.execute("UPDATE libros_version SET version = '1/40'")  # medido con una versión anterior
     b._con.close()
     b = BaseReferencia(ruta)
     assert AVISO_METRICAS_ANTIGUAS in b.avisos_apertura
@@ -388,8 +388,8 @@ def test_recalcular_avisa_del_progreso(base, libro_txt, libro_con_rasgos):
     base.alimentar(libro_txt, "A", "Uno", 1990, "moderna")
     base.alimentar(libro_con_rasgos, "B", "Dos", 1990, "moderna")
     pasos = []
-    assert base.recalcular(lambda n, total, titulo: pasos.append((n, total, titulo))) == []
-    assert pasos == [(1, 2, "Uno"), (2, 2, "Dos")]
+    assert base.recalcular(lambda n, total, titulo: pasos.append((n, total, titulo)), todo=True, procesos=1) == []
+    assert pasos == [(0, 2, ""), (1, 2, "Uno"), (2, 2, "Dos")]
 
 
 def test_fuentes_control_ignora_autor_desconocido_y_mayusculas(base, tmp_path):
@@ -410,3 +410,12 @@ def test_cambiar_ficha(base, libro_txt):
         base.cambiar_ficha(lb.id, "Galdós", "Miau", 2023)
     with pytest.raises(LibroRechazado, match="ya no está"):
         base.cambiar_ficha(999, "a", "b", None)
+
+
+def test_fuentes_control_por_familia(base, tmp_path):
+    for i, autor in enumerate(["Claude Opus 5.5", "Claude Haiku 5.5", "claude sonnet", "ChatGPT-4o", "ChatGPT 5", "Gemini"]):
+        ruta = tmp_path / f"fam{i}.txt"
+        ruta.write_text(f"Texto de familia número {i}. " * 60, encoding="utf-8")
+        base.alimentar(ruta, autor, f"F{i}", 2025, "ia_control")
+    assert base.fuentes_control() == {"claude", "chatgpt", "gemini"}
+    assert base.nombres_control() == ["ChatGPT", "Claude", "Gemini"]

@@ -12,8 +12,9 @@ from types import SimpleNamespace
 from fpdf import FPDF
 
 from detectame.analisis import Informe
+from detectame.anexo import cargar_anexo
 from detectame.formato import num, pct
-from detectame.metricas import Rasgo, cargar_rasgos
+from detectame.metricas import METRICAS, Rasgo, cargar_rasgos
 from detectame.referencia import CAPAS, CAPAS_ORIGINALES
 from detectame.rutas import ruta_paquete
 from detectame.textos import Tramo, contar_palabras
@@ -48,6 +49,8 @@ NOTA_LIMITES = "Nota de límites: ningún detector es infalible. Este informe es
 NOTA_SIN_PRUEBAS = "Ninguna prueba confirmada en este análisis."
 NOTA_GRUPOS_RAPIDO = "Sin lectura de Claude: estos son los grupos de párrafos que el detector propio marca."
 NOTA_INDICIOS = "Claude los señala, pero ni Pangram ni el detector propio dan a ese tramo una puntuación de 0,5 o más."
+TITULO_ANEXO = "Anexo: rasgos de IA que aparecen en este texto"
+NOTA_ANEXO_VACIO = "En este informe no aparece como prueba ningún rasgo de IA ni ninguna medida de las frases o del vocabulario."
 
 # Paleta editorial sobria (RGB), coherente con la interfaz web.
 _TINTA = (34, 31, 26)
@@ -775,6 +778,81 @@ def _pintar_nota_limites(pdf: _DocumentoPDF) -> None:
     pdf.caja(NOTA_LIMITES, fondo=_FONDO_SUAVE, borde=_TENUE, tamano=9.0, alto=4.8, color=_TENUE)
 
 
+def _clave_de_evidencia(tipo: object, clave: str, rasgos_ids: set[str], metricas_ids: set[str]) -> None:
+    if not clave:
+        return
+    if tipo == "rasgo" or (tipo != "metrica" and clave not in METRICAS):
+        rasgos_ids.add(clave)
+    else:
+        metricas_ids.add(clave)
+
+
+def claves_del_anexo(informe: Informe | Mapping, rasgos: list[Rasgo] | None = None) -> tuple[set[str], set[str]]:
+    """Ids de los rasgos y de las métricas que aparecen como prueba en el informe: los rasgos que
+    cita Claude en sus hallazgos y lo que mide el comparador (evidencias sueltas o de un hallazgo)."""
+    rasgos_ids: set[str] = set()
+    metricas_ids: set[str] = set()
+    if isinstance(informe, Informe):
+        for e in [*informe.evidencias, *(e for h in informe.hallazgos for e in h.evidencias)]:
+            _clave_de_evidencia(e.tipo, e.clave, rasgos_ids, metricas_ids)
+        for h in informe.hallazgos:
+            rasgos_ids.update(h.rasgos)
+        return rasgos_ids, metricas_ids
+    hallazgos = informe.get("hallazgos")
+    evidencias = informe.get("evidencias")
+    if hallazgos is not None or evidencias is not None:
+        for e in [*(evidencias or []), *(e for h in hallazgos or [] for e in (h.get("evidencias") or []))]:
+            if isinstance(e, Mapping):
+                _clave_de_evidencia(e.get("tipo"), str(e.get("clave") or ""), rasgos_ids, metricas_ids)
+        for h in hallazgos or []:
+            rasgos_ids.update(str(r) for r in (h.get("rasgos") or []))
+    else:
+        # Solo hay marcas ya redactadas: los rasgos llegan por su nombre.
+        por_nombre = {r.nombre: r.id for r in (rasgos if rasgos is not None else cargar_rasgos())}
+        for m in informe.get("marcas") or []:
+            rasgos_ids.update(por_nombre.get(str(n), str(n)) for n in (m.get("rasgos") or []))
+    return rasgos_ids, metricas_ids
+
+
+def _entre_comillas_o_aparte(texto: str) -> str:
+    # «(En un texto literario, no hay nada que poner…)» es una nota, no una frase de ejemplo.
+    return texto if texto.startswith("(") else f"«{texto}»"
+
+
+def _pintar_anexo(pdf: _DocumentoPDF, rasgos_ids: set[str], metricas_ids: set[str]) -> None:
+    anexo = cargar_anexo()
+    de_rasgos = [r for r in anexo["rasgos"] if r["id"] in rasgos_ids]
+    # «Inicios repetidos» es a la vez rasgo y métrica: si ya sale como rasgo, no se repite.
+    de_metricas = [m for m in anexo["metricas"] if m["id"] in metricas_ids and m["id"] not in rasgos_ids]
+    pdf.titulo_seccion(TITULO_ANEXO)
+    if not (de_rasgos or de_metricas):
+        pdf.parrafo(NOTA_ANEXO_VACIO, tamano=9.2, alto=4.8, color=_TENUE, espacio_despues=2.0)
+        return
+    pdf.parrafo(anexo["aviso"], tamano=8.9, alto=4.6, color=_TENUE, espacio_despues=3.0)
+
+    def entrada(nombre: str, lineas: list[tuple[str, str, tuple[int, int, int]]]) -> None:
+        pdf.asegurar_espacio(30)
+        pdf.parrafo(nombre, estilo="B", tamano=10, alto=5.4, color=_ACENTO, espacio_despues=1.2)
+        for texto, estilo, color in lineas:
+            if texto:
+                pdf.parrafo(texto, estilo=estilo, tamano=9.2, alto=4.8, color=color, sangria=2.5, espacio_despues=1.0)
+        pdf.ln(2.0)
+
+    for r in de_rasgos:
+        ejemplo = r["ejemplos"][0]["texto"] if r["ejemplos"] else ""
+        entrada(r["nombre"], [
+            (f"Por qué suena a IA: {r['por_que']}", "", _TINTA),
+            (f"Ejemplo: «{ejemplo}»" if ejemplo else "", "I", _TINTA),
+            (f"Escrito por una persona: {_entre_comillas_o_aparte(r['en_su_lugar'])}" if r["en_su_lugar"] else "", "", _TENUE),
+        ])
+    for m in de_metricas:
+        entrada(m["nombre"], [
+            (f"Por qué suena a IA: {m['por_que']}", "", _TINTA),
+            (f"Ejemplo: {m['ejemplo']}" if m["ejemplo"] else "", "I", _TINTA),
+            (f"Cómo lo mide el programa: {m['como_se_mide']}" if m["como_se_mide"] else "", "", _TENUE),
+        ])
+
+
 def generar_pdf(
     informe: Informe | dict,
     palabras_por_capa: Mapping[str, int] | None = None,
@@ -784,6 +862,7 @@ def generar_pdf(
 ) -> bytes:
     """Genera el informe PDF del modo juez como bytes."""
     inf = _normalizar_informe(informe, rasgos)
+    rasgos_ids, metricas_ids = claves_del_anexo(informe, rasgos)
     capas = palabras_por_capa if palabras_por_capa is not None else inf.get("palabras_por_capa")
 
     pdf = _DocumentoPDF()
@@ -796,4 +875,5 @@ def generar_pdf(
         _pintar_tabla_capitulos(pdf, inf["capitulos"])
     _pintar_pruebas_e_indicios(pdf, inf)
     _pintar_nota_limites(pdf)
+    _pintar_anexo(pdf, rasgos_ids, metricas_ids)
     return bytes(pdf.output())

@@ -576,3 +576,74 @@ def test_pdf_titulo_base_personalizado():
         )
     )
     assert "Base de referencia actual (al exportar)" in texto
+
+
+# --- Anexo de rasgos ------------------------------------------------------------------------
+
+def _plano(texto: str) -> str:
+    return " ".join(texto.split())
+
+
+def _anexo_del_pdf(pdf: bytes) -> str:
+    texto = _plano(extraer_texto_pdf(pdf))
+    assert "Anexo: rasgos de IA que aparecen en este texto" in texto
+    return texto.split("Anexo: rasgos de IA que aparecen en este texto", 1)[1]
+
+
+def test_pdf_anexo_con_los_rasgos_y_medidas_del_informe():
+    from detectame.anexo import cargar_anexo
+
+    anexo = _anexo_del_pdf(generar_pdf(informe_ejemplo()))
+    a = cargar_anexo()
+    no_solo = next(r for r in a["rasgos"] if r["id"] == "no_solo_sino")
+    uniforme = next(m for m in a["metricas"] if m["id"] == "variacion_frases")
+    assert no_solo["nombre"] in anexo and uniforme["nombre"] in anexo
+    assert "Por qué suena a IA" in anexo and "Escrito por una persona" in anexo
+    assert no_solo["ejemplos"][0]["texto"] in anexo and no_solo["en_su_lugar"] in anexo
+    assert "Cómo lo mide el programa" in anexo
+    # Solo lo que aparece en el informe: ni otros rasgos ni otras medidas.
+    otros = [r["nombre"] for r in a["rasgos"] if r["id"] != "no_solo_sino"]
+    otros += [m["nombre"] for m in a["metricas"] if m["id"] != "variacion_frases"]
+    assert not [n for n in otros if n in anexo]
+
+
+def test_pdf_anexo_desde_dict_con_crudos_y_desde_marcas():
+    from detectame.informe_pdf import claves_del_anexo
+
+    rasgos = cargar_rasgos()
+    inf = informe_ejemplo(
+        evidencias=[
+            Evidencia(Tramo(0, 5, "En de"), "rasgo", "resumen_conclusion", 1.0, None, {}, 9.0, 1.0, None, "x"),
+            _evidencia(Tramo(0, 5, "En de"), "y", clave="riqueza_lexica"),
+        ],
+    )
+    d = vista_informe(inf, rasgos)
+    assert claves_del_anexo(d, rasgos) == ({"no_solo_sino", "resumen_conclusion"}, {"riqueza_lexica", "variacion_frases"})
+    assert claves_del_anexo(inf, rasgos) == claves_del_anexo(d, rasgos)
+    # Un dict con solo las marcas redactadas: los rasgos llegan por su nombre.
+    solo_marcas = {k: v for k, v in d.items() if k not in ("hallazgos", "evidencias")}
+    assert claves_del_anexo(solo_marcas, rasgos) == ({"no_solo_sino"}, set())
+    anexo = _anexo_del_pdf(generar_pdf(d, rasgos=rasgos))
+    assert next(r.nombre for r in rasgos if r.id == "resumen_conclusion") in anexo
+
+
+def test_pdf_anexo_inicios_repetidos_no_sale_dos_veces():
+    from detectame.anexo import cargar_anexo
+
+    t = Tramo(0, 10, "Ella abrió")
+    h = HallazgoVerificado(tramo=t, rasgos=["inicios_repetidos"], opinion_del_modelo=False,
+                           explicacion="x", sugerencia=None, intensidad=2, evidencias=[])
+    inf = informe_ejemplo(hallazgos=[h], evidencias=[_evidencia(t, "z", clave="inicios_repetidos")])
+    anexo = _anexo_del_pdf(generar_pdf(inf))
+    metrica = next(m for m in cargar_anexo()["metricas"] if m["id"] == "inicios_repetidos")
+    assert metrica["por_que"] not in anexo  # ya lo explica la entrada del rasgo
+    assert anexo.count("Por qué suena a IA") == 1
+
+
+def test_pdf_anexo_vacio_es_una_linea():
+    from detectame.informe_pdf import NOTA_ANEXO_VACIO
+
+    pdf = generar_pdf(informe_ejemplo(hallazgos=[], evidencias=[]))
+    anexo = _anexo_del_pdf(pdf)
+    assert NOTA_ANEXO_VACIO in anexo
+    assert "Por qué suena a IA" not in anexo

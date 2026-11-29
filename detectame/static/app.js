@@ -20,6 +20,7 @@ const S = {
   tareas: { corrector: null, juez: null },
   sondeos: { corrector: null, juez: null },
   sondeoRecalculo: null,
+  recalculandoAqui: false, // esta ventana ha pedido «Recalcular» y espera la respuesta
   capitulo: 0,
   seleccion: null, // {tipo: "m"|"g", id}
   sospechosos: [],
@@ -44,12 +45,14 @@ function mostrarVista(vista, recordar = true) {
   for (const b of document.querySelectorAll(".pestanas button")) b.setAttribute("aria-selected", String(b.dataset.vista === vista));
   const esAnalisis = vista === "corrector" || vista === "juez";
   $("#vista-analisis").hidden = !esAnalisis;
+  $("#vista-rasgos").hidden = vista !== "rasgos";
   $("#vista-alimentar").hidden = vista !== "alimentar";
   $("#vista-configuracion").hidden = vista !== "configuracion";
   if (recordar) guardar("detectame.vista", vista);
   if (esAnalisis) R.vista = vista;
   if (vista === "alimentar") { cargarLibros(); if (!S.sondeoRecalculo) seguirRecalculo(); }
   else if (vista === "configuracion") cargarConfiguracion();
+  else if (vista === "rasgos") cargarAnexoRasgos();
   else pintarAnalisis();
 }
 
@@ -1000,6 +1003,7 @@ async function cargarLibros() {
   $("#aviso-base").hidden = !d.aviso_base;
   $("#aviso-base").textContent = d.aviso_base || "";
   vaciar($("#avisos-apertura"), d.avisos_apertura.map((a) => el("li", {}, a)));
+  $("#linea-ia").textContent = d.linea_ia || "";
   pintarMedicion(d.medicion);
   $("#boton-entrenar").disabled = !d.puede_entrenar;
   $("#motivo-entrenar").textContent = d.puede_entrenar ? "" : `Para entrenar: ${minusculaInicial(d.motivo_entrenar)}`;
@@ -1068,16 +1072,18 @@ function seguirRecalculo() {
     let p;
     try { p = await api("/api/recalcular"); } catch (_) { return; }
     if (!p.en_curso) {
+      if (S.recalculandoAqui) return; // la petición aún no ha llegado al programa: seguir preguntando
       clearInterval(S.sondeoRecalculo);
       S.sondeoRecalculo = null;
       return;
     }
     $("#boton-recalcular").disabled = true;
+    $("#boton-recalcular-todo").disabled = true;
     $("#caja-progreso-recalcular").hidden = false;
     barra.max = p.total || 1;
-    barra.value = Math.max(0, p.hecho - 1); // el libro en curso aún no está hecho
+    barra.value = p.hecho; // libros ya medidos y guardados
     texto.textContent = p.total
-      ? `Recalculando: libro ${p.hecho} de ${p.total}${p.titulo ? ` («${p.titulo}»)` : ""}. Los PDF largos tardan más.`
+      ? `Recalculando: ${p.hecho} de ${p.total} ${p.total === 1 ? "libro" : "libros"}${p.titulo ? ` (guardado «${p.titulo}»)` : ""}. Se miden varios a la vez; los PDF largos tardan más.`
       : "Preparando el recálculo…";
   };
   paso();
@@ -1085,25 +1091,82 @@ function seguirRecalculo() {
 }
 
 function terminarBarraRecalculo() {
+  S.recalculandoAqui = false;
   clearInterval(S.sondeoRecalculo);
   S.sondeoRecalculo = null;
   $("#caja-progreso-recalcular").hidden = true;
   $("#boton-recalcular").disabled = false;
+  $("#boton-recalcular-todo").disabled = false;
 }
 
-async function recalcular() {
-  const boton = $("#boton-recalcular");
-  boton.disabled = true;
+/** Sin `todo` solo rehace los libros medidos con una versión anterior; si no hay ninguno, lo dice. */
+async function recalcular(todo = false) {
+  $("#boton-recalcular").disabled = true;
+  $("#boton-recalcular-todo").disabled = true;
+  $("#caja-recalcular-todo").hidden = true;
   vaciar($("#avisos-recalcular"));
   $("#caja-progreso-recalcular").hidden = false;
   $("#texto-recalcular").textContent = "Preparando el recálculo…";
   $("#progreso-recalcular").removeAttribute("value");
+  S.recalculandoAqui = true;
   seguirRecalculo();
   try {
-    const r = await api("/api/recalcular", { method: "POST" });
-    vaciar($("#avisos-recalcular"), r.avisos.length ? r.avisos.map((a) => el("li", {}, a)) : [el("li", {}, "Cifras recalculadas.")]);
+    const r = await api(todo ? "/api/recalcular?todo=1" : "/api/recalcular", { method: "POST" });
+    if (r.al_dia) {
+      vaciar($("#avisos-recalcular"), el("li", {}, "Todo está al día: no hacía falta recalcular."));
+      $("#caja-recalcular-todo").hidden = false;
+    } else {
+      const hecho = r.recalculados === 1 ? "1 libro recalculado." : `${r.recalculados} libros recalculados.`;
+      vaciar($("#avisos-recalcular"), r.avisos.length ? r.avisos.map((a) => el("li", {}, a)) : [el("li", {}, hecho)]);
+    }
   } catch (e) { vaciar($("#avisos-recalcular"), el("li", {}, e.message)); }
   terminarBarraRecalculo();
+  cargarLibros();
+}
+
+// --- Textos de IA para la capa de control ---------------------------------------------------
+
+async function anadirEjemplosIA() {
+  const boton = $("#boton-ia-ejemplo");
+  const estado = $("#estado-ia-ejemplo");
+  boton.disabled = true;
+  estado.textContent = "Añadiendo los textos de ejemplo…";
+  try {
+    const r = await api("/api/ia/ejemplo", { method: "POST" });
+    const partes = [];
+    if (r.anadidos.length) partes.push(r.anadidos.length === 1 ? "Añadido 1 texto de ejemplo." : `Añadidos ${r.anadidos.length} textos de ejemplo.`);
+    if (r.ya_estaban.length) partes.push(r.ya_estaban.length === 1 ? "1 ya estaba en la base." : `${r.ya_estaban.length} ya estaban en la base.`);
+    if (r.errores.length) partes.push(`No se han podido añadir: ${r.errores.join("; ")}`);
+    estado.textContent = partes.join(" ");
+  } catch (e) { estado.textContent = e.message; }
+  boton.disabled = false;
+  cargarLibros();
+}
+
+function nombreIAElegida() {
+  const v = $("#cual-ia").value;
+  return v === "otra" ? $("#otra-ia").value.trim() : v;
+}
+
+async function pegarTextoIA() {
+  const boton = $("#boton-pegar-ia");
+  const estado = $("#estado-pegar-ia");
+  const texto = $("#texto-ia").value;
+  if (!texto.trim()) { estado.textContent = "Pega primero el texto que escribió la IA."; $("#texto-ia").focus(); return; }
+  if (!nombreIAElegida()) {
+    estado.textContent = $("#cual-ia").value === "otra" ? "Escribe el nombre de la IA." : "Elige qué IA escribió el texto.";
+    ($("#cual-ia").value === "otra" ? $("#otra-ia") : $("#cual-ia")).focus();
+    return;
+  }
+  boton.disabled = true;
+  estado.textContent = "Midiendo…";
+  try {
+    const lb = await api("/api/ia/pegar", json({ texto, ia: nombreIAElegida(), titulo: $("#titulo-ia").value }));
+    estado.textContent = `Añadido «${lb.titulo}» · ${lb.palabras_texto} palabras de ${lb.autor}.`;
+    $("#texto-ia").value = "";
+    $("#titulo-ia").value = "";
+  } catch (e) { estado.textContent = e.message; }
+  boton.disabled = false;
   cargarLibros();
 }
 
@@ -1242,10 +1305,90 @@ async function salirAplicacion() {
   try { await api("/api/salir", { method: "POST" }); } catch (_) { /* el servidor puede haberse apagado ya */ }
   enviar({ tipo: "principal-cerrada", salir: true });
   $("#vista-analisis").hidden = true;
+  $("#vista-rasgos").hidden = true;
   $("#vista-alimentar").hidden = true;
   $("#vista-configuracion").hidden = true;
   $("#vista-cerrado").hidden = false;
   for (const b of document.querySelectorAll(".cabecera button")) b.disabled = true;
+}
+
+// --- Rasgos de IA ------------------------------------------------------------------------
+
+let anexoRasgos = null; // promesa de la carga, para pedirlo una sola vez
+
+/** Un ejemplo entre comillas con lo que detecta el programa resaltado (posiciones calculadas en el servidor). */
+function ejemploResaltado(ejemplo) {
+  const partes = [];
+  let pos = 0;
+  for (const m of ejemplo.marcas) {
+    if (m.inicio_js < pos) continue;
+    partes.push(ejemplo.texto.slice(pos, m.inicio_js), el("mark", { class: "rasgo-marca" }, ejemplo.texto.slice(m.inicio_js, m.fin_js)));
+    pos = m.fin_js;
+  }
+  partes.push(ejemplo.texto.slice(pos));
+  return el("blockquote", { class: "rasgo-ejemplo" }, "«", partes, "»");
+}
+
+function apartadoRasgo(titulo, ...contenido) {
+  return el("div", { class: "rasgo-apartado" }, el("p", { class: "rasgo-etiqueta" }, titulo), ...contenido);
+}
+
+function tarjetaRasgo(r) {
+  const humano = r.en_su_lugar.startsWith("(") ? el("p", { class: "tenue" }, r.en_su_lugar)
+    : el("blockquote", { class: "rasgo-humano" }, `«${r.en_su_lugar}»`);
+  return el("article", { class: "caja rasgo", id: `rasgo-${r.id}`, tabindex: "-1", "aria-labelledby": `rasgo-${r.id}-titulo` },
+    el("h4", { id: `rasgo-${r.id}-titulo` }, r.nombre),
+    el("p", { class: "rasgo-descripcion" }, r.descripcion),
+    apartadoRasgo("Por qué suena a IA", el("p", {}, r.por_que)),
+    r.ejemplos.length ? apartadoRasgo(r.ejemplos.length > 1 ? "Ejemplos" : "Ejemplo", r.ejemplos.map(ejemploResaltado)) : null,
+    r.en_su_lugar ? apartadoRasgo("Escrito por una persona", humano) : null,
+    r.como_se_mide ? apartadoRasgo("Cómo lo mide el programa", el("p", { class: "tenue" }, r.como_se_mide)) : null);
+}
+
+function tarjetaMetrica(m) {
+  return el("article", { class: "caja rasgo", id: `medida-${m.id}`, tabindex: "-1", "aria-labelledby": `medida-${m.id}-titulo` },
+    el("h4", { id: `medida-${m.id}-titulo` }, m.nombre),
+    apartadoRasgo("Por qué suena a IA", el("p", {}, m.por_que)),
+    m.ejemplo ? apartadoRasgo("Ejemplo", el("p", { class: "rasgo-ejemplo-medida" }, m.ejemplo)) : null,
+    m.como_se_mide ? apartadoRasgo("Cómo lo mide el programa", el("p", { class: "tenue" }, m.como_se_mide)) : null);
+}
+
+function indiceRasgos(titulo, entradas) {
+  return el("div", {}, el("p", { class: "rasgo-etiqueta" }, titulo), el("ul", {}, entradas.map(([id, nombre]) => el("li", {},
+    el("button", {
+      type: "button", class: "enlace",
+      onclick: () => {
+        const destino = document.getElementById(id);
+        if (!destino) return;
+        destino.focus({ preventScroll: true }); // primero el foco: si no, cortaría el desplazamiento
+        destino.scrollIntoView({ block: "start" });
+      },
+    }, nombre)))));
+}
+
+function pintarAnexoRasgos(a) {
+  vaciar($("#rasgos-cuerpo"),
+    el("p", { class: "aviso rasgos-aviso" }, a.aviso),
+    el("nav", { class: "caja indice-rasgos", "aria-label": "Índice de rasgos" },
+      el("h3", {}, "Índice"),
+      el("div", { class: "indice-rasgos-columnas" },
+        indiceRasgos("Rasgos del texto", a.rasgos.map((r) => [`rasgo-${r.id}`, r.nombre])),
+        indiceRasgos("Medidas de las frases y del vocabulario", a.metricas.map((m) => [`medida-${m.id}`, m.nombre])))),
+    el("section", { "aria-labelledby": "titulo-rasgos-texto" },
+      el("h3", { id: "titulo-rasgos-texto", class: "rasgos-titulo" }, "Rasgos del texto"),
+      el("div", { class: "rejilla-rasgos" }, a.rasgos.map(tarjetaRasgo))),
+    el("section", { "aria-labelledby": "titulo-rasgos-medidas" },
+      el("h3", { id: "titulo-rasgos-medidas", class: "rasgos-titulo" }, "Medidas de las frases y del vocabulario"),
+      el("div", { class: "rejilla-rasgos" }, a.metricas.map(tarjetaMetrica))));
+}
+
+function cargarAnexoRasgos() {
+  if (anexoRasgos) return anexoRasgos;
+  anexoRasgos = api("/api/rasgos").then(pintarAnexoRasgos).catch((e) => {
+    anexoRasgos = null; // se vuelve a intentar al volver a la pestaña
+    vaciar($("#rasgos-cuerpo"), el("p", { class: "error", role: "alert" }, e.message));
+  });
+  return anexoRasgos;
 }
 
 // --- Arranque ----------------------------------------------------------------------------
@@ -1318,7 +1461,14 @@ function enlazar() {
   });
   $("#boton-alimentar").addEventListener("click", alimentarLote);
   $("#boton-descartar").addEventListener("click", descartarLote);
-  $("#boton-recalcular").addEventListener("click", recalcular);
+  $("#boton-recalcular").addEventListener("click", () => recalcular(false));
+  $("#boton-recalcular-todo").addEventListener("click", () => recalcular(true));
+  $("#boton-ia-ejemplo").addEventListener("click", anadirEjemplosIA);
+  $("#boton-pegar-ia").addEventListener("click", pegarTextoIA);
+  $("#cual-ia").addEventListener("change", () => {
+    $("#caja-otra-ia").hidden = $("#cual-ia").value !== "otra";
+    if (!$("#caja-otra-ia").hidden) $("#otra-ia").focus();
+  });
   $("#boton-entrenar").addEventListener("click", entrenarDetector);
 }
 
@@ -1335,7 +1485,7 @@ async function arrancar() {
   if (!S.servidor.demo && !S.servidor.claude && !vista) {
     mostrarVista("configuracion", false);
   } else {
-    mostrarVista(["corrector", "juez", "alimentar", "configuracion"].includes(vista) ? vista : "corrector");
+    mostrarVista(["corrector", "juez", "rasgos", "alimentar", "configuracion"].includes(vista) ? vista : "corrector");
   }
 }
 

@@ -406,3 +406,31 @@ mark.m.activa { outline: 2px solid var(--activa); outline-offset: 1px; }
 .progreso-recalcular { margin-top: .6rem; }
 .progreso-recalcular progress { width: 100%; height: .9rem; accent-color: var(--acento); }
 .progreso-recalcular p { margin: .3rem 0 0; font-size: .9rem; }
+
+/* Alimentar → Textos de IA */
+.linea-ia { font-size: .95rem; margin: .4rem 0 .2rem; }
+.pegar-ia h4, .caja h4 { margin: 1.1rem 0 .4rem; font-size: .85rem; letter-spacing: .06em; text-transform: uppercase; color: var(--tenue); }
+.fila-campos { display: flex; flex-wrap: wrap; gap: .6rem 1rem; margin-top: .6rem; }
+.fila-campos > div { flex: 1 1 12rem; min-width: 0; }
+.fila-campos select, .fila-campos input { width: 100%; }
+
+/* Rasgos de IA */
+.vista-rasgos { max-width: 70rem; }
+.rasgos-aviso { max-width: 52rem; margin: 0 0 1rem; }
+.indice-rasgos-columnas { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .4rem 1.5rem; }
+.indice-rasgos ul { margin: .2rem 0 .4rem; padding-left: 1.1rem; }
+.indice-rasgos li { margin: .15rem 0; }
+.rasgos-titulo { font-size: 1.15rem; margin: 1.6rem 0 .7rem; }
+.rejilla-rasgos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: 1rem; align-items: start; }
+.rejilla-rasgos .caja { margin-bottom: 0; }
+.caja.rasgo { scroll-margin-top: 1rem; }
+.caja.rasgo h4 { margin: 0 0 .35rem; font: 600 1.05rem/1.35 var(--serif); letter-spacing: 0; text-transform: none; color: var(--texto); }
+.rasgo-descripcion { margin: 0 0 .5rem; color: var(--tenue); }
+.rasgo-apartado { margin-top: .7rem; }
+.rasgo-apartado p, .rasgo-apartado blockquote { margin: .15rem 0 .35rem; }
+.rasgo-etiqueta { margin: 0 0 .15rem; font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tenue); }
+.rasgo-ejemplo, .rasgo-humano { padding: .15rem 0 .15rem .7rem; border-left: 3px solid var(--borde); font: italic 1rem/1.55 var(--serif); }
+.rasgo-ejemplo { border-left-color: var(--i2-trazo); }
+.rasgo-humano { border-left-color: var(--cifras); }
+.rasgo-marca { color: inherit; background: var(--i2-fondo); text-decoration: underline 2px var(--i2-trazo); text-underline-offset: 3px; border-radius: 2px; padding: 0 .1rem; }
+.rasgo-ejemplo-medida { font-style: italic; }

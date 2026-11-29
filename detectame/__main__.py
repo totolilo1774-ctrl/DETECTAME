@@ -353,4 +353,7 @@ def main(entorno: Mapping[str, str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+
+    multiprocessing.freeze_support()  # los procesos de «Recalcular» no deben arrancar otro Detectame
     raise SystemExit(main())

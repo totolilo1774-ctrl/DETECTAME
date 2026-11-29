@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,16 +30,18 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from detectame.analisis import Dependencias, TextoCorto, analizar, comprobar_longitud, presupuestar
+from detectame.anexo import cargar_anexo
 from detectame.claude_lector import LecturaFallida, leer_con_claude, verificar
 from detectame.comparador import comparar
 from detectame.config import SinClaveAnthropic, cargar_ajustes, guardar_claves, leer_entorno, leer_env
-from detectame.detector import Detector, Medicion, entrenar, puede_entrenar
+from detectame.detector import FUENTES_CONTROL_MIN, PALABRAS_CONTROL_MIN, Detector, Medicion, entrenar, puede_entrenar
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
 from detectame.informe_pdf import MAX_MARCAS_PDF, TITULO_BASE_ACTUAL, generar_pdf, validar_informe_dict
 from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.referencia import (
-    AUTOR_DESCONOCIDO, CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
+    AUTOR_DESCONOCIDO, CAPA_CONTROL, CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado,
+    _desde_nombre, proponer_metadatos,
 )
 from detectame.rutas import carpeta_datos, ruta_biblioteca, ruta_paquete
 from detectame.textos import Tramo, contar_palabras, leer_archivo, trocear
@@ -47,6 +50,8 @@ from detectame.vista import fecha_texto, vista_bloque, vista_informe, vista_pres
 HOST = "127.0.0.1"
 PUERTO = 8765
 ESTATICOS = ruta_paquete("static")
+CARPETA_IA_EJEMPLO = ruta_paquete("datos", "ia_ejemplo")
+MIN_PALABRAS_PEGADO = 150  # un texto de IA pegado más corto no sirve de muestra
 MODOS = ("corrector", "juez")
 NIVELES = ("rapido", "completo")
 SIN_CLAVE = "Falta la clave de Anthropic: el análisis completo necesita a Claude. El rápido funciona sin ella."
@@ -190,6 +195,12 @@ class PeticionFicha(BaseModel):
     anio: str = ""
 
 
+class PeticionPegarIA(BaseModel):
+    texto: str
+    ia: str
+    titulo: str = ""
+
+
 class PeticionInformePDF(BaseModel):
     informe: dict[str, Any]
 
@@ -250,6 +261,15 @@ async def _leer_limitado(archivo: UploadFile, destino=None) -> bytes:
         else:
             destino.write(trozo)
     return b"".join(partes)
+
+
+def _linea_ia(nombres: list[str], palabras: int) -> str:
+    """Cuánto hay en la capa de IA y cuánto pide el entrenamiento, en una línea."""
+    falta = f"para entrenar hacen falta {FUENTES_CONTROL_MIN} IA y {num(PALABRAS_CONTROL_MIN)} palabras."
+    if not nombres and not palabras:
+        return f"En la capa de IA todavía no tienes textos; {falta}"
+    quienes = f" ({', '.join(nombres)})" if nombres else ""
+    return f"En la capa de IA tienes textos de {num(len(nombres))} IA{quienes} y {num(palabras)} palabras; {falta}"
 
 
 def _demasiado_grande() -> str:
@@ -334,6 +354,11 @@ def crear_app(
     @app.get("/api/salud")
     def salud():
         return {"ok": True}
+
+    @app.get("/api/rasgos")
+    def rasgos_de_ia():
+        """El anexo «Rasgos de IA»: qué delata un texto generado, con ejemplos ya subrayados."""
+        return cargar_anexo()
 
     @app.get("/api/estado")
     def ver_estado():
@@ -608,7 +633,13 @@ def crear_app(
             if originales < PALABRAS_MINIMAS:
                 aviso = (f"La base tiene {num(originales)} palabras en español original; hasta {num(PALABRAS_MINIMAS)} "
                          "las comparaciones no son fiables.")
+            nombres_ia = base.nombres_control()
+            palabras_ia = por_capa[CAPA_CONTROL]
             return {
+                "ia_nombres": nombres_ia,
+                "ia_palabras": palabras_ia,
+                "linea_ia": _linea_ia(nombres_ia, palabras_ia),
+                "pendientes": len(base.pendientes()),
                 "libros": [_libro(lb) for lb in base.libros()],
                 "palabras_por_capa": por_capa,
                 "palabras_por_capa_texto": {c: num(n) for c, n in por_capa.items()},
@@ -658,6 +689,78 @@ def crear_app(
             raise _Error("No he podido leer ese archivo: puede que esté dañado.")
         return _libro(libro)
 
+    # --- Textos de IA para la capa de control -------------------------------------
+
+    @app.post("/api/ia/ejemplo")
+    def ia_ejemplo():
+        """Mete en la capa de IA los textos de ejemplo que trae el programa (datos/ia_ejemplo).
+        Los que ya estaban se cuentan aparte; no son errores."""
+        anadidos, ya_estaban, errores = [], [], []
+        archivos = sorted(
+            (p for p in CARPETA_IA_EJEMPLO.glob("*.txt") if p.name.casefold() != "leeme.txt"),
+            key=lambda p: p.name.casefold(),
+        )
+        if not archivos:
+            raise _Error("No encuentro los textos de ejemplo: puede que la instalación esté incompleta.", 500)
+        with abrir_base() as base:
+            for origen in archivos:
+                autor, titulo, anio = _desde_nombre(origen.name)
+                titulo = titulo or origen.stem
+                try:
+                    datos = origen.read_bytes()
+                    if base.tiene_texto(leer_archivo(origen.name, datos)):
+                        ya_estaban.append(titulo)
+                        continue
+                except Exception as e:
+                    errores.append(f"{origen.name}: {e or type(e).__name__}")
+                    continue
+                copia = nombre_seguro(origen.name, rutas.biblioteca)
+                try:
+                    copia.write_bytes(datos)
+                    base.alimentar(copia.resolve(), (autor or AUTOR_DESCONOCIDO).strip(), titulo, anio, CAPA_CONTROL)
+                    anadidos.append(titulo)
+                except LibroRechazado as e:
+                    copia.unlink(missing_ok=True)
+                    if "ya está" in str(e):
+                        ya_estaban.append(titulo)
+                    else:
+                        errores.append(f"{origen.name}: {e}")
+                except Exception as e:
+                    copia.unlink(missing_ok=True)
+                    errores.append(f"{origen.name}: {e or type(e).__name__}")
+        return {"anadidos": anadidos, "ya_estaban": ya_estaban, "errores": errores}
+
+    @app.post("/api/ia/pegar")
+    def ia_pegar(p: PeticionPegarIA):
+        """Guarda un texto pegado en la biblioteca y lo mete en la capa de IA, con la IA como autor."""
+        _comprobar_texto(p.texto)
+        texto = p.texto.strip()
+        ia = " ".join(p.ia.split())
+        if not texto:
+            raise _Error("Pega primero el texto que escribió la IA.")
+        if not ia:
+            raise _Error("Elige qué IA escribió el texto (o escribe su nombre en «Otra»).")
+        palabras = contar_palabras(texto)
+        if palabras < MIN_PALABRAS_PEGADO:
+            raise _Error(
+                f"El texto es muy corto: tiene {num(palabras)} palabras y hacen falta al menos "
+                f"{num(MIN_PALABRAS_PEGADO)} para que sirva de muestra."
+            )
+        titulo = " ".join(p.titulo.split()) or f"Texto pegado {datetime.now():%Y-%m-%d %H.%M}"
+        # «Llama / Meta AI»: la barra no puede ir en el nombre (nombre_seguro la tomaría por una carpeta).
+        ruta = nombre_seguro(re.sub(r"[\\/]", "_", f"{ia} - {titulo}") + ".txt", rutas.biblioteca)
+        try:
+            ruta.write_text(texto + "\n", encoding="utf-8")
+            with abrir_base() as base:
+                libro = base.alimentar(ruta.resolve(), ia, titulo, date.today().year, CAPA_CONTROL)
+        except LibroRechazado as e:
+            ruta.unlink(missing_ok=True)
+            raise _Error("Ese texto ya está en la base." if "ya está" in str(e) else str(e))
+        except BaseException:
+            ruta.unlink(missing_ok=True)
+            raise
+        return _libro(libro)
+
     @app.patch("/api/libros/{libro_id}")
     def cambiar_ficha(libro_id: int, p: PeticionFicha):
         autor = p.autor.strip() or AUTOR_DESCONOCIDO
@@ -683,7 +786,9 @@ def crear_app(
         return Response(status_code=204)
 
     @app.post("/api/recalcular")
-    def recalcular():
+    def recalcular(todo: bool = False):
+        """Rehace las cifras de los libros pendientes; con `?todo=1`, de todos.
+        Si no hay ninguno pendiente responde enseguida con `al_dia`."""
         with estado.cerrojo:
             if estado.recalculo is not None:
                 raise _Error("Ya se está recalculando la base: espera a que termine.", 409)
@@ -695,7 +800,11 @@ def crear_app(
 
         try:
             with abrir_base() as base:
-                return {"avisos": base.recalcular(avanzar)}
+                if not todo and not base.hay_pendientes():
+                    return {"avisos": [], "al_dia": True, "recalculados": 0}
+                total = len(base.libros()) if todo else len(base.pendientes())
+                avisos = base.recalcular(avanzar, todo=todo)
+                return {"avisos": avisos, "al_dia": False, "recalculados": total}
         finally:
             with estado.cerrojo:
                 estado.recalculo = None

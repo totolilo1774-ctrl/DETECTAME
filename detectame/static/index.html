@@ -13,6 +13,7 @@
   <nav class="pestanas" role="tablist" aria-label="Secciones">
     <button type="button" role="tab" id="tab-corrector" data-vista="corrector" aria-selected="true">Corrector</button>
     <button type="button" role="tab" id="tab-juez" data-vista="juez" aria-selected="false">Juez</button>
+    <button type="button" role="tab" id="tab-rasgos" data-vista="rasgos" aria-selected="false">Rasgos de IA</button>
     <button type="button" role="tab" id="tab-alimentar" data-vista="alimentar" aria-selected="false">Alimentar</button>
     <button type="button" role="tab" id="tab-configuracion" data-vista="configuracion" aria-selected="false">Configuración</button>
   </nav>
@@ -108,6 +109,13 @@
     </div>
   </section>
 
+  <!-- ===================== Rasgos de IA ===================== -->
+  <section id="vista-rasgos" class="vista-rasgos" aria-labelledby="titulo-rasgos" hidden>
+    <h2 id="titulo-rasgos">Rasgos de IA</h2>
+    <p class="tenue intro">Qué busca el programa en un texto para saber si lo ha escrito una IA, con ejemplos inventados y cómo lo diría una persona.</p>
+    <div id="rasgos-cuerpo"><p class="tenue">Cargando los rasgos…</p></div>
+  </section>
+
   <!-- ===================== Alimentar ===================== -->
   <section id="vista-alimentar" aria-labelledby="titulo-alimentar" hidden>
     <h2 id="titulo-alimentar">Alimentar la base de referencia</h2>
@@ -151,6 +159,53 @@
           </div>
         </section>
 
+        <section class="caja" aria-labelledby="titulo-textos-ia">
+          <h3 id="titulo-textos-ia">Textos de IA para comparar</h3>
+          <p class="tenue">El detector aprende comparando libros de personas con textos escritos por IA. Aquí puedes añadirlos sin preparar archivos.</p>
+          <p id="linea-ia" class="linea-ia" aria-live="polite"></p>
+
+          <div class="fila-controles">
+            <button type="button" id="boton-ia-ejemplo" class="boton secundario">Añadir textos de IA de ejemplo</button>
+            <span id="estado-ia-ejemplo" class="tenue" aria-live="polite"></span>
+          </div>
+          <p class="tenue">Los ejemplos que trae el programa son todos de Claude y cuentan como una sola IA. Para entrenar hacen falta otras dos: pega abajo textos de ChatGPT, Gemini u otra.</p>
+
+          <h4>Pegar texto de IA</h4>
+          <div class="pegar-ia">
+            <label for="texto-ia" class="etiqueta">Texto que escribió la IA</label>
+            <textarea id="texto-ia" rows="8" placeholder="Pide a la IA un relato o un capítulo y pega aquí su respuesta (al menos 150 palabras)."></textarea>
+            <div class="fila-campos">
+              <div>
+                <label for="cual-ia" class="etiqueta">Qué IA lo escribió</label>
+                <select id="cual-ia">
+                  <option value="">Elige una…</option>
+                  <option>ChatGPT</option>
+                  <option>Gemini</option>
+                  <option>Claude</option>
+                  <option>Copilot</option>
+                  <option>DeepSeek</option>
+                  <option>Grok</option>
+                  <option>Llama / Meta AI</option>
+                  <option>Mistral</option>
+                  <option value="otra">Otra</option>
+                </select>
+              </div>
+              <div id="caja-otra-ia" hidden>
+                <label for="otra-ia" class="etiqueta">Nombre de la IA</label>
+                <input type="text" id="otra-ia" placeholder="Por ejemplo, Qwen">
+              </div>
+              <div>
+                <label for="titulo-ia" class="etiqueta">Título (si quieres)</label>
+                <input type="text" id="titulo-ia">
+              </div>
+            </div>
+            <div class="fila-controles">
+              <button type="button" id="boton-pegar-ia" class="boton">Añadir a la capa de IA</button>
+              <span id="estado-pegar-ia" class="tenue" aria-live="polite"></span>
+            </div>
+          </div>
+        </section>
+
         <section class="caja">
           <h3>Libros en la base</h3>
           <div class="tabla-envoltorio">
@@ -177,6 +232,9 @@
             <p id="texto-recalcular" class="tenue" aria-live="polite"></p>
           </div>
           <ul id="avisos-recalcular" class="avisos"></ul>
+          <div id="caja-recalcular-todo" class="fila-controles" hidden>
+            <button type="button" id="boton-recalcular-todo" class="boton secundario pequeno">Recalcular todo de todas formas</button>
+          </div>
         </section>
         <section class="caja">
           <h3>Detector propio</h3>

@@ -437,7 +437,25 @@ def test_proponer(cliente, txt_ejemplo):
 
 def test_recalcular(cliente, txt_ejemplo):
     alimentar(cliente, txt_ejemplo)
-    assert cliente.post("/api/recalcular").json() == {"avisos": []}
+    # Recién alimentado, el libro ya está medido con la versión actual: no hay nada que hacer.
+    assert cliente.post("/api/recalcular").json() == {"avisos": [], "al_dia": True, "recalculados": 0}
+    assert cliente.post("/api/recalcular?todo=1").json() == {"avisos": [], "al_dia": False, "recalculados": 1}
+
+
+def test_recalcular_solo_rehace_los_pendientes(cliente, rutas, txt_ejemplo):
+    import sqlite3
+
+    alimentar(cliente, txt_ejemplo)
+    alimentar(cliente, texto_de_prueba(5).encode("utf-8"), nombre="Otro - Libro (1990).txt")
+    con = sqlite3.connect(rutas.base)
+    with con:
+        con.execute("UPDATE libros_version SET version = 'vieja' WHERE libro_id = 1")
+    con.close()
+    d = cliente.get("/api/libros").json()
+    assert d["pendientes"] == 1 and any("versión anterior" in a for a in d["avisos_apertura"])
+    assert cliente.post("/api/recalcular").json() == {"avisos": [], "al_dia": False, "recalculados": 1}
+    d = cliente.get("/api/libros").json()
+    assert d["pendientes"] == 0 and d["avisos_apertura"] == []
 
 
 def test_entrenar_sin_datos_422(cliente):
@@ -779,15 +797,18 @@ def test_progreso_del_recalculo(cliente, txt_ejemplo, monkeypatch):
     vistos = []
     original = BaseReferencia.recalcular
 
-    def espiar(self, progreso=None):
+    def espiar(self, progreso=None, todo=False):
         def envuelto(n, total, titulo):
             progreso(n, total, titulo)
             vistos.append(cliente.get("/api/recalcular").json())
-        return original(self, envuelto)
+        return original(self, envuelto, todo=todo)
 
     monkeypatch.setattr(BaseReferencia, "recalcular", espiar)
-    assert cliente.post("/api/recalcular").status_code == 200
-    assert vistos == [{"en_curso": True, "hecho": 1, "total": 1, "titulo": "Miau"}]
+    assert cliente.post("/api/recalcular?todo=1").status_code == 200
+    assert vistos == [
+        {"en_curso": True, "hecho": 0, "total": 1, "titulo": ""},
+        {"en_curso": True, "hecho": 1, "total": 1, "titulo": "Miau"},
+    ]
     assert cliente.get("/api/recalcular").json() == {"en_curso": False}
 
 
@@ -795,8 +816,10 @@ def test_recalcular_dos_a_la_vez_se_rechaza(cliente, monkeypatch):
     from detectame.referencia import BaseReferencia
 
     respuestas = []
-    monkeypatch.setattr(BaseReferencia, "recalcular", lambda self, progreso=None: respuestas.append(cliente.post("/api/recalcular")) or [])
-    assert cliente.post("/api/recalcular").status_code == 200
+    monkeypatch.setattr(
+        BaseReferencia, "recalcular", lambda self, progreso=None, todo=False: respuestas.append(cliente.post("/api/recalcular")) or []
+    )
+    assert cliente.post("/api/recalcular?todo=1").status_code == 200
     assert respuestas[0].status_code == 409 and "Ya se está recalculando" in respuestas[0].json()["error"]
 
 
@@ -807,3 +830,96 @@ def test_editar_ficha_de_un_libro(cliente, txt_ejemplo):
     assert r.status_code == 200 and (r.json()["autor"], r.json()["titulo"], r.json()["anio"]) == ("ChatGPT", "Relatos", 2025)
     assert cliente.get("/api/libros").json()["libros"][0]["autor"] == "ChatGPT"
     assert cliente.patch("/api/libros/999", json={"autor": "x"}).status_code == 422
+
+
+# --- Textos de IA: ejemplos y pegar ---------------------------------------------------------
+
+def test_ia_ejemplo_anade_los_textos_y_la_segunda_vez_ya_estaban(cliente, rutas):
+    r = cliente.post("/api/ia/ejemplo")
+    assert r.status_code == 200
+    d = r.json()
+    assert len(d["anadidos"]) == 6 and d["ya_estaban"] == [] and d["errores"] == []
+    libros = cliente.get("/api/libros").json()["libros"]
+    assert {lb["capa"] for lb in libros} == {"ia_control"}
+    assert {lb["autor"] for lb in libros} == {"Claude Haiku 5.5", "Claude Opus 5.5", "Claude Sonnet 5.5"}
+    assert all(lb["anio"] == 2026 for lb in libros)
+    copias = sorted(p.name for p in rutas.biblioteca.iterdir())
+    assert len(copias) == 6 and "LEEME.txt" not in copias and all(c.startswith("Claude ") for c in copias)
+    d2 = cliente.post("/api/ia/ejemplo").json()
+    assert d2["anadidos"] == [] and len(d2["ya_estaban"]) == 6 and d2["errores"] == []
+    assert len(list(rutas.biblioteca.iterdir())) == 6  # no deja copias sueltas
+
+
+def test_ia_ejemplo_usa_la_carpeta_del_paquete():
+    from detectame.rutas import ruta_paquete
+
+    assert web.CARPETA_IA_EJEMPLO == ruta_paquete("datos", "ia_ejemplo")
+    assert len([p for p in web.CARPETA_IA_EJEMPLO.glob("*.txt") if p.name != "LEEME.txt"]) == 6
+
+
+def test_ia_ejemplo_sin_carpeta_da_un_mensaje(cliente, tmp_path, monkeypatch):
+    monkeypatch.setattr(web, "CARPETA_IA_EJEMPLO", tmp_path / "no_hay")
+    r = cliente.post("/api/ia/ejemplo")
+    assert r.status_code == 500 and "textos de ejemplo" in r.json()["error"]
+
+
+def _texto_ia(palabras: int, semilla: int = 3) -> str:
+    texto = texto_de_prueba(semilla, parrafos=40)
+    return " ".join(texto.split(" ")[:palabras])
+
+
+def test_pegar_texto_de_ia(cliente, rutas):
+    r = cliente.post("/api/ia/pegar", json={"texto": _texto_ia(200), "ia": " ChatGPT ", "titulo": "Un relato: el mar"})
+    assert r.status_code == 200, r.text
+    lb = r.json()
+    assert (lb["autor"], lb["titulo"], lb["capa"]) == ("ChatGPT", "Un relato: el mar", "ia_control")
+    copias = [p.name for p in rutas.biblioteca.iterdir()]
+    assert copias == ["ChatGPT - Un relato_ el mar.txt"]  # el «:» no vale en un nombre de Windows
+    dup = cliente.post("/api/ia/pegar", json={"texto": _texto_ia(200), "ia": "Gemini"})
+    assert dup.status_code == 422 and dup.json()["error"] == "Ese texto ya está en la base."
+    assert len(list(rutas.biblioteca.iterdir())) == 1
+
+
+def test_pegar_sin_titulo_pone_la_fecha(cliente, rutas):
+    r = cliente.post("/api/ia/pegar", json={"texto": _texto_ia(160), "ia": "Llama / Meta AI"})
+    assert r.status_code == 200
+    assert re.fullmatch(r"Texto pegado \d{4}-\d{2}-\d{2} \d{2}\.\d{2}", r.json()["titulo"])
+    (copia,) = rutas.biblioteca.iterdir()
+    assert copia.name.startswith("Llama _ Meta AI - Texto pegado ") and copia.suffix == ".txt"
+
+
+@pytest.mark.parametrize("cuerpo, fragmento", [
+    ({"texto": "   ", "ia": "ChatGPT"}, "Pega primero"),
+    ({"texto": "hola " * 400, "ia": "  "}, "Elige qué IA"),
+    ({"texto": "Una frase corta de prueba. " * 20, "ia": "ChatGPT"}, "al menos 150"),
+])
+def test_pegar_rechaza_con_mensaje_claro(cliente, rutas, cuerpo, fragmento):
+    r = cliente.post("/api/ia/pegar", json=cuerpo)
+    assert r.status_code == 422 and fragmento in r.json()["error"]
+    assert list(rutas.biblioteca.iterdir()) == []
+
+
+def test_linea_de_la_capa_de_ia(cliente):
+    d = cliente.get("/api/libros").json()
+    assert d["linea_ia"] == ("En la capa de IA todavía no tienes textos; "
+                             "para entrenar hacen falta 3 IA y 30.000 palabras.")
+    from detectame.formato import num
+    from detectame.textos import contar_palabras
+
+    textos = [(_texto_ia(200), "ChatGPT"), (_texto_ia(300, semilla=4), "chatgpt"), (_texto_ia(250, semilla=5), "Claude")]
+    for texto, ia in textos:
+        assert cliente.post("/api/ia/pegar", json={"texto": texto, "ia": ia}).status_code == 200
+    total = sum(contar_palabras(t) for t, _ in textos)
+    d = cliente.get("/api/libros").json()
+    assert d["ia_nombres"] == ["ChatGPT", "Claude"] and d["ia_palabras"] == total
+    assert d["linea_ia"] == (f"En la capa de IA tienes textos de 2 IA (ChatGPT, Claude) y {num(total)} palabras; "
+                             "para entrenar hacen falta 3 IA y 30.000 palabras.")
+
+
+def test_pagina_trae_las_cajas_de_ia(cliente):
+    pagina = cliente.get("/").text
+    for trozo in ("Añadir textos de IA de ejemplo", "Pegar texto de IA", "Qué IA lo escribió", "Recalcular todo de todas formas",
+                  'id="linea-ia"', "Llama / Meta AI", "DeepSeek"):
+        assert trozo in pagina
+    js = cliente.get("/static/app.js").text
+    assert "Todo está al día: no hacía falta recalcular." in js and "/api/ia/pegar" in js and "/api/ia/ejemplo" in js

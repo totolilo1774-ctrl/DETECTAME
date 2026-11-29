@@ -7,12 +7,16 @@ más autor, título y ruta del archivo.
 import bisect
 import hashlib
 import io
+import logging
+import multiprocessing
+import os
 import posixpath
 import re
 import sqlite3
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -35,6 +39,9 @@ EXTENSIONES = (".txt", ".md", ".docx", ".pdf", ".epub")
 
 # Sube cuando cambia cómo se calcula alguna métrica: las cifras guardadas dejan de ser comparables.
 VERSION_METRICAS = "2"  # 2: sin palabras gramaticales en los inicios, sin diálogo, mínimo de frases
+# Lo que cada libro recuerda en `libros_version`: con qué definición se midió. Cambia si sube
+# VERSION_METRICAS o si cambia el tamaño mínimo de los grupos de párrafos.
+VERSION_MEDIDA = f"{VERSION_METRICAS}/{MIN_PALABRAS_PARRAFO}"
 AVISO_METRICAS_ANTIGUAS = (
     "Las cifras de la base se calcularon con una versión anterior del programa: pulsa «Recalcular» "
     "y después vuelve a entrenar el detector, o las comparaciones no serán fiables."
@@ -42,6 +49,18 @@ AVISO_METRICAS_ANTIGUAS = (
 
 # Lo que se guarda cuando el autor deja la ficha sin autor. En la capa de control no cuenta como una IA.
 AUTOR_DESCONOCIDO = "Autor desconocido"
+
+_PALABRA_IA = re.compile(r"[^\W_]+")  # primera palabra: «ChatGPT-4o» → «ChatGPT»
+
+
+def _familia_ia(autor: str) -> str | None:
+    """«Claude Opus 5.5» → «claude»; «ChatGPT 4o» → «chatgpt». None si no dice qué IA es."""
+    limpio = (autor or "").strip()
+    if not limpio or limpio == AUTOR_DESCONOCIDO:
+        return None
+    m = _PALABRA_IA.search(limpio)
+    return m.group().casefold() if m else None
+
 
 # La columna `anio` es NOT NULL en las bases ya creadas: el año desconocido se guarda como 0.
 ANIO_DESCONOCIDO = 0
@@ -77,6 +96,90 @@ def _huella(texto: str) -> str:
     return hashlib.sha256(normal.encode("utf-8")).hexdigest()
 
 
+# --- Medir un libro (también en procesos aparte) ------------------------------
+
+@dataclass
+class MedidaLibro:
+    """Todo lo que se guarda de un libro, en datos sencillos que pasan de un proceso a otro."""
+    palabras: int
+    huella: str
+    # Un grupo de párrafos: (palabras, valores en el orden de METRICAS, métricas que no se pudieron medir).
+    grupos: list[tuple[int, tuple[float, ...], tuple[str, ...]]]
+    rasgos: list[tuple[str, int]]  # todos los rasgos, también los que no aparecen (0)
+    por_grupo: list[tuple[int, str, int]]  # (índice del grupo, rasgo, apariciones)
+
+
+def medir_texto(texto: str) -> MedidaLibro:
+    """Métricas por grupo de párrafos y rasgos de un texto, sin tocar la base."""
+    grupos, inicios, fines = [], [], []
+    for m in calcular_metricas(texto, MIN_PALABRAS_PARRAFO):
+        sin_medir = () if m.detalle is None else tuple(k for k in METRICAS if k not in m.detalle.medibles)
+        grupos.append((m.palabras, tuple(m.valores[k] for k in METRICAS), sin_medir))
+        inicios.append(m.tramo.inicio)
+        fines.append(m.tramo.fin)
+    rasgos = cargar_rasgos()
+    cuentas = {r.id: 0 for r in rasgos}
+    por_grupo: dict[tuple[int, str], int] = {}
+    for c in buscar_rasgos(texto, rasgos):
+        cuentas[c.rasgo_id] += 1
+        if grupos:
+            # Grupo que contiene el inicio; si cae entre grupos, el siguiente (o el último).
+            i = bisect.bisect_right(inicios, c.tramo.inicio) - 1
+            if i < 0 or c.tramo.inicio >= fines[i]:
+                i = min(i + 1, len(grupos) - 1)
+            por_grupo[(i, c.rasgo_id)] = por_grupo.get((i, c.rasgo_id), 0) + 1
+    return MedidaLibro(
+        contar_palabras(texto), _huella(texto), grupos, list(cuentas.items()),
+        [(i, rid, n) for (i, rid), n in por_grupo.items()],
+    )
+
+
+def medir_archivo(ruta: str) -> tuple[str, MedidaLibro | str]:
+    """Lee y mide un libro. Es la tarea de cada proceso de «Recalcular»: función de módulo, sin
+    estado y sin abrir la base, la ventana ni el servidor. Nunca lanza: devuelve ("ok", medida),
+    ("leer", motivo) si no se pudo leer el archivo o ("medir", motivo) si falló la medida."""
+    camino = Path(ruta)
+    try:
+        texto = leer_archivo(camino.name, camino.read_bytes())
+    except Exception as e:
+        return "leer", str(e) or type(e).__name__
+    try:
+        return "ok", medir_texto(texto)
+    except Exception as e:
+        return "medir", str(e) or type(e).__name__
+
+
+def procesos_recalculo() -> int:
+    """Procesos para «Recalcular»: los núcleos menos uno (que queda para la ventana y la base), y como
+    mucho cuatro: cada proceso lee un libro entero y con PDF grandes la memoria se resiente."""
+    return max(1, min(4, (os.cpu_count() or 1) - 1))
+
+
+def _medir_en_paralelo(tareas: list, n_procesos: int, guardar: Callable) -> list:
+    """Mide los libros de `tareas` ([(n, libro)]) en procesos aparte y llama a `guardar(n, libro,
+    resultado)` en el orden de `tareas` (así la base queda igual, ids incluidos, que midiendo uno a
+    uno). Devuelve lo que no llegó a guardarse, como [(n, libro, resultado o None)]: si los procesos
+    no arrancan o se caen, quien llama mide aquí mismo los que falten."""
+    listos: dict[int, tuple] = {}
+    guardados = 0
+    try:
+        # «spawn» también fuera de Windows: el mismo comportamiento en todas partes y en el .exe.
+        grupo = ProcessPoolExecutor(max_workers=n_procesos, mp_context=multiprocessing.get_context("spawn"))
+        try:
+            futuros = {grupo.submit(medir_archivo, libro.ruta): i for i, (_, libro) in enumerate(tareas)}
+            for futuro in as_completed(futuros):
+                listos[futuros[futuro]] = futuro.result()  # si el grupo se ha roto, lanza y se sigue sin él
+                while guardados in listos:
+                    n, libro = tareas[guardados]
+                    guardar(n, libro, listos.pop(guardados))
+                    guardados += 1
+        finally:
+            grupo.shutdown(wait=True, cancel_futures=True)
+    except Exception:
+        logging.warning("No se ha podido medir en varios procesos; se sigue con uno solo.", exc_info=True)
+    return [(n, libro, listos.get(i)) for i, (n, libro) in enumerate(tareas) if i >= guardados]
+
+
 _COLUMNAS_LIBRO = "id, autor, titulo, anio, capa, ruta, palabras, huella"
 
 
@@ -90,6 +193,7 @@ class BaseReferencia:
         columnas = ", ".join(f"{m} REAL NOT NULL" for m in METRICAS)
         existia = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'libros'").fetchone() is not None
         tenia_tabla = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'parrafos_rasgos'").fetchone()
+        tenia_versiones = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'libros_version'").fetchone()
         sin_id = existia and "id" not in {c[1] for c in self._con.execute("PRAGMA table_info(parrafos)")}
         if sin_id:
             self._migrar_parrafos_con_id(columnas)
@@ -133,19 +237,28 @@ class BaseReferencia:
                     metrica TEXT NOT NULL,
                     PRIMARY KEY (parrafo_id, metrica)
                 );
+                -- Con qué definición de las métricas se midió cada libro (VERSION_MEDIDA). Un libro sin
+                -- fila, o con otra versión, está pendiente: «Recalcular» solo rehace esos.
+                CREATE TABLE IF NOT EXISTS libros_version (
+                    libro_id INTEGER PRIMARY KEY REFERENCES libros(id) ON DELETE CASCADE,
+                    version TEXT NOT NULL
+                );
                 """
             )
             self._con.execute(
                 "INSERT OR IGNORE INTO meta (clave, valor) VALUES ('min_palabras', ?)",
                 (str(MIN_PALABRAS_PARRAFO),),
             )
-            hay_libros = self._con.execute("SELECT 1 FROM libros LIMIT 1").fetchone() is not None
-            if not hay_libros:  # base vacía: ya nace con las definiciones actuales
-                self._con.execute(
-                    "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('version_metricas', ?)", (VERSION_METRICAS,)
-                )
-        fila = self._con.execute("SELECT valor FROM meta WHERE clave = 'version_metricas'").fetchone()
-        if (fila[0] if fila else None) != VERSION_METRICAS:
+            if existia and not tenia_versiones and tenia_tabla and not sin_id:
+                # Base de antes de la versión por libro: si toda ella estaba al día (marca global de la
+                # base y mismo tamaño de grupo), cada libro lo está; si no, todos quedan pendientes.
+                meta = dict(self._con.execute("SELECT clave, valor FROM meta"))
+                if meta.get("version_metricas") == VERSION_METRICAS and meta.get("min_palabras") == str(MIN_PALABRAS_PARRAFO):
+                    self._con.execute(
+                        "INSERT OR IGNORE INTO libros_version (libro_id, version) SELECT id, ? FROM libros",
+                        (VERSION_MEDIDA,),
+                    )
+        if self.hay_pendientes():
             self.avisos_apertura.append(AVISO_METRICAS_ANTIGUAS)
 
     def _migrar_parrafos_con_id(self, columnas: str) -> None:
@@ -176,40 +289,32 @@ class BaseReferencia:
     # --- alimentar -----------------------------------------------------------
 
     def _guardar_cifras(self, libro_id: int, texto: str) -> None:
-        ids, inicios, fines = [], [], []
-        for m in calcular_metricas(texto, MIN_PALABRAS_PARRAFO):
+        self._escribir_medida(libro_id, medir_texto(texto))
+
+    def _escribir_medida(self, libro_id: int, medida: MedidaLibro) -> None:
+        """Guarda las cifras de un libro y marca con qué versión se midió (dentro de la transacción en curso)."""
+        ids = []
+        for palabras, valores, sin_medir in medida.grupos:
             cur = self._con.execute(
                 f"INSERT INTO parrafos (libro_id, palabras, {', '.join(METRICAS)}) "
                 f"VALUES (?, ?, {', '.join('?' * len(METRICAS))})",
-                (libro_id, m.palabras, *(m.valores[k] for k in METRICAS)),
+                (libro_id, palabras, *valores),
             )
             ids.append(cur.lastrowid)  # = parrafos.id
-            if m.detalle is not None:
-                self._con.executemany(
-                    "INSERT INTO parrafos_sin_medir (parrafo_id, metrica) VALUES (?, ?)",
-                    [(cur.lastrowid, k) for k in METRICAS if k not in m.detalle.medibles],
-                )
-            inicios.append(m.tramo.inicio)
-            fines.append(m.tramo.fin)
-        rasgos = cargar_rasgos()
-        cuentas = {r.id: 0 for r in rasgos}
-        por_grupo: dict[tuple[int, str], int] = {}
-        for c in buscar_rasgos(texto, rasgos):
-            cuentas[c.rasgo_id] += 1
-            if ids:
-                # Grupo que contiene el inicio; si cae entre grupos, el siguiente (o el último).
-                i = bisect.bisect_right(inicios, c.tramo.inicio) - 1
-                if i < 0 or c.tramo.inicio >= fines[i]:
-                    i = min(i + 1, len(ids) - 1)
-                clave = (ids[i], c.rasgo_id)
-                por_grupo[clave] = por_grupo.get(clave, 0) + 1
+            self._con.executemany(
+                "INSERT INTO parrafos_sin_medir (parrafo_id, metrica) VALUES (?, ?)",
+                [(cur.lastrowid, k) for k in sin_medir],
+            )
         self._con.executemany(
             "INSERT INTO rasgos (libro_id, rasgo_id, apariciones) VALUES (?, ?, ?)",
-            [(libro_id, rid, n) for rid, n in cuentas.items()],
+            [(libro_id, rid, n) for rid, n in medida.rasgos],
         )
         self._con.executemany(
             "INSERT INTO parrafos_rasgos (libro_id, parrafo_id, rasgo_id, apariciones) VALUES (?, ?, ?, ?)",
-            [(libro_id, pid, rid, n) for (pid, rid), n in por_grupo.items()],
+            [(libro_id, ids[i], rid, n) for i, rid, n in medida.por_grupo],
+        )
+        self._con.execute(
+            "INSERT OR REPLACE INTO libros_version (libro_id, version) VALUES (?, ?)", (libro_id, VERSION_MEDIDA)
         )
 
     def alimentar(self, ruta_archivo: Path, autor: str, titulo: str, anio: int | None, capa: str) -> Libro:
@@ -243,55 +348,104 @@ class BaseReferencia:
         filas = self._con.execute(f"SELECT {_COLUMNAS_LIBRO} FROM libros ORDER BY id").fetchall()
         return [Libro(*f[:3], None if f[3] == ANIO_DESCONOCIDO else f[3], *f[4:]) for f in filas]
 
+    def tiene_texto(self, texto: str) -> bool:
+        """True si ya hay en la base un libro con este mismo texto (misma huella)."""
+        return self._con.execute("SELECT 1 FROM libros WHERE huella = ?", (_huella(texto),)).fetchone() is not None
+
     def quitar(self, libro_id: int) -> None:
         with self._con:
             self._con.execute("DELETE FROM libros WHERE id = ?", (libro_id,))
         self._cache.clear()
 
-    def recalcular(self, progreso: Callable[[int, int, str], None] | None = None) -> list[str]:
-        """Recalcula cifras y rasgos de cada libro desde su archivo; avisa de los que fallen y continúa.
+    def pendientes(self) -> list[Libro]:
+        """Libros medidos con otra definición de las métricas (o sin versión): los que «Recalcular» rehace."""
+        filas = self._con.execute(
+            f"SELECT {', '.join('l.' + c for c in _COLUMNAS_LIBRO.split(', '))} FROM libros l "
+            "LEFT JOIN libros_version v ON v.libro_id = l.id "
+            "WHERE v.version IS NULL OR v.version != ? ORDER BY l.id",
+            (VERSION_MEDIDA,),
+        ).fetchall()
+        return [Libro(*f[:3], None if f[3] == ANIO_DESCONOCIDO else f[3], *f[4:]) for f in filas]
 
-        `progreso(n, total, titulo)` se llama antes de cada libro (n empieza en 1)."""
-        avisos = []
-        libros = self.libros()
-        for n, libro in enumerate(libros, 1):
+    def hay_pendientes(self) -> bool:
+        return bool(self._con.execute(
+            "SELECT 1 FROM libros l LEFT JOIN libros_version v ON v.libro_id = l.id "
+            "WHERE v.version IS NULL OR v.version != ? LIMIT 1",
+            (VERSION_MEDIDA,),
+        ).fetchone())
+
+    def recalcular(
+        self,
+        progreso: Callable[[int, int, str], None] | None = None,
+        todo: bool = False,
+        procesos: int | None = None,
+    ) -> list[str]:
+        """Vuelve a medir desde su archivo los libros pendientes (con `todo`, todos); avisa de los que
+        fallen y continúa. Sin pendientes no hace nada.
+
+        Los libros se leen y miden en `procesos` procesos a la vez (por defecto, `procesos_recalculo()`);
+        con 1, o si los procesos no arrancan, uno detrás de otro. Cada libro se escribe en la base desde
+        este proceso, en su propia transacción. `progreso(hechos, total, titulo)` se llama al empezar
+        (0, total, "") y al guardar cada libro, con el título del que se está guardando."""
+        libros = self.libros() if todo else self.pendientes()
+        total = len(libros)
+        avisos: dict[int, str] = {}  # por posición en `libros`, para devolverlos en orden
+        hechos = 0
+        if progreso is not None and libros:
+            progreso(0, total, "")
+
+        def guardar(n: int, libro: Libro, resultado: tuple[str, MedidaLibro | str]) -> None:
+            nonlocal hechos
+            hechos += 1
             if progreso is not None:
-                progreso(n, len(libros), libro.titulo)
-            ruta = Path(libro.ruta)
-            if not ruta.is_file():
-                avisos.append(f'No encuentro el archivo de "{libro.titulo}": {libro.ruta}')
-                continue
-            try:
-                texto = leer_archivo(ruta.name, ruta.read_bytes())
-            except Exception as e:
-                motivo = str(e) or type(e).__name__
-                avisos.append(f'No puedo leer el archivo de "{libro.titulo}": {motivo}')
-                continue
+                progreso(hechos, total, libro.titulo)
+            tipo, dato = resultado
+            if tipo == "leer":
+                avisos[n] = f'No puedo leer el archivo de "{libro.titulo}": {dato}'
+                return
+            if tipo != "ok":
+                avisos[n] = f'No he podido recalcular "{libro.titulo}": {dato}'
+                return
             try:
                 with self._con:
                     self._con.execute("DELETE FROM parrafos WHERE libro_id = ?", (libro.id,))
                     self._con.execute("DELETE FROM rasgos WHERE libro_id = ?", (libro.id,))
                     self._con.execute("DELETE FROM parrafos_rasgos WHERE libro_id = ?", (libro.id,))
                     self._con.execute(
-                        "UPDATE libros SET palabras = ?, huella = ? WHERE id = ?",
-                        (contar_palabras(texto), _huella(texto), libro.id),
+                        "UPDATE libros SET palabras = ?, huella = ? WHERE id = ?", (dato.palabras, dato.huella, libro.id)
                     )
-                    self._guardar_cifras(libro.id, texto)
+                    self._escribir_medida(libro.id, dato)
             except Exception as e:
-                motivo = str(e) or type(e).__name__
-                avisos.append(f'No he podido recalcular "{libro.titulo}": {motivo}')
-                continue
+                avisos[n] = f'No he podido recalcular "{libro.titulo}": {str(e) or type(e).__name__}'
+
+        tareas = []
+        for n, libro in enumerate(libros):
+            if Path(libro.ruta).is_file():
+                tareas.append((n, libro))
+            else:
+                hechos += 1
+                avisos[n] = f'No encuentro el archivo de "{libro.titulo}": {libro.ruta}'
+        n_procesos = min(procesos_recalculo() if procesos is None else max(1, procesos), len(tareas))
+        restantes = [(n, libro, None) for n, libro in tareas]
+        if n_procesos > 1:
+            restantes = _medir_en_paralelo(tareas, n_procesos, guardar)
+        for n, libro, resultado in restantes:  # sin procesos aparte, o lo que quedó si fallaron
+            guardar(n, libro, resultado or medir_archivo(libro.ruta))
         with self._con:
             self._con.execute(
-                "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('min_palabras', ?)",
-                (str(MIN_PALABRAS_PARRAFO),),
+                "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('min_palabras', ?)", (str(MIN_PALABRAS_PARRAFO),)
             )
-            if not avisos:  # con algún libro sin recalcular, la base sigue mezclando definiciones
+            if not self.hay_pendientes():  # para versiones anteriores del programa que abran esta base
                 self._con.execute(
                     "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('version_metricas', ?)", (VERSION_METRICAS,)
                 )
+        quedan = self.hay_pendientes()  # el aviso sigue a lo que hay ahora, no a lo que había al abrir
+        if quedan and AVISO_METRICAS_ANTIGUAS not in self.avisos_apertura:
+            self.avisos_apertura.append(AVISO_METRICAS_ANTIGUAS)
+        elif not quedan and AVISO_METRICAS_ANTIGUAS in self.avisos_apertura:
+            self.avisos_apertura.remove(AVISO_METRICAS_ANTIGUAS)
         self._cache.clear()
-        return avisos
+        return [avisos[n] for n in sorted(avisos)]
 
     # --- consultas -----------------------------------------------------------
 
@@ -356,10 +510,21 @@ class BaseReferencia:
     # --- entrenamiento -------------------------------------------------------
 
     def fuentes_control(self) -> set[str]:
-        """Las IA distintas de la capa de control, según el campo «autor» (sin distinguir mayúsculas).
+        """Las IA distintas de la capa de control, por familia: la primera palabra del «autor», sin
+        distinguir mayúsculas («Claude Opus 5.5» y «Claude Haiku» son la misma IA, «claude»), porque
+        el detector tiene que aprender de casas distintas (decisión del autor, 29-11-2026).
         «Autor desconocido» no cuenta: no dice qué IA escribió el texto."""
         filas = self._con.execute("SELECT DISTINCT autor FROM libros WHERE capa = ?", (CAPA_CONTROL,))
-        return {f[0].strip().casefold() for f in filas if f[0].strip() and f[0].strip() != AUTOR_DESCONOCIDO}
+        return {k for (autor,) in filas if (k := _familia_ia(autor))}
+
+    def nombres_control(self) -> list[str]:
+        """Las mismas IA que `fuentes_control`, con el nombre tal como se escribió la primera vez, en orden alfabético."""
+        nombres: dict[str, str] = {}
+        for (autor,) in self._con.execute("SELECT autor FROM libros WHERE capa = ? ORDER BY id", (CAPA_CONTROL,)):
+            clave = _familia_ia(autor)
+            if clave:
+                nombres.setdefault(clave, _PALABRA_IA.search(autor).group())
+        return sorted(nombres.values(), key=str.casefold)
 
     def cambiar_ficha(self, libro_id: int, autor: str, titulo: str, anio: int | None) -> Libro:
         """Corrige autor, título y año de un libro ya alimentado (sus cifras no cambian)."""
