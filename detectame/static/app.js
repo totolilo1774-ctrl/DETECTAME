@@ -497,7 +497,6 @@ function prueba(inf, m) {
     m.predicciones_texto.map((t) => el("p", { class: "cifra-linea" }, t)),
     m.evidencias_texto.map((t) => el("p", { class: "cifra-linea" }, t)),
     m.rasgos.length ? el("p", {}, el("strong", {}, "Rasgos: "), m.rasgos.join(" · ")) : null,
-    m.opinion_del_modelo ? el("p", { class: "tenue" }, "Opinión del modelo: no encaja en ningún rasgo de la lista.") : null,
     m.explicacion ? el("p", {}, m.explicacion) : null,
     m.pangram_texto ? el("p", { class: "tenue" }, `Pangram en este tramo: ${m.pangram_texto}`) : null,
     el("p", {}, el("button", { type: "button", class: "enlace", onclick: () => seleccionar("m", m.id) }, "Ver en el texto")));
@@ -523,8 +522,8 @@ function pintarPruebas(inf, juez) {
   const partes = [];
   if (inf.capitulos.length > 1) {
     partes.push(el("h3", {}, "Capítulos"), el("div", { class: "tabla-envoltorio" }, el("table", { class: "tabla" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Capítulo"), el("th", { scope: "col", class: "num" }, "IA"), el("th", { scope: "col", class: "num" }, "Hallazgos"))),
-      el("tbody", {}, inf.capitulos.map((c) => el("tr", {}, el("td", {}, c.titulo), el("td", { class: "num" }, c.porcentaje_texto), el("td", { class: "num" }, String(c.hallazgos))))))));
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Capítulo"), el("th", { scope: "col", class: "num" }, "% IA"), el("th", { scope: "col", class: "num" }, "Señalados"))),
+      el("tbody", {}, inf.capitulos.map((c) => el("tr", {}, el("td", {}, c.titulo_corto), el("td", { class: "num" }, c.porcentaje_texto), el("td", { class: "num" }, c.senalados_texto)))))));
   }
   partes.push(el("h3", {}, "Pruebas"));
   if (confirmadas.length) partes.push(...porCapitulo(inf, confirmadas, (m) => prueba(inf, m)));
@@ -539,7 +538,7 @@ function pintarPruebas(inf, juez) {
   } else partes.push(el("p", { class: "tenue" }, "Ninguna prueba confirmada en este análisis."));
   if (indicios.length) {
     partes.push(el("h3", {}, "Indicios no confirmados por Pangram"),
-      el("p", { class: "tenue" }, "Claude los señala, pero ni Pangram ni el detector propio dan a ese tramo una puntuación de 0,5 o más."),
+      el("p", { class: "tenue" }, inf.indicios_intro),
       ...porCapitulo(inf, indicios, (m) => prueba(inf, m)));
   }
   partes.push(el("p", { class: "nota-limites" }, "Ningún detector es infalible. Este informe es un indicio, no una prueba concluyente."));

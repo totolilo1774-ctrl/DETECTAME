@@ -13,12 +13,17 @@ from detectame.metricas import Rasgo
 from detectame.veredicto import SIN_VEREDICTO
 
 UMBRAL_SOPORTE = 0.5
-FUENTES = {"propio": "detector propio", "pangram": "Pangram", "respaldo": "respaldo"}
+FUENTES = {"propio": "detector propio", "pangram": "Pangram", "respaldo": "lectura orientativa de Claude y cifras de la base"}
 SIN_VEREDICTO_TEXTO = (
     "El análisis rápido no da porcentaje sin el detector propio. "
     "Entrénalo en «Alimentar» o lanza el análisis completo."
 )
 SIN_CIFRA = "—"
+MAX_TITULO = 120
+INDICIOS_INTRO = (
+    "Claude los señala por su impresión de conjunto, pero ni Pangram ni el detector propio puntúan esos tramos "
+    "con 0,5 o más, y algunos no responden a ninguno de los rasgos medidos."
+)
 TOP_RESUMEN = 3
 LECTURAS_CLAUDE = {
     "probablemente IA": "Claude, por su parte, cree que probablemente es IA.",
@@ -59,6 +64,14 @@ def fecha_larga(iso: str) -> str:
 def vista_base(por_capa: dict[str, int]) -> list[dict]:
     """Tamaño de la base de referencia por capa, con nombres en español; las capas vacías no salen."""
     return [{"capa": NOMBRES_CAPA.get(c, c), "palabras_texto": num(n)} for c, n in por_capa.items() if n > 0]
+
+
+def acortar(titulo: str, maximo: int = MAX_TITULO) -> str:
+    return titulo if len(titulo) <= maximo else titulo[: maximo - 1].rstrip() + "…"
+
+
+def _senalados(total: int, sin_confirmar: int) -> str:
+    return f"{total} ({sin_confirmar} sin confirmar)" if sin_confirmar else str(total)
 
 
 def _sin_repetir(textos: list[str]) -> list[str]:
@@ -189,6 +202,13 @@ def vista_informe(inf: Informe, rasgos: list[Rasgo]) -> dict:
         c["porcentaje_texto"] = _porcentaje(cap.porcentaje_ia) or SIN_CIFRA
         p = cap.porcentaje_ia
         c["intensidad"] = intensidad(p) if p is not None and p >= UMBRAL_SOPORTE else 0
+    for i, c in enumerate(d["capitulos"]):
+        # Una sola definición para la página y el PDF: todo lo que Claude ha señalado en el capítulo.
+        sin = sum(1 for m in d["marcas"] if m["tipo"] == "hallazgo" and m["solo_claude"] and m["capitulo"] == i)
+        c["sin_confirmar"] = min(sin, c["hallazgos"])
+        c["senalados_texto"] = _senalados(c["hallazgos"], c["sin_confirmar"])
+        c["titulo_corto"] = acortar(c["titulo"])
+    d["indicios_intro"] = INDICIOS_INTRO
     return d
 
 

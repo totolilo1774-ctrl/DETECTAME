@@ -10,7 +10,7 @@ from pathlib import Path
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
-from detectame.vista import UMBRAL_SOPORTE, fecha_larga
+from detectame.vista import acortar, fecha_larga
 
 FUENTES = Path(__file__).parent / "fuentes"
 MAX_PRUEBAS = 300
@@ -19,6 +19,21 @@ NOTA_FINAL = "Ningún detector es infalible. Este informe es un indicio, no una 
 _FAMILIA = "DejaVu"
 _GRIS = (90, 90, 90)
 _ROJO = (150, 40, 40)
+
+
+def _glifos() -> frozenset[int]:
+    from fontTools.ttLib import TTFont
+
+    return frozenset(TTFont(str(FUENTES / "DejaVuSans.ttf")).getBestCmap())
+
+
+_GLIFOS = _glifos()
+
+
+def _limpio(texto: str) -> str:
+    """Lo que la fuente no puede dibujar se ve como «�» (y el tabulador, como espacio), nunca desaparece."""
+    texto = texto.replace("\t", " ")
+    return "".join(c if ord(c) in _GLIFOS or c in "\n" else "\ufffd" for c in texto)
 
 
 class _Pdf(FPDF):
@@ -49,12 +64,14 @@ def _texto(pdf: FPDF, texto: str, tam: float = 10, negrita: bool = False, color=
     pdf.set_font(_FAMILIA, "B" if negrita else "", tam)
     pdf.set_text_color(*color)
     pdf.set_x(pdf.l_margin + sangria)
-    pdf.multi_cell(0, alto or tam * 0.52, texto, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.multi_cell(0, alto or tam * 0.52, _limpio(texto), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     if despues:
         pdf.ln(despues)
 
 
 def _titulo(pdf: FPDF, texto: str, nivel: int = 1) -> None:
+    if pdf.get_y() > pdf.h - 55:  # un título nunca queda solo al pie de la página
+        pdf.add_page()
     _texto(pdf, texto, tam=13 if nivel == 1 else 11, negrita=True, antes=4 if nivel == 1 else 2, despues=1.5)
 
 
@@ -90,12 +107,12 @@ def _resumen(pdf: FPDF, d: dict) -> None:
     _texto(pdf, r["veredicto_texto"], negrita=True)
     if r["capitulos_sospechosos"]:
         _texto(pdf, "Capítulos más sospechosos: " + " · ".join(
-            f"{c['titulo']} ({c['porcentaje_texto']})" for c in r["capitulos_sospechosos"]))
+            f"{acortar(c['titulo'])} ({c['porcentaje_texto']})" for c in r["capitulos_sospechosos"]))
     if r["rasgos_frecuentes"]:
         _texto(pdf, "Rasgos más frecuentes frente a tu base: " + " · ".join(r["rasgos_frecuentes"]))
 
 
-def _tabla_capitulos(pdf: FPDF, d: dict, conteo: dict[int, int]) -> None:
+def _tabla_capitulos(pdf: FPDF, d: dict) -> None:
     if len(d["capitulos"]) < 2:
         return
     _titulo(pdf, "Capítulos")
@@ -104,13 +121,13 @@ def _tabla_capitulos(pdf: FPDF, d: dict, conteo: dict[int, int]) -> None:
     with pdf.table(col_widths=(110, 25, 35), text_align=("LEFT", "RIGHT", "RIGHT"), line_height=5.5,
                    first_row_as_headings=True) as tabla:
         fila = tabla.row()
-        for cab in ("Capítulo", "% IA", "Pruebas"):
+        for cab in ("Capítulo", "% IA", "Señalados"):
             fila.cell(cab)
         for i, c in enumerate(d["capitulos"]):
             fila = tabla.row()
-            fila.cell(c["titulo"])
+            fila.cell(_limpio(c.get("titulo_corto") or acortar(c["titulo"])))
             fila.cell(c["porcentaje_texto"])
-            fila.cell(str(conteo.get(i, 0)))
+            fila.cell(c.get("senalados_texto", str(c["hallazgos"])))
     pdf.ln(2)
 
 
@@ -125,8 +142,6 @@ def _prueba_marca(d: dict, m: dict) -> list[tuple[str, str]]:
     lineas += [("cifra", t) for t in m["predicciones_texto"] + m["evidencias_texto"]]
     if m["rasgos"]:
         lineas.append(("rasgos", "Rasgos: " + " · ".join(m["rasgos"])))
-    if m["opinion_del_modelo"]:
-        lineas.append(("tenue", "Opinión del modelo: no encaja en ningún rasgo de la lista."))
     if m["explicacion"]:
         lineas.append(("normal", m["explicacion"]))
     if m["pangram_texto"]:
@@ -172,7 +187,7 @@ def _bloque(pdf: FPDF, d: dict, elementos: list[dict], pintar, restantes: list[i
             return
         if varios and e["capitulo"] != actual:
             actual = e["capitulo"]
-            _titulo(pdf, d["capitulos"][actual]["titulo"], nivel=2)
+            _titulo(pdf, acortar(d["capitulos"][actual]["titulo"]), nivel=2)
         restantes[0] -= 1
         contador[0] += 1
         _escribir_prueba(pdf, contador[0], pintar(d, e))
@@ -197,8 +212,7 @@ def _pruebas(pdf: FPDF, d: dict) -> None:
         _texto(pdf, "Ninguna prueba confirmada en este análisis.", color=_GRIS)
     if indicios and restantes[0] > 0:
         _titulo(pdf, "Indicios no confirmados por Pangram")
-        _texto(pdf, f"Claude los señala, pero ni Pangram ni el detector propio dan a ese tramo una puntuación de "
-                    f"{str(UMBRAL_SOPORTE).replace('.', ',')} o más.", color=_GRIS)
+        _texto(pdf, d["indicios_intro"], color=_GRIS)
         _bloque(pdf, d, indicios, _prueba_marca, restantes, contador)
     if sueltas and restantes[0] > 0:
         _titulo(pdf, "Otras cifras de la base")
@@ -222,18 +236,9 @@ def generar_pdf(informe: dict) -> bytes:
     v = informe["veredicto"]
     _cabecera(pdf, v, informe)
     _resumen(pdf, informe)
-    _tabla_capitulos(pdf, informe, _conteo(informe))
+    _tabla_capitulos(pdf, informe)
     _pruebas(pdf, informe)
     _base(pdf, informe)
     _texto(pdf, NOTA_FINAL, negrita=True, color=_GRIS, antes=6)
     return bytes(pdf.output())
 
-
-def _conteo(d: dict) -> dict[int, int]:
-    hallazgos = [m for m in d["marcas"] if m["tipo"] == "hallazgo"]
-    confirmadas = [m for m in hallazgos if not m["solo_claude"]]
-    fuente = confirmadas or ([] if hallazgos else [g for g in d["grupos"] if g["intensidad"] >= 2])
-    conteo: dict[int, int] = {}
-    for e in fuente:
-        conteo[e["capitulo"]] = conteo.get(e["capitulo"], 0) + 1
-    return conteo

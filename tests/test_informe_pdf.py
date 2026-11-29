@@ -65,7 +65,7 @@ def test_pdf_tabla_de_capitulos_y_pruebas_por_capitulo():
     caps = [ResumenCapitulo(tramo(0, 24), "Uno", 0.9, 1), ResumenCapitulo(tramo(24, 54), "Dos", 0.4, 0),
             ResumenCapitulo(tramo(56, len(TEXTO)), "Tres", None, 0)]
     t = plano(texto_pdf(generar_pdf(vista_ejemplo(capitulos=caps))))
-    assert "Capítulos" in t and "Uno 90 % 1" in t and "Dos 40 % 0" in t and "Tres — 0" in t
+    assert "Capítulos" in t and "Señalados" in t and "Uno 90 % 1" in t and "Dos 40 % 0" in t and "Tres — 0" in t
     assert t.index("Pruebas") < t.rindex("Uno")
 
 
@@ -90,6 +90,47 @@ def test_pdf_indicios_no_confirmados():
     d["marcas"][0].update(solo_claude=True)
     t = plano(texto_pdf(generar_pdf(d)))
     assert "Indicios no confirmados por Pangram" in t
+
+
+def test_tabla_capitulo_solo_con_indicios_sin_confirmar():
+    caps = [ResumenCapitulo(tramo(0, 54), "Uno", 0.3, 1), ResumenCapitulo(tramo(56, len(TEXTO)), "Dos", 0.2, 0)]
+    d = vista_ejemplo(capitulos=caps, hallazgos=[hallazgo(0, 24, intensidad=3)])
+    d["marcas"][0].update(solo_claude=True)
+    d = vista_informe_con(d)
+    assert d["capitulos"][0]["senalados_texto"] == "1 (1 sin confirmar)" and d["capitulos"][1]["senalados_texto"] == "0"
+    t = plano(texto_pdf(generar_pdf(d)))
+    assert "Uno 30 % 1 (1 sin confirmar)" in t
+    assert "Opinión del modelo" not in t and "algunos no responden a ninguno de los rasgos medidos" in t
+
+
+def vista_informe_con(d):
+    # Recalcula solo las columnas de capítulos tras retocar las marcas a mano.
+    from detectame.vista import _senalados
+    for i, c in enumerate(d["capitulos"]):
+        sin = sum(1 for m in d["marcas"] if m["tipo"] == "hallazgo" and m["solo_claude"] and m["capitulo"] == i)
+        c["sin_confirmar"] = min(sin, c["hallazgos"])
+        c["senalados_texto"] = _senalados(c["hallazgos"], c["sin_confirmar"])
+    return d
+
+
+def test_titulo_enorme_se_acorta():
+    caps = [ResumenCapitulo(tramo(0, 54), "T" * 5000, 0.3, 1), ResumenCapitulo(tramo(56, len(TEXTO)), "Dos", 0.2, 0)]
+    d = vista_ejemplo(capitulos=caps)
+    assert len(d["capitulos"][0]["titulo_corto"]) == 120 and d["capitulos"][0]["titulo_corto"].endswith("…")
+    assert generar_pdf(d).startswith(b"%PDF")
+
+
+def test_glifos_ausentes_se_ven():
+    d = vista_ejemplo()
+    d["texto"] = "hola 字 mundo 漢 uno\tdos"
+    d["marcas"][0]["inicio"], d["marcas"][0]["fin"] = 0, len(d["texto"])
+    t = plano(texto_pdf(generar_pdf(d)))
+    assert "«hola \ufffd mundo \ufffd uno dos»" in t
+
+
+def test_fuente_respaldo_en_claro():
+    t = plano(texto_pdf(generar_pdf(vista_ejemplo(porcentaje=None, fuente="respaldo"))))
+    assert "Fuente: lectura orientativa de Claude y cifras de la base" in t
 
 
 def test_vista_base_omite_capas_vacias():
@@ -128,7 +169,28 @@ def test_ruta_pdf_tarea_desconocida(rutas):
     assert r.status_code == 404 and "No encuentro ese análisis" in r.json()["error"]
 
 
-def test_ruta_pdf_tarea_sin_terminar_o_sin_cuerpo(rutas):
+def test_ruta_pdf_tarea_sin_terminar(rutas):
+    import threading
+    from detectame.demo import ClaudeDemo
+
+    suelta = threading.Event()
+
+    class Lento(ClaudeDemo):
+        def _create(self, **kwargs):
+            suelta.wait(10)
+            return super()._create(**kwargs)
+
+    cliente = TestClient(app_prueba(deps(claude=Lento()), rutas))
+    id_tarea = analizar(cliente, modo="juez").json()["tarea"]
+    try:
+        r = cliente.post("/api/informe.pdf", json={"tarea": id_tarea})
+        assert r.status_code == 409 and "todavía no ha terminado" in r.json()["error"]
+    finally:
+        suelta.set()
+        esperar(cliente, id_tarea)
+
+
+def test_ruta_pdf_sin_cuerpo(rutas):
     cliente = TestClient(app_prueba(deps(), rutas))
     assert cliente.post("/api/informe.pdf", json={}).status_code == 422
 

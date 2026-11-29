@@ -143,7 +143,7 @@ def test_resumen_del_libro():
 def test_resumen_sin_porcentaje():
     v = veredicto(fuente="respaldo", porcentaje_ia=None, categoria="sin veredicto")
     r = vista_informe(informe(v=v), RASGOS)["resumen_libro"]
-    assert r["veredicto_texto"] == "Sin veredicto · respaldo" and r["capitulos_sospechosos"] == []
+    assert r["veredicto_texto"] == "Sin veredicto · lectura orientativa de Claude y cifras de la base" and r["capitulos_sospechosos"] == []
 
 
 def test_lectura_de_claude_natural():
