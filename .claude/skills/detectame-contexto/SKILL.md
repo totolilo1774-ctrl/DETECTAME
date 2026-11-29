@@ -79,7 +79,7 @@ Orden acordado: 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, 19, 10, 11, 12, 13, **17**, 1
 | 10, 11 | Veredicto y orquestación de libros enteros (capítulos, 4 bloques a la vez, Pangram parcial como segunda opinión) | ✅ |
 | 12 | Página web: corrector, juez, alimentar, resumen del libro, modo demostración (`DETECTAME_FALSO=1`), solo acepta peticiones de la propia página | ✅ |
 | 13 | Informe PDF del modo juez | ✅ |
-| 17 | Humanizador (propone hasta 3, el autor elige; filtros de cifras, sentido y trampas; diccionario de `wordfreq`) | **construido** (commits ae2fc82 y ceb3fc3, 473 pruebas en verde) y **pendiente de revisión**: lanza una revisión de la tarea 17 contra §7.8 del diseño antes de seguir |
+| 17 | Humanizador (propone hasta 3, el autor elige; filtros de cifras, sentido y trampas; diccionario de `wordfreq`) | **construido** (commits ae2fc82 y ceb3fc3, 473 pruebas en verde). **Revisado: necesita arreglos** — la lista exacta está al final de `docs/superpowers/progreso.md` («Task 17: review 1»). Hazlos, pasa una revisión acotada y una prueba real con la API cuando el autor tenga clave |
 | 14, 18 | Manual e instalador para Windows (PyInstaller + Inno Setup en GitHub Actions; el puerto debe coincidir con `DETECTAME_PUERTO`) | pendiente |
 | Final | Revisión completa de la rama y fallos menores aplazados (lista en `docs/superpowers/progreso.md`) | pendiente |
 
