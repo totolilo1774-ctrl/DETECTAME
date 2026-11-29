@@ -104,6 +104,16 @@ ALTO_RESULTADOS = 860
 TITULO_RESULTADOS = "Detectame · Resultados"
 
 
+def _escala_pantalla() -> float:
+    """Escalado de Windows (1,5 con «150 %»). Fuera de Windows, o si no se puede saber, 1."""
+    try:
+        import ctypes
+
+        return ctypes.windll.user32.GetDpiForSystem() / 96
+    except Exception:
+        return 1.0
+
+
 class ApiVentana:
     """Lo que la página puede pedir a la ventana nativa: `window.pywebview.api.abrir_resultados(id)`.
 
@@ -142,9 +152,9 @@ class ApiVentana:
                 except Exception:
                     logging.warning("La ventana de resultados no responde; se abre otra.", exc_info=True)
                     self._resultados = None
-            x, y = self._posicion()
+            x, y, ancho, alto = self._posicion()
             ventana = webview.create_window(
-                TITULO_RESULTADOS, url, width=ANCHO_RESULTADOS, height=ALTO_RESULTADOS, x=x, y=y,
+                TITULO_RESULTADOS, url, width=ancho, height=alto, x=x, y=y,
                 min_size=(420, 480), text_select=True,
             )
             if ventana is None:
@@ -157,27 +167,41 @@ class ApiVentana:
             ventana.events.restored += self._al_restaurar
             return True
 
-    def _posicion(self) -> tuple[int | None, int | None]:
-        """A la derecha de la principal, sin salirse de la pantalla; si no se sabe, donde la ponga Windows."""
+    def _posicion(self) -> tuple[int | None, int | None, int, int]:
+        """A la derecha de la principal, sin salirse de la pantalla; si no cabe, pegada al borde derecho.
+
+        Ojo con las unidades: pywebview da las pantallas en píxeles reales y las ventanas en puntos
+        escalados (con Windows al 150 %, 1920 píxeles son 1280 puntos). Se pasa todo a puntos."""
+        ancho, alto = ANCHO_RESULTADOS, ALTO_RESULTADOS
         principal = self._principal
-        if principal is None:
-            return None, None
         try:
             import webview
 
-            x, y = int(principal.x) + int(principal.width), int(principal.y)
-            pantallas = list(webview.screens or [])
-            if pantallas:
-                p = pantallas[0]
-                for candidata in pantallas:
-                    if candidata.x <= principal.x < candidata.x + candidata.width:
-                        p = candidata
+            # La escala de la propia ventana (la que usa pywebview para sus medidas); si no, la del sistema.
+            escala = getattr(getattr(principal, "native", None), "_scale", None) or _escala_pantalla() or 1.0
+            pantallas = [
+                (s.x / escala, s.y / escala, s.width / escala, s.height / escala) for s in (webview.screens or [])
+            ]
+            px, py = (int(principal.x), int(principal.y)) if principal is not None else (None, None)
+            minimizada = px is None or px <= -10000  # Windows aparca ahí las ventanas minimizadas
+            if not pantallas:
+                return (None, None, ancho, alto) if minimizada else (px + int(principal.width), py, ancho, alto)
+            p = pantallas[0]
+            if not minimizada:
+                for c in pantallas:
+                    if c[0] <= px < c[0] + c[2]:
+                        p = c
                         break
-                x = max(p.x, min(x, p.x + p.width - ANCHO_RESULTADOS))
-                y = max(p.y, min(y, p.y + p.height - ALTO_RESULTADOS))
-            return x, y
+            sx, sy, sw, sh = p
+            ancho, alto = min(ancho, int(sw)), min(alto, int(sh))
+            x = sx + sw - ancho if minimizada else px + int(principal.width)
+            y = sy if minimizada else py
+            x = max(sx, min(x, sx + sw - ancho))
+            y = max(sy, min(y, sy + sh - alto))
+            return int(x), int(y), ancho, alto
         except Exception:
-            return None, None
+            logging.warning("No he podido calcular dónde poner la ventana de resultados.", exc_info=True)
+            return None, None, ancho, alto
 
     def _al_minimizar(self) -> None:
         self._minimizada = True

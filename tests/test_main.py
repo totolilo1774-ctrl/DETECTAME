@@ -1,3 +1,4 @@
+import pytest
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -103,6 +104,12 @@ class VentanaFalsa:
 
     def evaluate_js(self, script):
         self.scripts.append(script)
+
+
+@pytest.fixture(autouse=True)
+def _sin_escala(monkeypatch):
+    """Por defecto, pantalla al 100 %: las pruebas no dependen del escalado del ordenador que las corre."""
+    monkeypatch.setattr(lanzador, "_escala_pantalla", lambda: 1.0, raising=False)
 
 
 def webview_falso(monkeypatch, pantallas=()):
@@ -250,3 +257,26 @@ def test_preparar_salidas_trunca_log_grande(monkeypatch, tmp_path):
     finally:
         if sys.stdout is not None and not sys.stdout.closed:
             sys.stdout.close()
+
+
+def test_abrir_resultados_con_pantalla_escalada_al_150(monkeypatch):
+    """Caso real del ThinkPad: pywebview da la pantalla en píxeles (1920 × 1080) y las ventanas en
+    puntos escalados (1280 × 720). La ventana de resultados tiene que caer dentro de los 1280 puntos."""
+    webview = webview_falso(monkeypatch, [SimpleNamespace(x=0, y=0, width=1920, height=1080)])
+    monkeypatch.setattr(lanzador, "_escala_pantalla", lambda: 1.5)
+    api = lanzador.ApiVentana("http://127.0.0.1:8799")
+    api._vincular(principal_falsa(x=0, y=0, width=1280, height=720))
+    assert api.abrir_resultados("abc") is True
+    (v,) = webview.ventanas
+    assert 0 <= v.x and v.x + v.width <= 1280
+    assert 0 <= v.y and v.y + v.height <= 720
+
+
+def test_abrir_resultados_con_la_principal_minimizada(monkeypatch):
+    webview = webview_falso(monkeypatch, [SimpleNamespace(x=0, y=0, width=1920, height=1080)])
+    monkeypatch.setattr(lanzador, "_escala_pantalla", lambda: 1.5)
+    api = lanzador.ApiVentana("http://127.0.0.1:8799")
+    api._vincular(principal_falsa(x=-21333, y=-21333, width=160, height=28))
+    api.abrir_resultados("abc")
+    (v,) = webview.ventanas
+    assert 0 <= v.x and v.x + v.width <= 1280
