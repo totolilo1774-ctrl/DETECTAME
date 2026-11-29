@@ -35,7 +35,8 @@ from detectame.referencia import (
     CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
 )
 from detectame.textos import leer_archivo, trocear
-from detectame.vista import fecha_texto, vista_informe, vista_presupuesto
+from detectame.informe_pdf import generar_pdf
+from detectame.vista import NOMBRES_CAPA, fecha_texto, vista_base, vista_informe, vista_presupuesto
 
 HOST = "127.0.0.1"
 PUERTO = 8765
@@ -43,10 +44,6 @@ ESTATICOS = Path(__file__).parent / "static"
 MODOS = ("corrector", "juez")
 NIVELES = ("rapido", "completo")
 SIN_CLAVE = "Falta la clave de Anthropic: el análisis completo necesita a Claude. El rápido funciona sin ella."
-NOMBRES_CAPA = {
-    "clasicos": "clásicos", "moderna": "moderna", "propia": "tus libros",
-    "traducida": "traducciones", "ia_control": "IA de control",
-}
 _PROHIBIDOS = re.compile(r'[<>:"|?*\x00-\x1f]')
 _RESERVADOS = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 MAX_BYTES_NOMBRE = 255
@@ -153,6 +150,10 @@ class PeticionAnalisis(BaseModel):
     texto: str
     modo: str
     nivel: str = "completo"
+
+
+class PeticionPdf(BaseModel):
+    tarea: str
 
 
 class PeticionPresupuesto(BaseModel):
@@ -301,6 +302,7 @@ def crear_app(
                 d = replace(deps, base=base, detector=estado.detector)
                 informe = analizar(texto, modo, d, nivel=nivel, progreso=progreso)
                 vista = vista_informe(informe, deps.rasgos)
+                vista["base_capas"] = vista_base({capa: base.palabras((capa,)) for capa in CAPAS})
             with estado.cerrojo:
                 tarea.informe, tarea.estado = vista, "hecho"
         except Exception as e:  # cualquier fallo llega a la página como mensaje, no como traza
@@ -334,8 +336,17 @@ def crear_app(
             return tarea.a_dict()
 
     @app.post("/api/informe.pdf")
-    def informe_pdf():
-        raise _Error("La exportación a PDF llega en la próxima versión.", 501)
+    def informe_pdf(p: PeticionPdf):
+        tarea = estado.tareas.get(p.tarea)
+        if tarea is None:
+            raise _Error("No encuentro ese análisis: puede que el programa se haya reiniciado.", 404)
+        with estado.cerrojo:
+            vista = tarea.informe
+        if vista is None:
+            raise _Error("Ese análisis todavía no ha terminado.", 409)
+        datos = generar_pdf(vista)
+        nombre = f"detectame-informe-{vista['fecha'][:10]}.pdf"
+        return Response(datos, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
     # --- Alimentar ------------------------------------------------------------
 

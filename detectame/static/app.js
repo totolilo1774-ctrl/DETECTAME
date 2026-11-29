@@ -205,6 +205,33 @@ function sondear(modo) {
   S.sondeos[modo] = setInterval(paso, 700);
 }
 
+/** Pide al servidor el PDF del análisis que se está viendo y lo descarga. */
+async function exportarPdf() {
+  const id = S.tareas[S.vista];
+  if (!id) return alert("No hay un análisis que exportar.");
+  const boton = $("#boton-pdf");
+  boton.disabled = true;
+  try {
+    const respuesta = await fetch("/api/informe.pdf", json({ tarea: id }));
+    if (!respuesta.ok) {
+      let datos = null;
+      try { datos = await respuesta.json(); } catch (_) { /* sin cuerpo JSON */ }
+      throw new Error((datos && datos.error) || "No he podido generar el PDF.");
+    }
+    const nombre = /filename="([^"]+)"/.exec(respuesta.headers.get("Content-Disposition") || "");
+    const url = URL.createObjectURL(await respuesta.blob());
+    const enlace = el("a", { href: url, download: nombre ? nombre[1] : "detectame-informe.pdf" });
+    document.body.append(enlace);
+    enlace.click();
+    enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    alert(e.message);  // sin tocar el informe que se está viendo
+  } finally {
+    boton.disabled = false;
+  }
+}
+
 // --- Resultado ---------------------------------------------------------------------------
 
 function pintarResultado() {
@@ -813,6 +840,7 @@ function enlazar() {
   $("#boton-analizar").addEventListener("click", () => prepararAnalisis($("#texto-entrada").value, nivelElegido()));
   $("#boton-confirmar").addEventListener("click", () => { if (S.pendiente) lanzar(S.pendiente.texto, S.pendiente.nivel); });
   $("#boton-cancelar").addEventListener("click", () => { $("#confirmar").hidden = true; S.pendiente = null; });
+  $("#boton-pdf").addEventListener("click", exportarPdf);
   $("#boton-reanalizar").addEventListener("click", () => prepararAnalisis(componerTexto(), informe().nivel));
   $("#boton-nuevo").addEventListener("click", textoNuevo);
   $("#boton-anterior").addEventListener("click", () => mover(-1));

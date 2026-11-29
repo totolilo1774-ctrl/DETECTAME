@@ -25,6 +25,10 @@ LECTURAS_CLAUDE = {
     "probablemente humano": "Claude, por su parte, lo ve probablemente humano.",
     "mixto": "Claude, por su parte, lo ve mixto.",
 }
+NOMBRES_CAPA = {
+    "clasicos": "clásicos", "moderna": "moderna", "propia": "tus libros",
+    "traducida": "traducciones", "ia_control": "IA de control",
+}
 _MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
           "septiembre", "octubre", "noviembre", "diciembre")
 
@@ -45,6 +49,16 @@ def _porcentaje(p: float | None) -> str | None:
 def fecha_texto(iso: str) -> str:
     f = datetime.fromisoformat(iso)
     return f"{f.day} de {_MESES[f.month - 1]} de {f.year}, {f:%H:%M}"
+
+
+def fecha_larga(iso: str) -> str:
+    f = datetime.fromisoformat(iso)
+    return f"{f.day} de {_MESES[f.month - 1]} de {f.year}"
+
+
+def vista_base(por_capa: dict[str, int]) -> list[dict]:
+    """Tamaño de la base de referencia por capa, con nombres en español; las capas vacías no salen."""
+    return [{"capa": NOMBRES_CAPA.get(c, c), "palabras_texto": num(n)} for c, n in por_capa.items() if n > 0]
 
 
 def _sin_repetir(textos: list[str]) -> list[str]:

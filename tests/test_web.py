@@ -189,10 +189,6 @@ def test_libro_entero_con_pangram_y_capitulos(rutas):
     assert inf["veredicto"]["segunda_opinion_texto"].startswith("Pangram:")
 
 
-def test_pdf_aun_no(cliente):
-    r = cliente.post("/api/informe.pdf", json={"informe": {}})
-    assert r.status_code == 501 and "próxima versión" in r.json()["error"]
-
 
 # --- Alimentar -------------------------------------------------------------------------
 
