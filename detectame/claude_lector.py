@@ -112,12 +112,17 @@ _MODOS = {
     "juez": "Modo: juez. Solo describes y señalas; `sugerencia` es null en todos los hallazgos.",
 }
 
-_ETIQUETAS_PROPIAS = re.compile(r"<(?=/?\s*(?:texto_a_analizar|evidencias|ventanas_pangram)\b)", re.IGNORECASE)
+ETIQUETAS_LECTOR = ("texto_a_analizar", "evidencias", "ventanas_pangram")
+
+
+def neutralizar(s: str, etiquetas: tuple[str, ...]) -> str:
+    """Desactiva las etiquetas de delimitación (`etiquetas`) que pudiera traer un texto ajeno."""
+    patron = r"<(?=/?\s*(?:" + "|".join(map(re.escape, etiquetas)) + r")\b)"
+    return re.sub(patron, "&lt;", s, flags=re.IGNORECASE)
 
 
 def _neutralizar(s: str) -> str:
-    """Desactiva las etiquetas de delimitación que pudiera traer un texto ajeno."""
-    return _ETIQUETAS_PROPIAS.sub("&lt;", s)
+    return neutralizar(s, ETIQUETAS_LECTOR)
 
 
 def _fmt_ventana(v: dict) -> str:
