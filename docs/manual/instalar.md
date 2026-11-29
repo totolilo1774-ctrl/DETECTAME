@@ -30,10 +30,10 @@ Para continuar:
 
 ## 4. Primer arranque y claves
 
-1. Al abrir Detectame no verás ninguna ventana negra de comandos: el programa arranca en silencio en tu ordenador y abre automáticamente una pestaña en tu navegador en `http://127.0.0.1:8765`.
-2. Si Detectame ya estaba abierto y vuelves a pulsar el acceso directo, no arranca un segundo programa: simplemente abre otra pestaña con la aplicación.
+1. Detectame se abre en su propia ventana, como cualquier programa. Mientras arranca verás «Abriendo Detectame…»: la primera vez puede tardar medio minuto.
+2. Si Detectame ya estaba abierto y vuelves a pulsar el acceso directo, no arranca un segundo programa: abre otra ventana sobre el mismo.
 3. La primera vez verás la pestaña **Configuración**. Pega tu clave de **Anthropic** (necesaria para el análisis completo, las explicaciones con palabras y las propuestas de reescritura) y, si tienes una, la clave opcional de **Pangram**. Pulsa **Guardar claves**.
-4. Cuando termines de usar el programa, pulsa el botón **Salir** (arriba a la derecha), confirma y cierra la pestaña del navegador.
+4. Cuando termines, cierra la ventana o pulsa **Salir** (arriba a la derecha).
 
 ## 5. Dónde se guardan tus datos
 

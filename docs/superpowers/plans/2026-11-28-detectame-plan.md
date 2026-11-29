@@ -890,3 +890,9 @@ def test_salir_apaga(cliente, monkeypatch):
 - **Panel del fragmento sin nada señalado:** en lugar de «Pulsa un subrayado…», dice que no hay fragmentos señalados y, si la base es pequeña, que eso aún no significa nada y cómo remediarlo.
 - **Fuente del veredicto:** «respaldo» se muestra como «lectura de Claude». Sin veredicto, no se nombra ninguna fuente, ni en la página ni en el PDF.
 
+### Cambios del 29-11-2026 (tarde), pedidos por el autor
+
+- **Ventana propia:** `detectame/__main__.py` abre la aplicación con pywebview (WebView2) en lugar del navegador: ventana al instante con «Abriendo Detectame…», carga la página cuando el servidor responde, y se cierra cuando el servidor se apaga («Salir»); cerrar la ventana apaga el servidor. `DETECTAME_NAVEGADOR=1` fuerza el navegador; `DETECTAME_SIN_NAVEGADOR=1` (prueba de humo) arranca solo el servidor. `pywebview==6.2.1` en `requirements.txt` y `webview` en el spec de PyInstaller.
+- **Ficha incompleta:** autor, título y año son opcionales al alimentar. El año desconocido se guarda como 0 (la columna es NOT NULL en bases ya creadas) y se lee como `None`. Un guion sin espacios solo separa autor y título si hay uno solo («Galdós-Miau»); con varios es un título («No-quiero-ir-a-trabajar» → «No quiero ir a trabajar»).
+- **Métricas y frases del comparador:** los inicios repetidos ignoran artículos, preposiciones y conjunciones y no se miden con menos de 4 frases; las líneas de diálogo quedan fuera de las métricas de frase; las frases usan recuentos y «de cada 1000» en lugar de dos porcentajes, y el desglose por capas solo aparece con más de una capa. Tras instalar hay que pulsar «Recalcular» y volver a entrenar.
+

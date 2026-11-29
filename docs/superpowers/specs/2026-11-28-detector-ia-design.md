@@ -42,7 +42,7 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
 
 ## 5. Restricciones (decididas)
 
-- **Se ejecuta en local** en el portátil del autor (ThinkPad con Windows). Se abre en el navegador (`http://localhost:...`), pero el servidor corre en su máquina. Se instala con un instalador de Windows (§7.9), porque el autor no es programador.
+- **Se ejecuta en local** en el portátil del autor (ThinkPad con Windows). Se abre en su propia ventana, como cualquier programa (decisión del autor del 29-11-2026: pywebview sobre WebView2, el motor de Edge que trae Windows); por dentro sigue siendo un servidor local en `127.0.0.1`. Si la ventana no puede abrirse, recurre al navegador. Se instala con un instalador de Windows (§7.9), porque el autor no es programador.
 - **Repositorio aparte**, no dentro de `el-otro-reel-factory`. El autor creará el repositorio en GitHub y se conectará a la sesión.
 - **Claves en un archivo local** (`.env`) que nunca se sube a GitHub: `PANGRAM_API_KEY` y `ANTHROPIC_API_KEY`. La aplicación funciona solo con la de Anthropic (modo respaldo) y se niega a arrancar sin ninguna de las dos, con un mensaje claro.
 - **Interfaz en español.**
@@ -104,7 +104,7 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
 3. *Propia*: los libros del autor.
 4. *Traducida*: novela traducida al español, con la traducción publicada antes de 2022 (decisión del autor: entran marcadas aparte). Cuenta como humana, porque es prosa del traductor, y en las cifras se muestra por separado como «traducciones».
 
-**Garantía de origen.** La aplicación pide el año de publicación de cada libro y rechaza los de 2022 en adelante en las capas «clásicos» y «moderna» (decisión del autor). Un libro de 2022 en adelante solo se admite en la capa «propia».
+**Garantía de origen.** La aplicación pide el año de publicación de cada libro y rechaza los de 2022 en adelante en las capas «clásicos» y «moderna» (decisión del autor). La ficha puede ir incompleta (decisión del autor del 29-11-2026): sin autor se guarda «Autor desconocido», sin título el nombre del archivo, y sin año el libro se admite en cualquier capa; en ese caso el corte de 2022 no se ha comprobado y la lista lo muestra con «—». Un libro de 2022 en adelante solo se admite en la capa «propia».
 
 **Qué se guarda.** Una base SQLite en el ordenador del autor (`datos/referencia.sqlite`, fuera de git) con, por libro, autor, título, año, capa y ruta de su copia en la carpeta local `biblioteca/` (también fuera de git; el navegador no da la ruta original, así que la aplicación guarda allí el archivo tal cual); por párrafo, las mismas métricas que se calculan al analizar (§7.1.3); y, por rasgo de `rasgos.yaml`, cuántas veces aparece y en cuántas palabras. **No se guarda el texto de los libros**: así nada protegido queda copiado en la aplicación. Si en el futuro se añade una métrica, el botón «Recalcular» vuelve a leer los archivos de `biblioteca/`.
 
@@ -181,7 +181,7 @@ El autor sube **el libro entero de una vez** para revisarlo, no por partes. La a
 - **Dónde se construye.** PyInstaller no compila para Windows desde Linux, así que el instalador lo fabrica GitHub Actions en una máquina Windows (`windows-latest`) cada vez que se etiqueta una versión (`v1.0.0`). El `.exe` queda adjunto a la *release* de GitHub, listo para descargar.
 - **Dónde viven los datos.** Nada en la carpeta del programa: la base, la biblioteca, el modelo entrenado y las claves van en `%APPDATA%\Detectame\`. Desinstalar o actualizar no borra la biblioteca ni la base.
 - **Claves sin tocar archivos.** La primera vez que se abre, la aplicación muestra una pantalla «Configuración» donde se pegan las claves de Anthropic y, si se quiere, de Pangram. Se guardan en `%APPDATA%\Detectame\config.env`. Se pueden cambiar después desde el mismo menú. El `.env` del modo desarrollador sigue funcionando.
-- **Arranque y cierre.** El acceso directo abre la aplicación sin ventana negra de consola y lanza el navegador. Un botón «Salir» en la página apaga el servidor. Si ya está abierta, el acceso directo solo abre otra pestaña.
+- **Arranque y cierre.** El acceso directo abre la aplicación en su propia ventana, sin consola, con un aviso «Abriendo Detectame…» mientras arranca. Cerrar la ventana o pulsar «Salir» apaga el programa. Si ya está abierta, el acceso directo abre otra ventana sobre el mismo programa.
 - **Aviso honrado.** El instalador no está firmado digitalmente (el certificado cuesta unos cientos de euros al año), así que Windows mostrará «Windows protegió su PC». Se pulsa «Más información» → «Ejecutar de todas formas». El manual lo explica con capturas.
 
 ## 8. Decisiones tomadas por el autor

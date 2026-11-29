@@ -17,6 +17,12 @@ from detectame.rutas import carpeta_datos
 HOST = "127.0.0.1"
 PUERTO = 8765
 MAX_BYTES_LOG = 1024 * 1024
+_ESTILO = ("<style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;"
+           "background:#1b1814;color:#e9e1d3;font:17px Georgia,serif}</style>")
+PAGINA_CARGANDO = f"<!doctype html><meta charset='utf-8'>{_ESTILO}<p>Abriendo Detectame…</p>"
+PAGINA_ERROR = (f"<!doctype html><meta charset='utf-8'>{_ESTILO}<p>Detectame no ha podido arrancar. "
+                "Cierra esta ventana y vuelve a abrirlo; si se repite, mira el archivo detectame.log "
+                "de tu carpeta de datos.</p>")
 _OPENER_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -71,7 +77,8 @@ def _arrancar_servidor(puerto: int, entorno: Mapping[str, str] | None, sin_naveg
     from detectame import web
 
     app = web.app_desde_entorno(entorno)
-    config = uvicorn.Config(app, host=web.HOST, port=puerto, log_config=None)
+    # La ventana mantiene conexiones abiertas: sin este tope, «Salir» esperaría a que se cerraran solas.
+    config = uvicorn.Config(app, host=web.HOST, port=puerto, log_config=None, timeout_graceful_shutdown=2)
     servidor = uvicorn.Server(config)
     web.registrar_servidor(servidor)
 
@@ -91,6 +98,93 @@ def _arrancar_servidor(puerto: int, entorno: Mapping[str, str] | None, sin_naveg
         web.registrar_servidor(None)
 
 
+def _abrir_ventana(url: str, puerto: int, entorno: Mapping[str, str] | None) -> bool:
+    """Abre Detectame en su propia ventana (pywebview sobre WebView2, el motor de Edge que trae Windows).
+
+    El servidor corre en un hilo; al cerrar la ventana se apaga, y si el servidor se apaga solo
+    (botón «Salir»), se cierra la ventana. Devuelve False si no hay ventana posible, para que
+    `main` vuelva al navegador de siempre."""
+    if not _hay_webview2():
+        return False
+    import webview
+
+    hilo = threading.Thread(target=_arrancar_servidor, args=(puerto, entorno, True), daemon=True)
+    hilo.start()
+
+    webview.settings["ALLOW_DOWNLOADS"] = True  # el PDF del juez se descarga desde la ventana
+    webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    # La ventana sale al instante con un aviso; la aplicación tarda unos segundos en estar lista.
+    ventana = webview.create_window(
+        "Detectame", html=PAGINA_CARGANDO, width=1280, height=860, min_size=(900, 600), confirm_close=False,
+    )
+
+    def cargar_y_vigilar() -> None:
+        limite = time.monotonic() + 120
+        while not _salud_activa(puerto, timeout=0.4):
+            if not hilo.is_alive() or time.monotonic() > limite:
+                logging.error("El servidor no ha arrancado.")
+                ventana.load_html(PAGINA_ERROR)
+                return
+            time.sleep(0.2)
+        ventana.load_url(url)
+        hilo.join()
+        try:
+            ventana.destroy()
+        except Exception:
+            pass
+
+    def al_arrancar() -> None:
+        threading.Thread(target=cargar_y_vigilar, daemon=True).start()
+
+    try:
+        webview.start(al_arrancar, gui="edgechromium", private_mode=False)
+    except Exception:
+        logging.exception("No se ha podido abrir la ventana; se abre el navegador.")
+        webbrowser.open(url)
+        hilo.join()
+        return True
+    _parar_servidor()
+    hilo.join(timeout=10)
+    return True
+
+
+def _hay_webview2() -> bool:
+    """True si hay pywebview y el motor de Edge (WebView2). Sin él, pywebview caería en el motor de
+    Internet Explorer, que no puede con la página: mejor el navegador."""
+    try:
+        import webview  # noqa: F401
+        from webview.platforms.winforms import _is_chromium
+
+        return bool(_is_chromium())
+    except Exception:
+        logging.warning("Sin ventana propia (falta pywebview o WebView2); se usa el navegador.", exc_info=True)
+        return False
+
+
+def _solo_ventana(url: str) -> bool:
+    if not _hay_webview2():
+        return False
+    try:
+        import webview
+
+        webview.settings["ALLOW_DOWNLOADS"] = True
+        webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+        webview.create_window("Detectame", url, width=1280, height=860, min_size=(900, 600))
+        webview.start(gui="edgechromium", private_mode=False)
+        return True
+    except Exception:
+        logging.warning("No se ha podido abrir otra ventana.", exc_info=True)
+        return False
+
+
+def _parar_servidor() -> None:
+    from detectame import web
+
+    servidor = getattr(web, "_servidor_activo", None)
+    if servidor is not None:
+        servidor.should_exit = True
+
+
 def main(entorno: Mapping[str, str] | None = None) -> int:
     _preparar_salidas(entorno)
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
@@ -100,10 +194,14 @@ def main(entorno: Mapping[str, str] | None = None) -> int:
     url = f"http://{HOST}:{puerto}"
 
     if _salud_activa(puerto):
-        if not sin_navegador:
+        # Ya hay un Detectame en marcha: otra ventana sobre el mismo programa (o el navegador si no hay ventana).
+        if not sin_navegador and not _solo_ventana(url):
             webbrowser.open(url)
         return 0
 
+    if not sin_navegador and ent.get("DETECTAME_NAVEGADOR", "").strip() != "1":
+        if _abrir_ventana(url, puerto, entorno):
+            return 0
     _arrancar_servidor(puerto, entorno, sin_navegador)
     return 0
 

@@ -220,12 +220,16 @@ def _medicion(m: Medicion | None) -> dict | None:
     return {**asdict(m), "resumen": m.resumen(), "palabras_base_texto": num(m.palabras_base), "fecha_texto": fecha_texto(m.fecha)}
 
 
+AUTOR_DESCONOCIDO = "Autor desconocido"
+
+
 def _libro(lb: Libro) -> dict:
     d = asdict(lb)
     d.pop("huella")
     d["ruta"] = Path(lb.ruta).name
     d["palabras_texto"] = num(lb.palabras)
     d["capa_texto"] = NOMBRES_CAPA.get(lb.capa, lb.capa)
+    d["anio_texto"] = "—" if lb.anio is None else str(lb.anio)
     return d
 
 
@@ -618,15 +622,12 @@ def crear_app(
         archivo: UploadFile = File(...), autor: str = Form(""), titulo: str = Form(""),
         anio: str = Form(""), capa: str = Form(""),
     ):
-        autor, titulo = autor.strip(), titulo.strip()
-        if not autor:
-            raise _Error("Falta el autor.")
-        if not titulo:
-            raise _Error("Falta el título.")
-        try:
-            anio_n = int(anio.strip())
-        except ValueError:
-            raise _Error("El año tiene que ser un número, por ejemplo 1888.")
+        # La ficha puede ir incompleta (decisión del autor): lo que falte se rellena o queda en blanco.
+        autor = autor.strip() or AUTOR_DESCONOCIDO
+        titulo = titulo.strip() or Path(archivo.filename or "").stem.strip() or "Sin título"
+        # Se toma el primer número de cuatro cifras («c. 1888» → 1888); sin ninguno, año desconocido.
+        cifras = re.search(r"(?<![0-9])[0-9]{4}(?![0-9])", anio)
+        anio_n = int(cifras.group()) if cifras else None
         ruta = nombre_seguro(archivo.filename, rutas.biblioteca)
         try:  # la copia va a la biblioteca antes de alimentar (spec §7.5)
             with open(ruta, "wb") as destino:

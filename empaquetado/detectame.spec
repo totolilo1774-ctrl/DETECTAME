@@ -36,6 +36,7 @@ for paquete in (
     "docx",
     "anthropic",
     "pangram",
+    "webview",  # ventana propia (pywebview + WebView2); sus DLL las añade el hook de pyinstaller-hooks-contrib
 ):
     hiddenimports.extend(collect_submodules(paquete))
 

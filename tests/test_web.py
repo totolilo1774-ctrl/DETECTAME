@@ -350,14 +350,16 @@ def test_alimentar_y_listar(cliente, txt_ejemplo, rutas):
     assert datos["necesita_reentreno"] is False and datos["medicion"] is None
 
 
-def test_alimentar_anio_no_numerico(cliente, txt_ejemplo):
+def test_alimentar_ficha_incompleta(cliente, txt_ejemplo):
+    r = alimentar(cliente, txt_ejemplo, nombre="Mi novela.txt", autor=" ", titulo="  ", anio="", capa="moderna")
+    assert r.status_code == 200
+    lb = r.json()
+    assert (lb["autor"], lb["titulo"], lb["anio"], lb["anio_texto"]) == ("Autor desconocido", "Mi novela", None, "—")
+
+
+def test_alimentar_anio_no_numerico_queda_en_blanco(cliente, txt_ejemplo):
     r = alimentar(cliente, txt_ejemplo, anio="mil")
-    assert r.status_code == 422 and "año" in r.json()["error"]
-
-
-def test_alimentar_sin_titulo(cliente, txt_ejemplo):
-    r = alimentar(cliente, txt_ejemplo, titulo="  ")
-    assert r.status_code == 422 and "título" in r.json()["error"]
+    assert r.status_code == 200 and r.json()["anio"] is None
 
 
 @pytest.mark.parametrize("nombre", ["../../malo.txt", "..\\..\\malo.txt", "/etc/malo.txt", "carpeta/sub/malo.txt"])
@@ -714,3 +716,9 @@ def test_reanalizar_bloque_completo_y_modo_invalido(rutas):
     r_malo = cliente.post("/api/reanalizar_bloque", json={"texto": bloque, "modo": "otro", "nivel": "rapido"})
     assert r_malo.status_code == 422 and "modo" in r_malo.json()["error"].lower()
 
+
+
+@pytest.mark.parametrize(("anio", "esperado"), [("c. 1888", 1888), ("²", None), ("año 1950", 1950), ("12345", None)])
+def test_alimentar_anio_escrito_a_mano(cliente, txt_ejemplo, anio, esperado):
+    r = alimentar(cliente, txt_ejemplo, anio=anio)
+    assert r.status_code == 200 and r.json()["anio"] == esperado

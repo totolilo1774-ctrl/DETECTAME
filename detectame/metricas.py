@@ -72,15 +72,51 @@ def buscar_rasgos(texto: str, rasgos: list[Rasgo]) -> list[Coincidencia]:
 
 # --- Métricas --------------------------------------------------------------
 
+# Palabras gramaticales: si una frase empieza por una de ellas igual que la anterior, no es un inicio repetido.
+# Artículos, contracciones, preposiciones, conjunciones, clíticos y posesivos átonos. Las palabras de contenido,
+# los pronombres sujeto («Ella»), «no», «es» o «Era» sí cuentan.
+PALABRAS_GRAMATICALES = frozenset("""
+    el la los las un una unos unas lo al del
+    a ante bajo con contra de desde durante en entre hacia hasta mediante para por según sin so sobre tras
+    y e o u ni que pero mas sino si porque aunque pues
+    me te se le les nos os
+    mi mis tu tus su sus nuestro nuestra nuestros nuestras vuestro vuestra vuestros vuestras
+""".split())
+MIN_FRASES_INICIOS = 4
+MIN_FRASES_LONGITUD = 2
+_INICIO_DIALOGO = re.compile(r"[—–-]\s*\w")
+
+
+@dataclass(frozen=True)
+class DetalleFrases:
+    """Lo que hace falta para redactar las cifras de un grupo; no se guarda en la base."""
+
+    frases: int  # frases contadas (sin diálogo)
+    repeticiones: int
+    palabra_repetida: str | None  # tal como aparece en el texto, p. ej. «Ella»
+    dialogo_excluido: bool
+    min_palabras: int
+    max_palabras: int
+    parrafos: int
+    medibles: tuple[str, ...] = ()  # tupla, no conjunto: el informe se serializa a JSON
+    longitudes: tuple[int, ...] = ()
+
+
 @dataclass
 class MetricasParrafo:
     tramo: Tramo
     palabras: int
     valores: dict[str, float]
+    detalle: DetalleFrases | None = None  # None: construido a mano; se da todo por medible
 
 
 _PALABRA = re.compile(r"[a-záéíóúüñ]+")
 _PRIMERA_PALABRA = re.compile(r"[^\W\d_]+")
+
+
+def es_dialogo(parrafo: str) -> bool:
+    """Línea de diálogo con raya (o guion): empieza por «—», «–» o «-» seguido de texto."""
+    return _INICIO_DIALOGO.match(parrafo.lstrip()) is not None
 
 
 def _mattr(texto: str, ventana: int = VENTANA_MATTR) -> float:
@@ -104,22 +140,67 @@ def _mattr(texto: str, ventana: int = VENTANA_MATTR) -> float:
     return suma / ((n - w + 1) * w)
 
 
-def _valores(texto: str) -> dict[str, float]:
-    frases = dividir_en_frases(texto)
-    longitudes = [contar_palabras(f.texto) for f in frases]
-    media = statistics.fmean(longitudes) if longitudes else 0.0
-    variacion = statistics.pstdev(longitudes) / media if len(longitudes) > 1 and media else 0.0
-    inicios = []
-    for f in frases:
-        m = _PRIMERA_PALABRA.search(f.texto)
-        inicios.append(m.group().lower() if m else None)
-    repetidos = sum(1 for a, b in zip(inicios, inicios[1:]) if a is not None and a == b)
-    return {
+def _medir(texto: str) -> tuple[dict[str, float], DetalleFrases]:
+    parrafos = dividir_en_parrafos(texto)
+    # (frase, es_diálogo) en orden; el diálogo se salta para longitud, variación e inicios.
+    secuencia = [(f, es_dialogo(p.texto)) for p in parrafos for f in dividir_en_frases(p.texto)]
+    narradas = [f for f, dialogo in secuencia if not dialogo]
+    longitudes = [contar_palabras(f.texto) for f in narradas]
+    medibles = {"riqueza_lexica"}
+
+    media = variacion = 0.0
+    if len(longitudes) >= MIN_FRASES_LONGITUD:
+        media = statistics.fmean(longitudes)
+        variacion = statistics.pstdev(longitudes) / media if media else 0.0
+        medibles |= {"longitud_media_frase", "variacion_frases"}
+
+    # Solo pares de frases narradas seguidas en el original (un diálogo en medio corta la cadena).
+    inicios: list[str | None] = []
+    for f, dialogo in secuencia:
+        m = _PRIMERA_PALABRA.search(f.texto) if not dialogo else None
+        inicios.append(m.group() if m else None)
+    pares = repeticiones = 0
+    formas: dict[str, str] = {}
+    cuenta: Counter[str] = Counter()
+    for (fa, da), (fb, db), a, b in zip(secuencia, secuencia[1:], inicios, inicios[1:]):
+        if da or db:
+            continue
+        pares += 1
+        if a is not None and b is not None and a.lower() == b.lower() and a.lower() not in PALABRAS_GRAMATICALES:
+            repeticiones += 1
+            formas.setdefault(a.lower(), a)
+            cuenta[a.lower()] += 1
+    inicios_rep = 0.0
+    if len(narradas) >= MIN_FRASES_INICIOS and pares:
+        inicios_rep = repeticiones / pares
+        medibles.add("inicios_repetidos")
+    else:
+        repeticiones = 0
+        cuenta.clear()
+    palabra = formas[max(cuenta, key=cuenta.get)] if cuenta else None  # empate: la primera en aparecer
+
+    valores = {
         "variacion_frases": variacion,
         "riqueza_lexica": _mattr(texto),
-        "inicios_repetidos": repetidos / (len(inicios) - 1) if len(inicios) > 1 else 0.0,
+        "inicios_repetidos": inicios_rep,
         "longitud_media_frase": media,
     }
+    detalle = DetalleFrases(
+        frases=len(narradas),
+        repeticiones=repeticiones,
+        palabra_repetida=palabra,
+        dialogo_excluido=len(narradas) < len(secuencia),
+        min_palabras=min(longitudes, default=0),
+        max_palabras=max(longitudes, default=0),
+        parrafos=len(parrafos),
+        medibles=tuple(k for k in METRICAS if k in medibles),
+        longitudes=tuple(longitudes),
+    )
+    return valores, detalle
+
+
+def _valores(texto: str) -> dict[str, float]:
+    return _medir(texto)[0]
 
 
 def _agrupar_parrafos(parrafos: list[Tramo], min_palabras: int) -> list[list[Tramo]]:
@@ -145,5 +226,6 @@ def calcular_metricas(texto: str, min_palabras: int = 40) -> list[MetricasParraf
     for grupo in _agrupar_parrafos(dividir_en_parrafos(texto), min_palabras):
         inicio, fin = grupo[0].inicio, grupo[-1].fin
         tramo = Tramo(inicio, fin, texto[inicio:fin])
-        resultado.append(MetricasParrafo(tramo, contar_palabras(tramo.texto), _valores(tramo.texto)))
+        valores, detalle = _medir(tramo.texto)
+        resultado.append(MetricasParrafo(tramo, contar_palabras(tramo.texto), valores, detalle))
     return resultado

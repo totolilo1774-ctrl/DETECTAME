@@ -32,6 +32,17 @@ MIN_PALABRAS_PARRAFO = 40  # el mismo valor por defecto que usa el análisis
 EXTENSIONES = (".txt", ".md", ".docx", ".pdf", ".epub")
 
 
+# Sube cuando cambia cómo se calcula alguna métrica: las cifras guardadas dejan de ser comparables.
+VERSION_METRICAS = "2"  # 2: sin palabras gramaticales en los inicios, sin diálogo, mínimo de frases
+AVISO_METRICAS_ANTIGUAS = (
+    "Las cifras de la base se calcularon con una versión anterior del programa: pulsa «Recalcular» "
+    "y después vuelve a entrenar el detector, o las comparaciones no serán fiables."
+)
+
+# La columna `anio` es NOT NULL en las bases ya creadas: el año desconocido se guarda como 0.
+ANIO_DESCONOCIDO = 0
+
+
 class LibroRechazado(ValueError):
     pass
 
@@ -41,7 +52,7 @@ class Libro:
     id: int
     autor: str
     titulo: str
-    anio: int
+    anio: int | None  # None: el autor no lo sabe o no lo ha puesto
     capa: str
     ruta: str
     palabras: int
@@ -111,12 +122,27 @@ class BaseReferencia:
                     PRIMARY KEY (parrafo_id, rasgo_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_parrafos_rasgos_libro ON parrafos_rasgos(libro_id);
+                -- Métricas que no se pudieron medir en un grupo (pocas frases, solo diálogo): su 0,0
+                -- de relleno no debe entrar en las comparaciones. Tabla aparte para no migrar `parrafos`.
+                CREATE TABLE IF NOT EXISTS parrafos_sin_medir (
+                    parrafo_id INTEGER NOT NULL REFERENCES parrafos(id) ON DELETE CASCADE,
+                    metrica TEXT NOT NULL,
+                    PRIMARY KEY (parrafo_id, metrica)
+                );
                 """
             )
             self._con.execute(
                 "INSERT OR IGNORE INTO meta (clave, valor) VALUES ('min_palabras', ?)",
                 (str(MIN_PALABRAS_PARRAFO),),
             )
+            hay_libros = self._con.execute("SELECT 1 FROM libros LIMIT 1").fetchone() is not None
+            if not hay_libros:  # base vacía: ya nace con las definiciones actuales
+                self._con.execute(
+                    "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('version_metricas', ?)", (VERSION_METRICAS,)
+                )
+        fila = self._con.execute("SELECT valor FROM meta WHERE clave = 'version_metricas'").fetchone()
+        if (fila[0] if fila else None) != VERSION_METRICAS:
+            self.avisos_apertura.append(AVISO_METRICAS_ANTIGUAS)
 
     def _migrar_parrafos_con_id(self, columnas: str) -> None:
         """Reconstruye `parrafos` con clave `id` (VACUUM no la renumera) y vacía los rasgos por grupo."""
@@ -154,6 +180,11 @@ class BaseReferencia:
                 (libro_id, m.palabras, *(m.valores[k] for k in METRICAS)),
             )
             ids.append(cur.lastrowid)  # = parrafos.id
+            if m.detalle is not None:
+                self._con.executemany(
+                    "INSERT INTO parrafos_sin_medir (parrafo_id, metrica) VALUES (?, ?)",
+                    [(cur.lastrowid, k) for k in METRICAS if k not in m.detalle.medibles],
+                )
             inicios.append(m.tramo.inicio)
             fines.append(m.tramo.fin)
         rasgos = cargar_rasgos()
@@ -177,12 +208,13 @@ class BaseReferencia:
             [(libro_id, pid, rid, n) for (pid, rid), n in por_grupo.items()],
         )
 
-    def alimentar(self, ruta_archivo: Path, autor: str, titulo: str, anio: int, capa: str) -> Libro:
+    def alimentar(self, ruta_archivo: Path, autor: str, titulo: str, anio: int | None, capa: str) -> Libro:
         if capa not in CAPAS:
             raise LibroRechazado(f"Capa desconocida: {capa}.")
-        if capa in ("clasicos", "moderna") and anio >= ANIO_CORTE:
+        # Sin año no se puede comprobar el corte de 2022: se acepta igual (decisión del autor, 29-11-2026).
+        if capa in ("clasicos", "moderna") and anio is not None and anio >= ANIO_CORTE:
             raise LibroRechazado(f'Para la capa "{capa}" el libro tiene que ser anterior a {ANIO_CORTE}.')
-        if capa == "traducida" and anio >= ANIO_CORTE:
+        if capa == "traducida" and anio is not None and anio >= ANIO_CORTE:
             raise LibroRechazado(f'Para la capa "{capa}" la traducción tiene que ser anterior a {ANIO_CORTE}.')
         ruta_archivo = Path(ruta_archivo)
         texto = leer_archivo(ruta_archivo.name, ruta_archivo.read_bytes())
@@ -195,7 +227,7 @@ class BaseReferencia:
         with self._con:
             cur = self._con.execute(
                 "INSERT INTO libros (autor, titulo, anio, capa, ruta, palabras, huella) VALUES (?,?,?,?,?,?,?)",
-                (autor, titulo, anio, capa, str(ruta_archivo), palabras, huella),
+                (autor, titulo, ANIO_DESCONOCIDO if anio is None else anio, capa, str(ruta_archivo), palabras, huella),
             )
             self._guardar_cifras(cur.lastrowid, texto)
         self._cache.clear()
@@ -205,7 +237,7 @@ class BaseReferencia:
 
     def libros(self) -> list[Libro]:
         filas = self._con.execute(f"SELECT {_COLUMNAS_LIBRO} FROM libros ORDER BY id").fetchall()
-        return [Libro(*f) for f in filas]
+        return [Libro(*f[:3], None if f[3] == ANIO_DESCONOCIDO else f[3], *f[4:]) for f in filas]
 
     def quitar(self, libro_id: int) -> None:
         with self._con:
@@ -245,6 +277,10 @@ class BaseReferencia:
                 "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('min_palabras', ?)",
                 (str(MIN_PALABRAS_PARRAFO),),
             )
+            if not avisos:  # con algún libro sin recalcular, la base sigue mezclando definiciones
+                self._con.execute(
+                    "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('version_metricas', ?)", (VERSION_METRICAS,)
+                )
         self._cache.clear()
         return avisos
 
@@ -274,8 +310,9 @@ class BaseReferencia:
                 f[0]
                 for f in self._con.execute(
                     f"SELECT p.{metrica} FROM parrafos p JOIN libros l ON l.id = p.libro_id "
-                    f"WHERE l.capa IN ({self._marcadores(capas)}) ORDER BY 1",
-                    capas,
+                    f"WHERE l.capa IN ({self._marcadores(capas)}) AND NOT EXISTS ("
+                    f"SELECT 1 FROM parrafos_sin_medir s WHERE s.parrafo_id = p.id AND s.metrica = ?) ORDER BY 1",
+                    (*capas, metrica),
                 )
             ]
             self._cache[clave] = valores
@@ -338,7 +375,9 @@ class BaseReferencia:
 
 # --- Propuesta de metadatos ---------------------------------------------------
 
-_NOMBRE = re.compile(r"^\s*(?P<autor>.+?)\s*-\s*(?P<titulo>.+?)\s*(?:\((?P<anio>\d{4})\))?\s*$")
+_NOMBRE = re.compile(r"^\s*(?P<autor>.+?)\s+[-–—]\s+(?P<titulo>.+?)\s*(?:\((?P<anio>\d{4})\))?\s*$")
+# «Galdós-Miau(1888)»: un solo guion pegado también separa autor y título; con varios es un título con guiones.
+_NOMBRE_PEGADO = re.compile(r"^\s*(?P<autor>[A-ZÁÉÍÓÚÑÜ][^-]+?)-(?P<titulo>[^-]{2,}?)\s*(?:\((?P<anio>\d{4})\))?\s*$")
 _SOLO_TITULO_ANIO = re.compile(r"^\s*(?P<titulo>.+?)\s*\((?P<anio>\d{4})\)\s*$")
 ANIO_MINIMO = 1400
 _AVISO_FECHA_NO_VALIDA = "Fecha del EPUB no válida; pon el año de la obra."
@@ -347,13 +386,13 @@ _AVISO_EDICION = "La fecha del EPUB puede ser la de la edición digital; pon el 
 
 def _desde_nombre(nombre: str) -> tuple[str | None, str | None, int | None]:
     base = Path(nombre).stem
-    m = _NOMBRE.match(base)
+    m = _NOMBRE.match(base) or _NOMBRE_PEGADO.match(base)
     if m:
         return m["autor"], m["titulo"], int(m["anio"]) if m["anio"] else None
     m = _SOLO_TITULO_ANIO.match(base)
     if m:
         return None, m["titulo"], int(m["anio"])
-    return None, base.strip() or None, None
+    return None, re.sub(r"[-_]+", " ", base).strip() or None, None
 
 
 def _local(etiqueta: str) -> str:

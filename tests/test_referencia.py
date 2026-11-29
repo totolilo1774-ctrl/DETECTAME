@@ -70,6 +70,19 @@ def test_propuesta_nombre_tolerante_y_parcial():
     assert (q.autor, q.titulo, q.anio) == (None, "Miau", None)
 
 
+def test_propuesta_titulo_con_guiones_no_es_autor():
+    p = proponer_metadatos("No-quiero-ir-a-trabajar-v1.pdf", b"x")
+    assert (p.autor, p.titulo, p.anio) == (None, "No quiero ir a trabajar v1", None)
+    q = proponer_metadatos("Ana María Matute - Primera memoria (1959).epub", b"x")
+    assert (q.autor, q.titulo, q.anio) == ("Ana María Matute", "Primera memoria", 1959)
+
+
+def test_sin_anio_se_admite_en_cualquier_capa(base, libro_txt):
+    lb = base.alimentar(libro_txt, "Autor desconocido", "Sin fecha", None, "moderna")
+    assert lb.anio is None
+    assert [x.anio for x in base.libros()] == [None]
+
+
 def test_propuesta_formato_no_admitido():
     p = proponer_metadatos("cosa.xyz", b"x")
     assert p.aviso == "Formato no admitido: .xyz"
@@ -263,7 +276,8 @@ def test_migracion_reconstruye_parrafos_con_id(base_formato_tarea7):
     assert b.avisos_apertura
     X, y, libros, capas = b.filas_entrenamiento()
     assert len(X) == 1 and libros == [1]
-    assert BaseReferencia(base_formato_tarea7).avisos_apertura == []
+    from detectame.referencia import AVISO_METRICAS_ANTIGUAS  # solo queda este: se quita al recalcular
+    assert BaseReferencia(base_formato_tarea7).avisos_apertura == [AVISO_METRICAS_ANTIGUAS]
 
 
 def test_mediana_por_capa(base_con_dos_capas):
@@ -332,3 +346,39 @@ def test_recalcular_continua_ante_error_raro_y_hace_rollback_del_fallido(base, l
     assert any("Miau" in a for a in avisos2)
     assert base._con.execute("SELECT COUNT(*) FROM parrafos WHERE libro_id = ?", (l1.id,)).fetchone()[0] == antes_l1
     assert contar_en_tabla(base, "no_solo_sino") == antes_l2
+
+
+def test_metricas_sin_medir_no_entran_en_la_base(base, tmp_path):
+    from detectame.metricas import METRICAS
+
+    dialogo = "\n\n".join(f"—Vale {i}. —dijo Ana con calma y sin prisa ninguna, mirando la ventana del fondo." for i in range(40))
+    ruta = tmp_path / "dialogo.txt"
+    ruta.write_text(dialogo, encoding="utf-8")
+    base.alimentar(ruta, "A", "Solo diálogo", 1990, "moderna")
+    sin_medir = {m for (m,) in base._con.execute("SELECT DISTINCT metrica FROM parrafos_sin_medir")}
+    assert "inicios_repetidos" in sin_medir and "longitud_media_frase" in sin_medir
+    for metrica in sin_medir:
+        assert base.percentil(metrica, 0.0) is None  # solo había grupos sin medir: no hay con qué comparar
+    assert set(METRICAS) - sin_medir <= {"riqueza_lexica", "variacion_frases"}
+
+
+def test_base_con_metricas_antiguas_avisa_hasta_recalcular(tmp_path, libro_txt):
+    from detectame.referencia import AVISO_METRICAS_ANTIGUAS, BaseReferencia
+
+    ruta = tmp_path / "b.sqlite"
+    b = BaseReferencia(ruta)
+    assert AVISO_METRICAS_ANTIGUAS not in b.avisos_apertura
+    b.alimentar(libro_txt, "A", "T", 1990, "moderna")
+    with b._con:
+        b._con.execute("DELETE FROM meta WHERE clave = 'version_metricas'")  # como una base de antes
+    b._con.close()
+    b = BaseReferencia(ruta)
+    assert AVISO_METRICAS_ANTIGUAS in b.avisos_apertura
+    assert b.recalcular() == []
+    b._con.close()
+    assert AVISO_METRICAS_ANTIGUAS not in BaseReferencia(ruta).avisos_apertura
+
+
+def test_propuesta_slug_en_minusculas_es_titulo():
+    p = proponer_metadatos("la-regenta.epub", b"x")
+    assert (p.autor, p.titulo) == (None, "la regenta")

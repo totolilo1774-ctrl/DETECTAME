@@ -4,11 +4,12 @@ Las frases de `Evidencia.texto` las genera este código, nunca un modelo de leng
 cualquier cifra que se cite después tiene que aparecer en una de ellas.
 """
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
-from detectame.formato import entre_comillas, num as _num, pct as _pct
-from detectame.metricas import METRICAS, Coincidencia, MetricasParrafo, Rasgo
+from detectame.formato import entre_comillas, num as _num, pct as _pct, redondear
+from detectame.metricas import METRICAS, Coincidencia, DetalleFrases, MetricasParrafo, Rasgo
 from detectame.referencia import CAPA_CONTROL, CAPAS_HUMANAS, PALABRAS_MINIMAS, BaseReferencia
 from detectame.textos import Tramo
 
@@ -29,34 +30,28 @@ FRASE_CONTROL = " Se parece más a la capa de IA de control que a la humana."
 
 NOMBRES_CAPA = {"clasicos": "clásicos", "moderna": "moderna", "propia": "tus libros", "traducida": "traducciones"}
 
-# métrica -> (nombre, cola de la frase si es bajo, cola si es alto, formato del valor)
-# La cola sigue a «… de los párrafos humanos de tu base» y concuerda con «tiene/empieza/repite».
-_METRICAS_TEXTO = {
+# métrica -> (cola si es bajo, cola si es alto); cada cola es (singular, plural) y sigue a
+# «… párrafo(s) humano(s)»: «ningún párrafo humano las tiene tan cortas», «3 de cada 1000 … las tienen».
+_COLAS = {
     "variacion_frases": (
-        "Variación de la longitud de las frases",
-        "tiene las frases tan uniformes en longitud",
-        "tiene las frases tan variadas en longitud",
-        "num",
+        ("tiene frases de longitud tan uniforme", "tienen frases de longitud tan uniforme"),
+        ("tiene frases de longitud tan variada", "tienen frases de longitud tan variada"),
     ),
     "riqueza_lexica": (
-        "Riqueza de vocabulario",
-        "tiene un vocabulario tan pobre",
-        "tiene un vocabulario tan rico",
-        "num",
+        ("tiene un vocabulario tan poco variado", "tienen un vocabulario tan poco variado"),
+        ("tiene un vocabulario tan variado", "tienen un vocabulario tan variado"),
     ),
     "inicios_repetidos": (
-        "Frases que empiezan igual que la anterior",
-        "repite tan pocos inicios de frase",
-        "empieza tantas frases igual que la anterior",
-        "pct",
+        ("repite tan pocos inicios", "repiten tan pocos inicios"),
+        ("lo hace tanto", "lo hacen tanto"),
     ),
     "longitud_media_frase": (
-        "Longitud media de las frases",
-        "tiene las frases tan cortas",
-        "tiene las frases tan largas",
-        "palabras",
+        ("las tiene tan cortas", "las tienen tan cortas"),
+        ("las tiene tan largas", "las tienen tan largas"),
     ),
 }
+_MIL = 1000
+CUOTA_RANGO = 0.8  # el rango de longitudes que se cita cubre al menos esta parte de las frases
 
 
 @dataclass
@@ -73,21 +68,89 @@ class Evidencia:
     texto: str
 
 
-def _cabeza_metrica(raro: float) -> str:
+def _por_mil(raro: float) -> int:
+    return int(redondear(raro * _MIL / 100, 0))
+
+
+def _cola(raro: float, singular: str, plural: str) -> str:
+    """«En tu base, solo 3 de cada 1000 párrafos humanos …», con «ningún» y «menos de 1»."""
+    mil = _num(_MIL)
     if raro == 0:
-        return "Ningún párrafo humano de tu base"
-    if raro < 0.1:
-        return f"{_pct(raro).capitalize()} de los párrafos humanos de tu base"
-    return f"Solo el {_pct(raro)} de los párrafos humanos de tu base"
+        return f"En tu base, ningún párrafo humano {singular}."
+    k = _por_mil(raro)
+    if k == 0:
+        return f"En tu base, menos de 1 de cada {mil} párrafos humanos {singular}."
+    return f"En tu base, solo {_num(k)} de cada {mil} párrafos humanos {singular if k == 1 else plural}."
 
 
-def _valor_legible(metrica: str, v: float) -> str:
-    formato = _METRICAS_TEXTO[metrica][3]
-    if formato == "pct":
-        return _pct(100 * v)
-    if formato == "palabras":
-        return f"{_num(v, 1)} palabras"
-    return _num(v, 2)
+def _frecuencia_capa(raro: float) -> str:
+    if raro == 0:
+        return "ninguno"
+    k = _por_mil(raro)
+    return f"{'menos de 1' if k == 0 else _num(k)} de cada {_num(_MIL)}"
+
+
+def _palabras(n: int) -> str:
+    return f"{_num(n)} {'palabra' if n == 1 else 'palabras'}"
+
+
+def _rango_central(longitudes: tuple[int, ...]) -> tuple[int, int, int]:
+    """El rango más estrecho que contiene al menos el 80 % de las frases: (cuántas, mínimo, máximo)."""
+    orden = sorted(longitudes)
+    n = len(orden)
+    k = max(1, math.ceil(CUOTA_RANGO * n))
+    i = min(range(n - k + 1), key=lambda j: orden[j + k - 1] - orden[j])
+    a, b = orden[i], orden[i + k - 1]
+    return sum(1 for x in orden if a <= x <= b), a, b
+
+
+def _descripcion(metrica: str, valor: float, es_bajo: bool, d: DetalleFrases | None) -> str:
+    """Primera parte del motivo: qué pasa en este párrafo, en palabras llanas."""
+    sujeto = "fragmento" if d is not None and d.parrafos > 1 else "párrafo"
+    sin_dialogo = d is not None and d.dialogo_excluido
+    if metrica == "inicios_repetidos":
+        cabeza = "Inicios poco repetidos." if es_bajo else "Inicios repetidos."
+        inciso = ", sin contar el diálogo," if sin_dialogo else ","
+        if d is None:
+            return (
+                f"{cabeza} En este {sujeto}, el {_pct(100 * valor)} de las veces una frase "
+                "empieza con la misma palabra que la anterior."
+            )
+        r, n = d.repeticiones, d.frases
+        if r == 0:
+            # Los artículos y demás palabras gramaticales no cuentan: sin esta salvedad, «ninguna»
+            # sería falso en «El hombre… El perro…».
+            return (
+                f"{cabeza} En este {sujeto}{inciso} ninguna de sus {_num(n)} frases empieza con la misma "
+                "palabra que la anterior, sin contar artículos, preposiciones ni conjunciones."
+            )
+        else:
+            cuantas = f"{_num(r)} de sus {_num(n)} frases {'empieza' if r == 1 else 'empiezan'}"
+        palabra = f" («{d.palabra_repetida}…»)" if r and d.palabra_repetida else ""
+        return f"{cabeza} En este {sujeto}{inciso} {cuantas} con la misma palabra que la anterior{palabra}."
+    if metrica == "longitud_media_frase":
+        cabeza = "Frases muy cortas." if es_bajo else "Frases muy largas."
+        cola = ", sin contar el diálogo" if sin_dialogo else ""
+        return f"{cabeza} Este {sujeto} tiene de media {_num(valor, 1)} palabras por frase{cola}."
+    if metrica == "variacion_frases":
+        inciso = ", sin contar el diálogo," if sin_dialogo else ","
+        if es_bajo:
+            cabeza = "Frases de longitud muy uniforme."
+            if d is None or not d.longitudes:
+                return f"{cabeza} Las frases de este {sujeto} apenas varían de longitud."
+            cuantas, a, b = _rango_central(d.longitudes)
+            todas = cuantas == len(d.longitudes)
+            quien = "todas sus frases" if todas else f"{_num(cuantas)} de sus {_num(len(d.longitudes))} frases"
+            medida = _palabras(a) if a == b else f"entre {_num(a)} y {_num(b)} palabras"
+            return f"{cabeza} En este {sujeto}{inciso} {quien} miden {medida}."
+        cabeza = "Frases de longitud muy variada."
+        if d is None or not d.longitudes:
+            return f"{cabeza} Las frases de este {sujeto} varían mucho de longitud."
+        return f"{cabeza} En este {sujeto}{inciso} sus frases van de {_palabras(d.min_palabras)} a {_palabras(d.max_palabras)}."
+    # riqueza_lexica
+    if es_bajo:
+        return f"Vocabulario poco variado. Este {sujeto} repite mucho las mismas palabras."
+    return f"Vocabulario muy variado. Este {sujeto} apenas repite palabras."
 
 
 def direccion_ia(base: BaseReferencia, metrica: str) -> Literal["bajo", "alto", "ambos"]:
@@ -104,6 +167,8 @@ def direccion_ia(base: BaseReferencia, metrica: str) -> Literal["bajo", "alto", 
 
 
 def _evidencia_metrica(m: MetricasParrafo, metrica: str, base: BaseReferencia) -> Evidencia | None:
+    if m.detalle is not None and metrica not in m.detalle.medibles:
+        return None  # pocas frases (o casi todo diálogo): la cifra no dice nada
     valor = m.valores[metrica]
     p = base.percentil(metrica, valor)
     if p is None:
@@ -113,19 +178,17 @@ def _evidencia_metrica(m: MetricasParrafo, metrica: str, base: BaseReferencia) -
     es_alto = p >= 100 - UMBRAL_PERCENTIL and direccion in ("alto", "ambos")
     if not (es_bajo or es_alto):
         return None
-    nombre, bajo, alto, _ = _METRICAS_TEXTO[metrica]
     por_capa = {c: base.percentil(metrica, valor, c) for c in CAPAS_HUMANAS}
-    partes = []
-    for c in CAPAS_HUMANAS:
-        pc = por_capa[c]
-        if pc is not None:
-            partes.append(f"{NOMBRES_CAPA[c]} {_pct(pc if es_bajo else 100 - pc)}")
     raro = p if es_bajo else 100 - p
-    texto = (
-        f"{nombre}: {_valor_legible(metrica, valor)}. "
-        f"{_cabeza_metrica(raro)} {bajo if es_bajo else alto}"
-        f" ({', '.join(partes)})."
-    )
+    singular, plural = _COLAS[metrica][0 if es_bajo else 1]
+    texto = f"{_descripcion(metrica, valor, es_bajo, m.detalle)} {_cola(raro, singular, plural)}"
+    partes = [
+        f"{NOMBRES_CAPA[c]} {_frecuencia_capa(pc if es_bajo else 100 - pc)}"
+        for c in CAPAS_HUMANAS
+        if (pc := por_capa[c]) is not None
+    ]
+    if len(partes) > 1 and raro > 0:  # con una sola capa, o si no hay ninguno, el desglose solo repetiría la cifra
+        texto += f" Por capas: {', '.join(partes)}."
     parecido = None
     mediana_ia = base.mediana(metrica, CAPA_CONTROL)
     if mediana_ia is not None:

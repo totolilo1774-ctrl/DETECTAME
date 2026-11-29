@@ -79,8 +79,9 @@ def test_base_pequena_avisa_y_no_compara(base_pequena):
 
 def test_metrica_extrema_da_evidencia_con_cifras(base_grande):
     [e] = [e for e in comparar(metricas_uniformes(), [], cargar_rasgos(), 300, base_grande)[0] if e.tipo == "metrica"]
-    assert e.clave == "variacion_frases" and e.percentil <= 5 and "%" in e.texto and "clásicos" in e.texto
-    assert "tan uniformes en longitud" in e.texto and "tus libros" in e.texto and e.texto.startswith("Variación de la longitud")
+    assert e.clave == "variacion_frases" and e.percentil <= 5 and "ningún párrafo humano tiene frases" in e.texto
+    assert "frases de longitud tan uniforme" in e.texto and "Por capas" not in e.texto  # todas en cero
+    assert e.texto.startswith("Frases de longitud muy uniforme.")
     assert e.parecido_control is None  # sin capa de control
 
 
@@ -88,8 +89,8 @@ def test_metrica_alta_usa_el_complemento(base_grande):
     # inicios_repetidos: la IA va hacia «alto»; el extremo alto es evidencia y se cuenta desde arriba
     [e] = comparar(_metricas(base_grande, inicios_repetidos=5.0), [], [], 300, base_grande)[0]
     assert e.percentil == 100.0
-    assert "Ningún párrafo humano de tu base empieza tantas frases igual que la anterior (" in e.texto
-    assert "Solo el 0 %" not in e.texto
+    assert "En tu base, ningún párrafo humano lo hace tanto." in e.texto
+    assert "solo 0" not in e.texto and "%" not in e.texto.split("En tu base")[1]
 
 
 def test_extremo_humano_no_es_evidencia(base_grande):
@@ -97,7 +98,7 @@ def test_extremo_humano_no_es_evidencia(base_grande):
     assert comparar(_metricas(base_grande, variacion_frases=5.0), [], [], 300, base_grande)[0] == []
     assert comparar(_metricas(base_grande, inicios_repetidos=0.0), [], [], 300, base_grande)[0] == []
     [e] = comparar(_metricas(base_grande, riqueza_lexica=0.0), [], [], 300, base_grande)[0]
-    assert e.clave == "riqueza_lexica" and "tan pobre" in e.texto
+    assert e.clave == "riqueza_lexica" and "tan poco variado" in e.texto
 
 
 def test_umbral_es_el_uno_por_ciento(base_grande):
@@ -143,7 +144,7 @@ def test_direccion_desde_el_control(base_grande):
     assert direccion_ia(base_grande, "variacion_frases") == "bajo"
     # el extremo alto de riqueza léxica ahora sí es evidencia, y el bajo ya no
     [e] = comparar(_metricas(base_grande, riqueza_lexica=5.0), [], [], 300, base_grande)[0]
-    assert "tan rico" in e.texto
+    assert "un vocabulario tan variado" in e.texto and e.texto.startswith("Vocabulario muy variado.")
     assert comparar(_metricas(base_grande, riqueza_lexica=0.0), [], [], 300, base_grande)[0] == []
 
 
@@ -171,34 +172,38 @@ def test_ambos_cuenta_las_dos_colas(base_grande):
 
 def test_traducciones_se_nombra_asi(base_grande):
     _libro(base_grande, "traducida", 40_000)
-    [e] = comparar(metricas_uniformes(), [], [], 300, base_grande)[0]
-    assert "traducciones 0 %" in e.texto
+    v = MEDIOS["variacion_frases"] * 0.5 + 1e-9  # 1 % en cada capa
+    [e] = comparar(_metricas(base_grande, variacion_frases=v), [], [], 300, base_grande)[0]
+    assert "traducciones 10 de cada 1000" in e.texto
 
 
 def test_formato_espanol(base_grande):
     [e] = comparar(_metricas(base_grande, longitud_media_frase=0.1), [], [], 300, base_grande)[0]
-    assert "0,1 palabras" in e.texto and "tiene las frases tan cortas" in e.texto
+    assert "de media 0,1 palabras por frase" in e.texto and "ningún párrafo humano las tiene tan cortas" in e.texto
     [e] = comparar(_metricas(base_grande, inicios_repetidos=1.0), [], [], 300, base_grande)[0]
-    assert e.texto.startswith("Frases que empiezan igual que la anterior: 100 %. Ningún párrafo humano de tu base empieza tantas frases")
+    assert e.texto.startswith("Inicios repetidos. En este párrafo, el 100 % de las veces una frase empieza")
 
 
 @pytest.mark.parametrize("metrica,bajo,alto", [
-    ("variacion_frases", "tiene las frases tan uniformes en longitud", None),
-    ("riqueza_lexica", "tiene un vocabulario tan pobre", None),
-    ("inicios_repetidos", None, "empieza tantas frases igual que la anterior"),
-    ("longitud_media_frase", "tiene las frases tan cortas", "tiene las frases tan largas"),
+    ("variacion_frases", "tienen frases de longitud tan uniforme", None),
+    ("riqueza_lexica", "tienen un vocabulario tan poco variado", None),
+    ("inicios_repetidos", None, "lo hacen tanto"),
+    ("longitud_media_frase", "las tienen tan cortas", "las tienen tan largas"),
 ])
 def test_cada_metrica_y_direccion_es_gramatical(base_grande, metrica, bajo, alto):
     v_bajo = MEDIOS[metrica] * 0.5 + 1e-9  # 3 de 300 párrafos: 1 %
     ev = comparar(_metricas(base_grande, **{metrica: v_bajo}), [], [], 300, base_grande)[0]
     if bajo:
-        assert f"Solo el 1 % de los párrafos humanos de tu base {bajo} (clásicos 1 %, moderna 1 %, tus libros 1 %)." in ev[0].texto
+        assert (
+            f"En tu base, solo 10 de cada 1000 párrafos humanos {bajo}. "
+            "Por capas: clásicos 10 de cada 1000, moderna 10 de cada 1000, tus libros 10 de cada 1000."
+        ) in ev[0].texto
     else:
         assert ev == []
     v_alto = MEDIOS[metrica] * (1.5 - 1 / 99) + 1e-9  # 297 de 300: queda el 1 %
     ev = comparar(_metricas(base_grande, **{metrica: v_alto}), [], [], 300, base_grande)[0]
     if alto:
-        assert f"Solo el 1 % de los párrafos humanos de tu base {alto} (" in ev[0].texto
+        assert f"En tu base, solo 10 de cada 1000 párrafos humanos {alto}. Por capas:" in ev[0].texto
     else:
         assert ev == []
 
@@ -221,15 +226,20 @@ def test_numeros_espanoles(x, dec, esperado):
     assert _num(x, dec) == esperado
 
 
-def test_frase_casi_cero_y_ninguno(base_grande):
-    from detectame.comparador import _cabeza_metrica
-    assert _cabeza_metrica(0) == "Ningún párrafo humano de tu base"
-    assert _cabeza_metrica(0.04) == "Menos del 0,1 % de los párrafos humanos de tu base"
-    assert _cabeza_metrica(3.0) == "Solo el 3 % de los párrafos humanos de tu base"
+def test_cola_singular_plural_menos_de_uno_y_ninguno():
+    from detectame.comparador import _cola
+    assert _cola(0, "lo hace tanto", "lo hacen tanto") == "En tu base, ningún párrafo humano lo hace tanto."
+    assert _cola(0.04, "lo hace tanto", "lo hacen tanto") == "En tu base, menos de 1 de cada 1000 párrafos humanos lo hace tanto."
+    assert _cola(0.1, "lo hace tanto", "lo hacen tanto") == "En tu base, solo 1 de cada 1000 párrafos humanos lo hace tanto."
+    assert _cola(0.6, "lo hace tanto", "lo hacen tanto") == "En tu base, solo 6 de cada 1000 párrafos humanos lo hacen tanto."
+    assert _cola(0.25, "las tiene tan cortas", "las tienen tan cortas") == (
+        "En tu base, solo 3 de cada 1000 párrafos humanos las tienen tan cortas."  # 2,5 redondea a 3
+    )
 
 
 def test_capa_vacia_no_aparece_en_el_texto(base_sin_propia):
-    [e] = [e for e in comparar(metricas_uniformes(), [], cargar_rasgos(), 300, base_sin_propia)[0] if e.tipo == "metrica"]
+    v = MEDIOS["variacion_frases"] * 0.5 + 1e-9  # 1 %: hay desglose por capas
+    [e] = [e for e in comparar(_metricas(None, variacion_frases=v), [], cargar_rasgos(), 300, base_sin_propia)[0] if e.tipo == "metrica"]
     assert "tus libros" not in e.texto and "moderna" in e.texto and e.percentil_por_capa["propia"] is None
 
 
@@ -280,3 +290,89 @@ def test_traducida_grande_no_mueve_el_percentil_de_titular(base_grande):
     assert base_grande.frecuencia("no_solo_sino") == antes_f
     # pero sí cuenta en su propia capa
     assert base_grande.percentil("riqueza_lexica", 0.6, "traducida") == 100.0
+
+
+# --- Redacción con el detalle de las frases --------------------------------------------
+
+from detectame.metricas import DetalleFrases  # noqa: E402
+
+
+def _detalle(**cambios):
+    d = dict(frases=6, repeticiones=3, palabra_repetida="Ella", dialogo_excluido=False, min_palabras=3,
+             max_palabras=5, parrafos=1, medibles=tuple(METRICAS), longitudes=(3, 4, 5, 3, 4, 5))
+    d.update(cambios)
+    return DetalleFrases(**d)
+
+
+def _con_detalle(detalle, **cambios):
+    return [MetricasParrafo(Tramo(0, 300, "x" * 300), 300, dict(MEDIOS, **cambios), detalle)]
+
+
+def test_inicios_con_recuento_y_palabra(base_grande):
+    [e] = comparar(_con_detalle(_detalle(), inicios_repetidos=1.0), [], [], 300, base_grande)[0]
+    assert e.texto.startswith(
+        "Inicios repetidos. En este párrafo, 3 de sus 6 frases empiezan con la misma palabra que la anterior "
+        "(«Ella…»). En tu base, ningún párrafo humano lo hace tanto."
+    )
+
+
+def test_inicios_una_repeticion_singular_y_fragmento(base_grande):
+    d = _detalle(repeticiones=1, parrafos=3, dialogo_excluido=True)
+    [e] = comparar(_con_detalle(d, inicios_repetidos=1.0), [], [], 300, base_grande)[0]
+    assert "En este fragmento, sin contar el diálogo, 1 de sus 6 frases empieza con la misma palabra" in e.texto
+
+
+def test_metrica_no_medible_no_da_evidencia(base_grande):
+    d = _detalle(medibles=("riqueza_lexica",))
+    assert comparar(_con_detalle(d, inicios_repetidos=1.0, longitud_media_frase=0.1), [], [], 300, base_grande)[0] == []
+
+
+def test_longitud_corta_sin_dialogo(base_grande):
+    d = _detalle(dialogo_excluido=True)
+    [e] = comparar(_con_detalle(d, longitud_media_frase=4.4), [], [], 300, base_grande)[0]
+    assert e.texto.startswith(
+        "Frases muy cortas. Este párrafo tiene de media 4,4 palabras por frase, sin contar el diálogo. "
+        "En tu base, ningún párrafo humano las tiene tan cortas."
+    )
+
+
+def test_variacion_uniforme_dice_el_rango(base_grande):
+    [e] = comparar(_con_detalle(_detalle(), variacion_frases=0.0), [], [], 300, base_grande)[0]
+    assert "En este párrafo, todas sus frases miden entre 3 y 5 palabras." in e.texto
+    d = _detalle(longitudes=(8, 8, 8, 8, 8, 8, 8, 8, 8, 30))
+    [e] = comparar(_con_detalle(d, variacion_frases=0.0), [], [], 300, base_grande)[0]
+    assert "9 de sus 10 frases miden 8 palabras." in e.texto
+    assert "0,0" not in e.texto  # no se expone el coeficiente
+
+
+def test_vocabulario_sin_coeficiente(base_grande):
+    [e] = comparar(_con_detalle(_detalle(), riqueza_lexica=0.0), [], [], 300, base_grande)[0]
+    assert e.texto.startswith("Vocabulario poco variado. Este párrafo repite mucho las mismas palabras. En tu base,")
+    assert "0,0" not in e.texto
+
+
+def test_una_sola_capa_sin_desglose(base_donde_no_solo_es_comun):
+    [e] = comparar(_metricas(None, riqueza_lexica=0.0), [], [], 300, base_donde_no_solo_es_comun)[0]
+    assert "Por capas" not in e.texto
+    assert e.texto.endswith("ningún párrafo humano tiene un vocabulario tan poco variado.")
+
+
+def test_uno_de_cada_mil_en_singular(base):
+    _libro(base, "clasicos", 250_000, n_parrafos=1000)
+    v = MEDIOS["riqueza_lexica"] * 0.5 + 1e-9  # 1 de 1000
+    [e] = comparar(_metricas(None, riqueza_lexica=v), [], [], 300, base)[0]
+    assert e.texto.endswith("En tu base, solo 1 de cada 1000 párrafos humanos tiene un vocabulario tan poco variado.")
+
+
+def test_menos_de_uno_de_cada_mil(base):
+    _libro(base, "clasicos", 250_000, n_parrafos=2500)
+    v = MEDIOS["riqueza_lexica"] * 0.5 + 1e-9  # 1 de 2500: 0,4 por mil
+    [e] = comparar(_metricas(None, riqueza_lexica=v), [], [], 300, base)[0]
+    assert "En tu base, menos de 1 de cada 1000 párrafos humanos tiene un vocabulario tan poco variado." in e.texto
+
+
+def test_desde_el_texto_real_no_cuenta_articulos(base_grande):
+    from detectame.metricas import calcular_metricas
+    t = "La casa era vieja. La puerta crujía. La luz no llegaba. La calle dormía. La noche caía."
+    ev = comparar(calcular_metricas(t, 1000), [], [], 300, base_grande)[0]
+    assert not [e for e in ev if e.clave == "inicios_repetidos"]

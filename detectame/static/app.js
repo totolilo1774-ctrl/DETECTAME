@@ -1101,7 +1101,7 @@ async function cargarLibros() {
   let d;
   try { d = await api("/api/libros"); } catch (e) { $("#motivo-entrenar").textContent = e.message; return; }
   vaciar($("#tabla-libros tbody"), d.libros.map((lb) => el("tr", {},
-    el("td", {}, lb.titulo), el("td", {}, lb.autor), el("td", {}, String(lb.anio)), el("td", {}, lb.capa_texto),
+    el("td", {}, lb.titulo), el("td", {}, lb.autor), el("td", {}, lb.anio_texto), el("td", {}, lb.capa_texto),
     el("td", { class: "num" }, lb.palabras_texto),
     el("td", {}, el("button", { type: "button", class: "boton secundario pequeno", onclick: () => quitarLibro(lb) }, "Quitar")))));
   $("#sin-libros").hidden = d.libros.length > 0;

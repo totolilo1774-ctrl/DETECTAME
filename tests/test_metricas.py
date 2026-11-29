@@ -69,8 +69,8 @@ def test_inicios_repetidos_proporcion():
     var = "Ella corría. Él saltaba. Nadie reía. Todos cantaban."
     v = lambda t: calcular_metricas(t, 1)[0].valores["inicios_repetidos"]
     assert v(rep) == 1.0 and v(var) == 0.0
-    # Guiones y signos iniciales no cuentan; mayúsculas tampoco.
-    assert v("—Ella corría. «ella saltaba. ¡Ella reía!") == 1.0
+    # Signos iniciales no cuentan; mayúsculas tampoco.
+    assert v("Ella corría. «ella saltaba. ¡Ella reía! Ella cantaba.") == 1.0
 
 
 def test_riqueza_lexica_distingue_repeticion():
@@ -206,3 +206,76 @@ def test_mismo_rasgo_con_patrones_solapados_cuenta_una_vez():
     assert [c.tramo.texto for c in cs] == ["Hola mundo", "hola"]
     otro = Rasgo("y", "Y", "otra descripción de prueba suficientemente larga", [r"hola"])
     assert len(buscar_rasgos("Hola", [r, otro])) == 2  # rasgos distintos no se fusionan
+
+
+# --- Inicios repetidos sin palabras gramaticales, diálogo excluido, detalle para la redacción ---
+
+def _uno(t):
+    return calcular_metricas(t, 1000)[0]
+
+
+def test_inicios_con_articulo_no_cuentan():
+    m = _uno("La casa era vieja. La puerta crujía. La luz no llegaba. La calle dormía.")
+    assert m.valores["inicios_repetidos"] == 0.0 and m.detalle.repeticiones == 0
+    assert "inicios_repetidos" in m.detalle.medibles
+
+
+def test_palabras_gramaticales_no_cuentan_y_las_de_contenido_si():
+    from detectame.metricas import PALABRAS_GRAMATICALES
+    assert {"el", "la", "los", "un", "de", "en", "y", "que", "pero", "se", "su", "al", "del"} <= PALABRAS_GRAMATICALES
+    assert not {"era", "ella", "no", "es"} & PALABRAS_GRAMATICALES
+    m = _uno("Era tarde. Era de noche. En la calle llovía. En casa no.")
+    assert m.detalle.repeticiones == 1 and m.detalle.palabra_repetida == "Era"
+    assert m.valores["inicios_repetidos"] == pytest.approx(1 / 3)
+
+
+def test_inicios_con_menos_de_cuatro_frases_no_se_mide():
+    m = _uno("Ella corría. Ella saltaba. Ella reía.")
+    assert m.valores["inicios_repetidos"] == 0.0 and "inicios_repetidos" not in m.detalle.medibles
+
+
+def test_detalle_de_inicios():
+    m = _uno("Ella corría. Ella saltaba. Ella reía. Ella cantaba. Luego paró.")
+    d = m.detalle
+    assert (d.frases, d.repeticiones, d.palabra_repetida) == (5, 3, "Ella")
+    assert m.valores["inicios_repetidos"] == 0.75
+
+
+def test_dialogo_no_cuenta_en_inicios():
+    t = "—Ella vino. Ella se fue.\n\n—Ella dijo que no. Ella calló.\n\nNadie supo nada. Todo siguió igual."
+    m = _uno(t)
+    assert m.valores["inicios_repetidos"] == 0.0 and "inicios_repetidos" not in m.detalle.medibles
+
+
+def test_dialogo_excluido_de_la_longitud():
+    t = "—Sí.\n\n—No.\n\n—Vale.\n\nEl hombre cruzó la calle despacio. Luego se sentó en el banco de siempre."
+    m = _uno(t)
+    assert m.valores["longitud_media_frase"] == 7.0  # 6 y 8 palabras; el diálogo no cuenta
+    assert m.detalle.dialogo_excluido is True
+    assert {"longitud_media_frase", "variacion_frases"} <= set(m.detalle.medibles)
+
+
+@pytest.mark.parametrize("raya", ["—", "–", "-"])
+def test_solo_dialogo_no_mide_longitud_ni_variacion(raya):
+    t = f"{raya}Sí.\n\n{raya}No.\n\n{raya}Vale, vale. Ya voy."
+    m = _uno(t)
+    assert m.valores["longitud_media_frase"] == 0.0 and m.valores["variacion_frases"] == 0.0
+    assert not {"longitud_media_frase", "variacion_frases", "inicios_repetidos"} & set(m.detalle.medibles)
+    assert m.valores["riqueza_lexica"] > 0  # la riqueza léxica no cambia
+
+
+def test_guion_sin_texto_no_es_dialogo():
+    m = _uno("- \n\nUna frase normal aquí. Otra frase normal.")
+    assert m.detalle.dialogo_excluido is False
+
+
+def test_detalle_rango_de_longitudes_y_parrafos():
+    m = _uno("Uno dos tres.\n\nCuatro cinco seis. Siete ocho nueve diez.")
+    assert (m.detalle.min_palabras, m.detalle.max_palabras, m.detalle.parrafos) == (3, 4, 2)
+
+
+def test_metricas_parrafo_sin_detalle_sigue_funcionando():
+    from detectame.metricas import MetricasParrafo
+    from detectame.textos import Tramo
+    m = MetricasParrafo(Tramo(0, 1, "x"), 1, {})
+    assert m.detalle is None
