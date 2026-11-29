@@ -66,37 +66,32 @@ Se sube **el libro entero de una vez**. Por dentro se trocea en bloques de 3.000
 - Código: `detectame/` (config, textos, metricas + rasgos.yaml, referencia, comparador, formato, detector, pangram_cliente), `scripts/` (prueba_espanol, generar_textos_ia) y `tests/`.
 - Corpus privado: `corpus/humano/` guarda su novela *No quiero ir a trabajar* (PDF de 174 páginas, unas 41.300 palabras). **Nunca se sube a git ni se cita.**
 
-## 6. Estado de la construcción (a 28-11-2026)
+## 6. Estado de la construcción (a 29-11-2026)
 
-Orden de ejecución acordado: 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, 17, 10, 11, 12, 13, 14 (solo el manual) y 18.
+Orden acordado: 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, 19, 10, 11, 12, 13, **17**, 14 (solo manual), 18. Las tareas 15, 16, 17, 18 y 19 se añadieron después y llevan número alto solo para no renumerar el resto.
 
 | Tarea | Qué | Estado |
 |---|---|---|
-| 1 | Configuración y claves | ✅ |
-| 2 | Lectura de txt/md/docx/pdf, frases, párrafos, bloques | ✅ |
-| 5 | Lectura de EPUB | ✅ |
-| 6 | Métricas y 20 rasgos (`rasgos.yaml`) | ✅ |
-| 7 | Base de referencia SQLite y propuesta de metadatos | ✅ |
-| 15 | Rasgos por grupo de párrafos y `filas_entrenamiento` | ✅ |
-| 8 | Comparador (frases con cifras) | ✅ |
-| 16 | Detector propio | ✅ |
-| 3 | Cliente de Pangram y scripts de la prueba del español | ✅ (falta la ejecución real, paso 5: usar `python -m scripts.prueba_espanol`) |
-| 4 | Recolocar las ventanas de Pangram sobre el original | pendiente |
-| 9 | Lector Claude con citas y cifras verificadas | pendiente |
-| 17 | Humanizador | pendiente |
-| 10–13 | Veredicto, orquestación, web, PDF | pendiente (con los cambios anotados al final del plan) |
-| 14, 18 | Manual e instalador para Windows | pendiente |
+| 1, 2, 5, 6, 7, 15, 8, 16 | Configuración, lectura (txt/md/docx/pdf/epub), métricas y rasgos, base de referencia, rasgos por párrafo, comparador, detector propio | ✅ |
+| 3, 4 | Cliente de Pangram, prueba del español (solo falta la ejecución real con créditos) y recolocación de ventanas | ✅ |
+| 9 | Lector Claude con citas y cifras verificadas y defensa contra órdenes incrustadas | ✅ |
+| 19 | Comparador solo hacia el lado de la IA (≤ 1 %) y capa «traducida» fuera de la cifra principal | ✅ |
+| 10, 11 | Veredicto y orquestación de libros enteros (capítulos, 4 bloques a la vez, Pangram parcial como segunda opinión) | ✅ |
+| 12 | Página web: corrector, juez, alimentar, resumen del libro, modo demostración (`DETECTAME_FALSO=1`), solo acepta peticiones de la propia página | ✅ |
+| 13 | Informe PDF del modo juez | ✅ |
+| 17 | Humanizador (propone hasta 3, el autor elige; filtros de cifras, sentido y trampas; diccionario de `pyspellchecker`) | **en curso** al cerrar la conversación: mira `git log` para ver si llegó a guardarse; si no, rehazlo desde su apartado del plan |
+| 14, 18 | Manual e instalador para Windows (PyInstaller + Inno Setup en GitHub Actions; el puerto debe coincidir con `DETECTAME_PUERTO`) | pendiente |
+| Final | Revisión completa de la rama y fallos menores aplazados (lista en `docs/superpowers/progreso.md`) | pendiente |
 
-Pruebas: 194 en verde (`.venv/bin/pytest -q`).
+Pruebas: 425 en verde al terminar la tarea 13.
 
-Fallos menores aplazados para la revisión final, apuntados en el registro:
-- las ediciones EPUB poco habituales;
-- un giro algo acartonado en una frase de los «inicios repetidos»;
-- que «Recalcular» se corte a medias ante un error raro;
-- la etiqueta engañosa `en_un_mundo_donde`.
+**Base de prueba con libros reales:** el autor tiene en su Drive (carpeta «Libros») 7 novelas escritas en español (605.646 palabras) y 10 traducciones (1.443.455 palabras), que sirvieron para la prueba. No hay clásicos en su Drive. Esa base vivía en la máquina de la nube y se pierde; los archivos se pueden volver a bajar del Drive.
 
 ## 7. Pendiente del autor
 
+- **Cuenta de Anthropic** (para las explicaciones de Claude): esperará a cobrar. Sin ella funciona el análisis rápido.
+- **Complementos que no usa**: se le guió para desactivar en claude.ai los de biología, marketing, recursos humanos, etc., y las conexiones Canva, DocuSeal, Indeed, Make, Vercel, Windsor.ai y Higgsfield (ahorro de unos 97.000 trocitos de texto al empezar cada conversación). Confirmar si lo hizo.
+- **Carta de presentación** para seguir en otra IA gratis: `docs/carta-de-presentacion.md`.
 - **Créditos de API en Pangram.** La prueba de 1.000 palabras falló con «The connected API billing account needs more API credits». Los dos textos de esa prueba (un fragmento de su novela y uno de IA) se pueden repetir en cuanto haya saldo. El conector MCP de Pangram estaba conectado en la sesión.
 - **Claves.** Rechazó el formulario de credenciales de este entorno, así que no se le vuelven a pedir: en su portátil irán en la pantalla de configuración. La prueba real del español (tarea 3, paso 5) queda para entonces.
 - **Textos de IA para la capa de control**: unas 30.000 palabras de ChatGPT, Gemini y otras, guardadas a mano como `corpus/ia/<fuente>_NN.txt`. La parte de Claude la genera el script.
@@ -107,5 +102,6 @@ Fallos menores aplazados para la revisión final, apuntados en el registro:
 1. Lee el registro (`progress.md`) si existe y `git log --oneline` en la rama `construccion`.
 2. Sigue el orden de ejecución por relevos: un ayudante implementa con el *brief* de la tarea, otro revisa y, si hay hallazgos importantes, entra en el bucle de correcciones. Registra cada paso.
 3. Después de cada tarea, `git push origin construccion`. La solicitud de revisión #1 ya existe, así que no abras otra.
+   El registro detallado de la construcción por relevos (decisiones, fallos menores aplazados) está en `docs/superpowers/progreso.md`.
 4. Cuando el autor cambie una decisión, actualiza el diseño y el plan antes de construir, y díselo en dos líneas.
 5. Al terminar todas las tareas, haz la revisión final de toda la rama y repasa los fallos menores aplazados.
