@@ -1,0 +1,94 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""Especificación de PyInstaller (--onedir, sin consola) para Detectame en Windows."""
+
+from pathlib import Path
+from PyInstaller.utils.hooks import collect_submodules
+
+RAIZ = Path(SPECPATH).parent
+
+hiddenimports = [
+    "sklearn.utils._typedefs",
+    "sklearn.utils._heap",
+    "sklearn.utils._sorting",
+    "sklearn.utils._vector_sentinel",
+    "sklearn.utils._cython_blas",
+    "sklearn.neighbors._partition_nodes",
+    "scipy.special._cdflib",
+    "scipy._lib.array_api_compat.numpy.fft",
+    "uvicorn.logging",
+    "uvicorn.loops.auto",
+    "uvicorn.protocols.http.auto",
+    "uvicorn.protocols.http.h11_impl",
+    "uvicorn.protocols.websockets.auto",
+    "uvicorn.lifespan.on",
+    "python_multipart",
+]
+
+for paquete in (
+    "sklearn",
+    "scipy.sparse",
+    "scipy.linalg",
+    "scipy.special",
+    "joblib",
+    "uvicorn",
+    "fpdf",
+    "pypdf",
+    "docx",
+    "anthropic",
+    "pangram",
+):
+    hiddenimports.extend(collect_submodules(paquete))
+
+hiddenimports = sorted(set(hiddenimports))
+
+datas = [
+    (str(RAIZ / "detectame" / "static"), "detectame/static"),
+    (str(RAIZ / "detectame" / "rasgos.yaml"), "detectame"),
+    (str(RAIZ / "detectame" / "datos"), "detectame/datos"),
+    (str(RAIZ / "detectame" / "fuentes"), "detectame/fuentes"),
+]
+
+a = Analysis(
+    [str(RAIZ / "empaquetado" / "lanzador.py")],
+    pathex=[str(RAIZ)],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest", "tkinter", "matplotlib", "IPython"],
+    noarchive=False,
+    optimize=0,
+)
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="Detectame",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=str(RAIZ / "empaquetado" / "icono.ico"),
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="Detectame",
+)

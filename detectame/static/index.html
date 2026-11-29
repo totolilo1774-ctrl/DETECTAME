@@ -13,7 +13,9 @@
     <button type="button" role="tab" id="tab-corrector" data-vista="corrector" aria-selected="true">Corrector</button>
     <button type="button" role="tab" id="tab-juez" data-vista="juez" aria-selected="false">Juez</button>
     <button type="button" role="tab" id="tab-alimentar" data-vista="alimentar" aria-selected="false">Alimentar</button>
+    <button type="button" role="tab" id="tab-configuracion" data-vista="configuracion" aria-selected="false">Configuración</button>
   </nav>
+  <button type="button" id="boton-salir" class="boton secundario pequeno boton-salir">Salir</button>
 </header>
 <p id="aviso-demo" class="banda-demo" hidden>Modo demostración: las explicaciones son de prueba.</p>
 
@@ -182,6 +184,47 @@
         </section>
       </aside>
     </div>
+  </section>
+
+  <!-- ===================== Configuración ===================== -->
+  <section id="vista-configuracion" aria-labelledby="titulo-configuracion" hidden>
+    <h2 id="titulo-configuracion">Configuración</h2>
+    <p class="tenue intro">Las claves se guardan solo en este ordenador, en tu carpeta de datos de usuario. Por seguridad nunca se vuelven a mostrar aquí.</p>
+
+    <form id="form-claves" class="caja panel-claves">
+      <h3>Claves de acceso</h3>
+      <p id="aviso-claves-externas" class="aviso" hidden></p>
+
+      <div class="campo-clave">
+        <div class="cabecera-clave">
+          <label for="clave-anthropic" class="etiqueta">Clave de Anthropic</label>
+          <span id="estado-anthropic" class="estado-clave sin-configurar">Sin configurar</span>
+          <button type="button" id="quitar-anthropic" class="boton secundario pequeno" hidden>Quitar</button>
+        </div>
+        <p class="tenue descripcion-clave">Clave de Anthropic: necesaria para el análisis completo, las explicaciones con palabras y el humanizador. El análisis rápido funciona sin ella.</p>
+        <input type="password" id="clave-anthropic" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave de Anthropic">
+      </div>
+
+      <div class="campo-clave">
+        <div class="cabecera-clave">
+          <label for="clave-pangram" class="etiqueta">Clave de Pangram (opcional)</label>
+          <span id="estado-pangram" class="estado-clave sin-configurar">Sin configurar</span>
+          <button type="button" id="quitar-pangram" class="boton secundario pequeno" hidden>Quitar</button>
+        </div>
+        <p class="tenue descripcion-clave">Clave de Pangram (opcional): sirve como segunda opinión junto a tu detector propio.</p>
+        <input type="password" id="clave-pangram" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave de Pangram">
+      </div>
+
+      <div class="fila-controles">
+        <button type="submit" id="boton-guardar-claves" class="boton">Guardar claves</button>
+      </div>
+      <p id="mensaje-claves" class="mensaje-claves" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section id="vista-cerrado" class="caja pantalla-cerrado" aria-live="polite" hidden>
+    <h2>Detectame se ha cerrado</h2>
+    <p>Ya puedes cerrar esta pestaña. Para volver a abrirlo, usa su acceso directo.</p>
   </section>
 </main>
 <script src="/static/app.js"></script>

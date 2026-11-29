@@ -16,6 +16,7 @@ from detectame.comparador import Evidencia, comparar
 from detectame.detector import Prediccion
 from detectame.formato import num, pct
 from detectame.metricas import Rasgo, buscar_rasgos, calcular_metricas
+from detectame.rutas import ruta_paquete
 from detectame.textos import Tramo, contar_palabras, dividir_en_frases, dividir_en_parrafos
 from detectame.voz import PerfilVoz, muestras_propias, perfil_de_voz
 
@@ -29,7 +30,7 @@ AVISO_SIN_DETECTOR = (
     "sin probabilidad de IA."
 )
 
-RUTA_DICCIONARIO = Path(__file__).parent / "datos" / "es_ES.dic.txt"
+RUTA_DICCIONARIO = ruta_paquete("datos", "es_ES.dic.txt")
 MAX_TOKENS_REDACTOR = 8000
 MAX_TOKENS_JUEZ = 1024
 

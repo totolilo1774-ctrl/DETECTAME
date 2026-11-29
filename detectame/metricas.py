@@ -13,11 +13,12 @@ from pathlib import Path
 
 import yaml
 
+from detectame.rutas import ruta_paquete
 from detectame.textos import Tramo, contar_palabras, dividir_en_frases, dividir_en_parrafos
 
 METRICAS = ("variacion_frases", "riqueza_lexica", "inicios_repetidos", "longitud_media_frase")
 VENTANA_MATTR = 50
-RUTA_RASGOS = Path(__file__).parent / "rasgos.yaml"
+RUTA_RASGOS = ruta_paquete("rasgos.yaml")
 
 
 # --- Rasgos ----------------------------------------------------------------

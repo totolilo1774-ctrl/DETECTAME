@@ -12,6 +12,7 @@ plano) abre su propia conexión a `rutas.base` y la cierra al terminar.
 import os
 import re
 import threading
+import time
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -30,7 +31,7 @@ from starlette.exceptions import HTTPException
 from detectame.analisis import Dependencias, TextoCorto, analizar, comprobar_longitud, presupuestar
 from detectame.claude_lector import LecturaFallida, leer_con_claude, verificar
 from detectame.comparador import comparar
-from detectame.config import SinClaveAnthropic, cargar_ajustes
+from detectame.config import SinClaveAnthropic, cargar_ajustes, guardar_claves, leer_entorno, leer_env
 from detectame.detector import Detector, Medicion, entrenar, puede_entrenar
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
@@ -39,12 +40,13 @@ from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.referencia import (
     CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
 )
+from detectame.rutas import carpeta_datos, ruta_biblioteca, ruta_paquete
 from detectame.textos import Tramo, contar_palabras, leer_archivo, trocear
 from detectame.vista import fecha_texto, vista_bloque, vista_informe, vista_presupuesto
 
 HOST = "127.0.0.1"
 PUERTO = 8765
-ESTATICOS = Path(__file__).parent / "static"
+ESTATICOS = ruta_paquete("static")
 MODOS = ("corrector", "juez")
 NIVELES = ("rapido", "completo")
 SIN_CLAVE = "Falta la clave de Anthropic: el análisis completo necesita a Claude. El rápido funciona sin ella."
@@ -79,18 +81,14 @@ class Rutas:
     def modelo(self) -> Path:
         return self.datos / "modelo.joblib"
 
+    @property
+    def config(self) -> Path:
+        return self.datos / "config.env"
+
     @classmethod
     def desde_entorno(cls, entorno: Mapping[str, str]) -> "Rutas":
-        """Por defecto ./datos y ./biblioteca. Con DETECTAME_DATOS, la biblioteca va dentro de esa carpeta
-        (salvo que DETECTAME_BIBLIOTECA diga otra cosa)."""
-        datos = entorno.get("DETECTAME_DATOS", "").strip()
-        biblioteca = entorno.get("DETECTAME_BIBLIOTECA", "").strip()
-        raiz_datos = Path(datos) if datos else Path.cwd() / "datos"
-        if biblioteca:
-            raiz_biblioteca = Path(biblioteca)
-        else:
-            raiz_biblioteca = raiz_datos / "biblioteca" if datos else Path.cwd() / "biblioteca"
-        return cls(raiz_datos, raiz_biblioteca)
+        """Usa `carpeta_datos` y `ruta_biblioteca`, respetando DETECTAME_DATOS y DETECTAME_BIBLIOTECA."""
+        return cls(carpeta_datos(entorno), ruta_biblioteca(entorno))
 
 
 def _recortar_bytes(texto: str, maximo: int) -> str:
@@ -151,6 +149,7 @@ class _Estado:
     rutas: Rutas
     demo: bool
     detector: object | None
+    claves_externas_origen: dict[str, str] = field(default_factory=dict)
     tareas: dict[str, Tarea] = field(default_factory=dict)
     cerrojo: threading.Lock = field(default_factory=threading.Lock)
 
@@ -186,6 +185,33 @@ class PeticionReanalizarBloque(BaseModel):
 
 class PeticionInformePDF(BaseModel):
     informe: dict[str, Any]
+
+
+class PeticionConfiguracion(BaseModel):
+    anthropic: str | None = None
+    pangram: str | None = None
+
+
+_servidor_activo: Any = None
+
+
+def registrar_servidor(servidor: Any) -> None:
+    """Guarda el `uvicorn.Server` en curso para que `/api/salir` pueda detenerlo limpiamente."""
+    global _servidor_activo
+    _servidor_activo = servidor
+
+
+def _apagar() -> None:
+    """Señala el cierre limpio del servidor tras un instante para que llegue la respuesta 202."""
+    servidor = _servidor_activo
+    if servidor is None:
+        return
+
+    def _detener() -> None:
+        time.sleep(0.15)
+        servidor.should_exit = True
+
+    threading.Thread(target=_detener, daemon=True).start()
 
 
 def _medicion(m: Medicion | None) -> dict | None:
@@ -228,12 +254,17 @@ def _comprobar_texto(texto: str) -> None:
 
 
 def crear_app(
-    deps: Dependencias, rutas: Rutas, demo: bool = False, puerto: int = PUERTO, hosts: set[str] | None = None,
+    deps: Dependencias,
+    rutas: Rutas,
+    demo: bool = False,
+    puerto: int = PUERTO,
+    hosts: set[str] | None = None,
+    claves_externas: Mapping[str, str] | None = None,
 ) -> FastAPI:
     """`deps.base` no se usa: cada hilo abre la suya en `rutas.base`.
     `hosts`: cabeceras Host admitidas; por defecto 127.0.0.1 y localhost en `puerto` (contra el
     DNS rebinding). Las peticiones que cambian algo y vienen de otro origen se rechazan con 403."""
-    estado = _Estado(deps, rutas, demo, deps.detector)
+    estado = _Estado(deps, rutas, demo, deps.detector, dict(claves_externas or {}))
     admitidos = set(hosts) if hosts is not None else {f"{HOST}:{puerto}", f"localhost:{puerto}"}
     rutas.datos.mkdir(parents=True, exist_ok=True)
     rutas.biblioteca.mkdir(parents=True, exist_ok=True)
@@ -287,10 +318,89 @@ def crear_app(
     def portada():
         return FileResponse(ESTATICOS / "index.html")
 
+    @app.get("/api/salud")
+    def salud():
+        return {"ok": True}
+
     @app.get("/api/estado")
     def ver_estado():
-        return {"demo": demo, "claude": deps.claude is not None, "pangram": deps.pangram is not None,
-                "detector": estado.detector is not None}
+        with estado.cerrojo:
+            d_actual = estado.deps
+            res: dict[str, Any] = {
+                "demo": demo,
+                "claude": d_actual.claude is not None,
+                "pangram": d_actual.pangram is not None,
+                "detector": estado.detector is not None,
+            }
+            if estado.claves_externas_origen:
+                en_archivo = leer_env(rutas.config)
+                ext = {
+                    "anthropic": bool(
+                        (v := estado.claves_externas_origen.get("ANTHROPIC_API_KEY", "").strip())
+                        and v != en_archivo.get("ANTHROPIC_API_KEY", "").strip()
+                    ),
+                    "pangram": bool(
+                        (v := estado.claves_externas_origen.get("PANGRAM_API_KEY", "").strip())
+                        and v != en_archivo.get("PANGRAM_API_KEY", "").strip()
+                    ),
+                }
+                if any(ext.values()):
+                    res["claves_externas"] = ext
+            return res
+
+    def _estado_claves() -> dict[str, bool]:
+        en_archivo = leer_env(rutas.config)
+        a_archivo = bool(en_archivo.get("ANTHROPIC_API_KEY", "").strip())
+        p_archivo = bool(en_archivo.get("PANGRAM_API_KEY", "").strip())
+        if demo:
+            return {"anthropic": a_archivo, "pangram": p_archivo}
+        d_actual = estado.deps
+        return {
+            "anthropic": a_archivo or d_actual.claude is not None,
+            "pangram": p_archivo or d_actual.pangram is not None,
+        }
+
+    @app.get("/api/configuracion")
+    def ver_configuracion():
+        with estado.cerrojo:
+            return _estado_claves()
+
+    @app.post("/api/configuracion")
+    def actualizar_configuracion(p: PeticionConfiguracion):
+        with estado.cerrojo:
+            guardar_claves(p.anthropic, p.pangram, ruta=rutas.config)
+            if not demo and (p.anthropic is not None or p.pangram is not None):
+                d_actual = estado.deps
+                ajustes = d_actual.ajustes
+                claude = d_actual.claude
+                pangram = d_actual.pangram
+                if p.anthropic is not None:
+                    limpia = p.anthropic.replace("\r", "").replace("\n", "").strip()
+                    if limpia:
+                        import anthropic
+
+                        claude = anthropic.Anthropic(api_key=limpia)
+                        ajustes = replace(ajustes, clave_anthropic=limpia)
+                    else:
+                        claude = None
+                        ajustes = replace(ajustes, clave_anthropic="")
+                if p.pangram is not None:
+                    limpia = p.pangram.replace("\r", "").replace("\n", "").strip()
+                    if limpia:
+                        from pangram import PangramText
+
+                        pangram = PangramText(api_key=limpia)
+                        ajustes = replace(ajustes, clave_pangram=limpia)
+                    else:
+                        pangram = None
+                        ajustes = replace(ajustes, clave_pangram=None)
+                estado.deps = replace(d_actual, claude=claude, pangram=pangram, ajustes=ajustes)
+            return _estado_claves()
+
+    @app.post("/api/salir")
+    def salir():
+        _apagar()
+        return JSONResponse({"estado": "apagando"}, status_code=202)
 
     # --- Análisis ------------------------------------------------------------
 
@@ -315,7 +425,7 @@ def crear_app(
     def presupuesto(p: PeticionPresupuesto):
         nivel = _nivel(p.nivel)
         _comprobar_texto(p.texto)
-        return vista_presupuesto(presupuestar(p.texto, deps.ajustes, nivel), nivel)
+        return vista_presupuesto(presupuestar(p.texto, estado.deps.ajustes, nivel), nivel)
 
     def _trabajar(id_tarea: str, texto: str, modo: str, nivel: str) -> None:
         tarea = estado.tareas[id_tarea]
@@ -326,9 +436,10 @@ def crear_app(
 
         try:
             with abrir_base() as base:
-                d = replace(deps, base=base, detector=estado.detector)
+                d_actual = estado.deps
+                d = replace(d_actual, base=base, detector=estado.detector)
                 informe = analizar(texto, modo, d, nivel=nivel, progreso=progreso)
-                vista = vista_informe(informe, deps.rasgos)
+                vista = vista_informe(informe, d_actual.rasgos)
             with estado.cerrojo:
                 tarea.informe, tarea.estado = vista, "hecho"
         except Exception as e:  # cualquier fallo llega a la página como mensaje, no como traza
@@ -346,10 +457,11 @@ def crear_app(
             comprobar_longitud(p.texto)
         except TextoCorto as e:
             raise _Error(str(e))
-        if nivel == "completo" and deps.claude is None:
+        d_actual = estado.deps
+        if nivel == "completo" and d_actual.claude is None:
             raise _Error(SIN_CLAVE)
         id_tarea = uuid.uuid4().hex
-        estado.tareas[id_tarea] = Tarea(total=len(trocear(p.texto, deps.ajustes.palabras_bloque)))
+        estado.tareas[id_tarea] = Tarea(total=len(trocear(p.texto, d_actual.ajustes.palabras_bloque)))
         threading.Thread(target=_trabajar, args=(id_tarea, p.texto, p.modo, nivel), daemon=True).start()
         return {"tarea": id_tarea}
 
@@ -375,7 +487,7 @@ def crear_app(
         def ejecutar() -> bytes:
             with abrir_base() as base:
                 por_capa = {capa: base.palabras((capa,)) for capa in CAPAS}
-            return generar_pdf(p.informe, por_capa, deps.rasgos)
+            return generar_pdf(p.informe, por_capa, estado.deps.rasgos)
 
         try:
             pdf = await run_in_threadpool(ejecutar)
@@ -393,7 +505,8 @@ def crear_app(
     async def humanizar(p: PeticionHumanizar):
         if p.modo != "corrector":
             raise _Error("El humanizador solo está disponible en el modo corrector.")
-        if deps.claude is None:
+        d_actual = estado.deps
+        if d_actual.claude is None:
             raise _Error(SIN_CLAVE)
         _comprobar_texto(p.texto)
         if p.inicio < 0 or p.fin <= p.inicio or p.fin > len(p.texto) or not p.texto[p.inicio:p.fin].strip():
@@ -401,14 +514,14 @@ def crear_app(
 
         def ejecutar() -> dict:
             with abrir_base() as base:
-                d = replace(deps, base=base, detector=estado.detector)
-                bloques = trocear(p.texto, deps.ajustes.palabras_bloque)
+                d = replace(d_actual, base=base, detector=estado.detector)
+                bloques = trocear(p.texto, d_actual.ajustes.palabras_bloque)
                 solapados = [b for b in bloques if b.inicio < p.fin and p.inicio < b.fin]
                 evidencias_frag = []
                 for bloque in solapados:
                     metricas = calcular_metricas(bloque.texto)
-                    coinc = buscar_rasgos(bloque.texto, deps.rasgos)
-                    evs, _ = comparar(metricas, coinc, deps.rasgos, contar_palabras(bloque.texto), base)
+                    coinc = buscar_rasgos(bloque.texto, d_actual.rasgos)
+                    evs, _ = comparar(metricas, coinc, d_actual.rasgos, contar_palabras(bloque.texto), base)
                     for e in evs:
                         e_desp = replace(
                             e,
@@ -433,31 +546,32 @@ def crear_app(
             raise _Error("Modo desconocido: elige «corrector» o «juez».")
         nivel = _nivel(p.nivel)
         _comprobar_texto(p.texto)
+        d_actual = estado.deps
         if not p.texto.strip():
-            return vista_bloque(p.texto, [], [], [], [], deps.rasgos)
+            return vista_bloque(p.texto, [], [], [], [], d_actual.rasgos)
 
         def ejecutar() -> dict:
             with abrir_base() as base:
                 metricas = calcular_metricas(p.texto)
-                coinc = buscar_rasgos(p.texto, deps.rasgos)
-                evidencias, _ = comparar(metricas, coinc, deps.rasgos, contar_palabras(p.texto), base)
+                coinc = buscar_rasgos(p.texto, d_actual.rasgos)
+                evidencias, _ = comparar(metricas, coinc, d_actual.rasgos, contar_palabras(p.texto), base)
                 predicciones = (
-                    estado.detector.predecir(metricas, coinc, deps.rasgos)
+                    estado.detector.predecir(metricas, coinc, d_actual.rasgos)
                     if estado.detector is not None
                     else []
                 )
             hallazgos = []
-            if nivel == "completo" and deps.claude is not None:
+            if nivel == "completo" and d_actual.claude is not None:
                 try:
                     lectura = leer_con_claude(
-                        p.texto, evidencias, [], p.modo, deps.rasgos, deps.claude, deps.ajustes.modelo
+                        p.texto, evidencias, [], p.modo, d_actual.rasgos, d_actual.claude, d_actual.ajustes.modelo
                     )
                     hallazgos = verificar(
-                        p.texto, lectura, {r.id for r in deps.rasgos}, evidencias, p.modo
+                        p.texto, lectura, {r.id for r in d_actual.rasgos}, evidencias, p.modo
                     ).hallazgos
                 except Exception:
                     hallazgos = []
-            return vista_bloque(p.texto, hallazgos, evidencias, predicciones, [], deps.rasgos)
+            return vista_bloque(p.texto, hallazgos, evidencias, predicciones, [], d_actual.rasgos)
 
         return await run_in_threadpool(ejecutar)
 
@@ -563,20 +677,31 @@ def crear_app(
 
 # --- Arranque con los ajustes reales -------------------------------------------------------
 
+def _claves_externas(entorno: Mapping[str, str] | None) -> dict[str, str]:
+    """Claves definidas fuera de `config.env` (en `os.environ` o `./.env`, o en el entorno explícito)."""
+    fuentes = (leer_env(Path.cwd() / ".env"), os.environ) if entorno is None else (entorno,)
+    externas: dict[str, str] = {}
+    for fuente in fuentes:
+        for clave in ("ANTHROPIC_API_KEY", "PANGRAM_API_KEY"):
+            valor = fuente.get(clave, "").strip()
+            if valor:
+                externas[clave] = valor
+    return externas
+
+
 def app_desde_entorno(entorno: Mapping[str, str] | None = None) -> FastAPI:
-    """Ajustes del .env/entorno. Sin clave de Anthropic arranca igual (solo el nivel rápido).
+    """Ajustes del entorno, .env y config.env. Sin clave de Anthropic arranca igual (nivel rápido + configuración).
     Con DETECTAME_FALSO=1, Claude, Pangram y (si no hay modelo entrenado) el detector son de demostración."""
+    ent = leer_entorno(entorno)
     try:
-        ajustes = cargar_ajustes(entorno)
+        ajustes = cargar_ajustes(ent)
         sin_clave = False
     except SinClaveAnthropic:
-        ajustes = replace(cargar_ajustes({**(entorno if entorno is not None else os.environ), "ANTHROPIC_API_KEY": "-"}),
-                          clave_anthropic="")
+        ajustes = replace(cargar_ajustes({**ent, "ANTHROPIC_API_KEY": "-"}), clave_anthropic="")
         sin_clave = True
-    entorno = entorno if entorno is not None else os.environ  # cargar_ajustes ya leyó el .env
-    rutas = Rutas.desde_entorno(entorno)
-    puerto = int(entorno.get("DETECTAME_PUERTO", "").strip() or PUERTO)
-    demo = entorno.get("DETECTAME_FALSO", "").strip() == "1"
+    rutas = Rutas.desde_entorno(ent)
+    puerto = int(ent.get("DETECTAME_PUERTO", "").strip() or PUERTO)
+    demo = ent.get("DETECTAME_FALSO", "").strip() == "1"
     detector = Detector.cargar(rutas.modelo) if rutas.modelo.exists() else None
     if demo:
         from detectame.demo import ClaudeDemo, DetectorDemo, PangramDemo
@@ -591,7 +716,7 @@ def app_desde_entorno(entorno: Mapping[str, str] | None = None) -> FastAPI:
         claude = None if sin_clave else anthropic.Anthropic(api_key=ajustes.clave_anthropic)
         pangram = PangramText(api_key=ajustes.clave_pangram) if ajustes.clave_pangram else None
     deps = Dependencias(pangram=pangram, claude=claude, ajustes=ajustes, base=None, rasgos=cargar_rasgos(), detector=detector)
-    return crear_app(deps, rutas, demo=demo, puerto=puerto)
+    return crear_app(deps, rutas, demo=demo, puerto=puerto, claves_externas=_claves_externas(entorno))
 
 
 _app: FastAPI | None = None
@@ -610,4 +735,5 @@ def __getattr__(nombre: str):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app_desde_entorno(), host=HOST, port=int(os.environ.get("DETECTAME_PUERTO", "").strip() or PUERTO))
+    puerto = int(leer_entorno().get("DETECTAME_PUERTO", "").strip() or PUERTO)
+    uvicorn.run(app_desde_entorno(), host=HOST, port=puerto)

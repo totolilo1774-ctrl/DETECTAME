@@ -14,6 +14,7 @@ from detectame.analisis import Informe
 from detectame.formato import num, pct
 from detectame.metricas import Rasgo, cargar_rasgos
 from detectame.referencia import CAPAS, CAPAS_ORIGINALES
+from detectame.rutas import ruta_paquete
 from detectame.textos import contar_palabras
 from detectame.veredicto import AVISO_RESPALDO, SIN_VEREDICTO
 from detectame.vista import (
@@ -27,7 +28,7 @@ from detectame.vista import (
     vista_informe,
 )
 
-CARPETA_FUENTES = Path(__file__).parent / "fuentes"
+CARPETA_FUENTES = ruta_paquete("fuentes")
 FAMILIA = "DejaVu"
 
 NOMBRES_CAPA = {

@@ -72,15 +72,17 @@ const informe = () => S.informes[S.vista];
 
 // --- Pestañas ----------------------------------------------------------------------------
 
-function mostrarVista(vista) {
+function mostrarVista(vista, recordar = true) {
   capturarEdicion();
   S.vista = vista;
   for (const b of document.querySelectorAll(".pestanas button")) b.setAttribute("aria-selected", String(b.dataset.vista === vista));
-  const alimentar = vista === "alimentar";
-  $("#vista-analisis").hidden = alimentar;
-  $("#vista-alimentar").hidden = !alimentar;
-  guardar("detectame.vista", vista);
-  if (alimentar) cargarLibros();
+  const esAnalisis = vista === "corrector" || vista === "juez";
+  $("#vista-analisis").hidden = !esAnalisis;
+  $("#vista-alimentar").hidden = vista !== "alimentar";
+  $("#vista-configuracion").hidden = vista !== "configuracion";
+  if (recordar) guardar("detectame.vista", vista);
+  if (vista === "alimentar") cargarLibros();
+  else if (vista === "configuracion") cargarConfiguracion();
   else pintarAnalisis();
 }
 
@@ -1117,6 +1119,133 @@ async function entrenarDetector() {
   cargarLibros();
 }
 
+// --- Configuración y cierre --------------------------------------------------------------
+
+function actualizarEstadoClaude() {
+  const completo = document.querySelector('input[name="nivel"][value="completo"]');
+  const rapido = document.querySelector('input[name="nivel"][value="rapido"]');
+  const disponible = Boolean(S.servidor.claude);
+  completo.disabled = !disponible;
+  if (!disponible && completo.checked) rapido.checked = true;
+  $("#opcion-completo").classList.toggle("tenue", !disponible);
+  $("#sin-clave").hidden = disponible;
+}
+
+function pintarEstadoClaves(cfg) {
+  const pares = [
+    ["anthropic", Boolean(cfg && cfg.anthropic)],
+    ["pangram", Boolean(cfg && cfg.pangram)],
+  ];
+  for (const [nombre, activa] of pares) {
+    const estado = $(`#estado-${nombre}`);
+    estado.textContent = activa ? "Configurada" : "Sin configurar";
+    estado.classList.toggle("configurada", activa);
+    estado.classList.toggle("sin-configurar", !activa);
+    $(`#quitar-${nombre}`).hidden = !activa;
+  }
+}
+
+function pintarAvisoClavesExternas() {
+  const aviso = $("#aviso-claves-externas");
+  const ext = (S.servidor && S.servidor.claves_externas) || {};
+  const cuales = [];
+  if (ext.anthropic) cuales.push("Anthropic");
+  if (ext.pangram) cuales.push("Pangram");
+  if (!cuales.length) {
+    aviso.hidden = true;
+    aviso.textContent = "";
+    return;
+  }
+  const sujeto = cuales.length === 2
+    ? "Las claves de Anthropic y Pangram vienen"
+    : `La clave de ${cuales[0]} viene`;
+  aviso.textContent = `${sujeto} de un archivo .env o del entorno del sistema. Cambiarla o quitarla aquí no modifica ese archivo al reiniciar.`;
+  aviso.hidden = false;
+}
+
+async function refrescarEstadoServidor() {
+  try { S.servidor = await api("/api/estado"); } catch (_) { /* se queda como está */ }
+  $("#aviso-demo").hidden = !S.servidor.demo;
+  actualizarEstadoClaude();
+  pintarAvisoClavesExternas();
+}
+
+async function cargarConfiguracion() {
+  const mensaje = $("#mensaje-claves");
+  pintarAvisoClavesExternas();
+  try {
+    const cfg = await api("/api/configuracion");
+    pintarEstadoClaves(cfg);
+  } catch (e) {
+    mensaje.className = "mensaje-claves error";
+    mensaje.textContent = e.message;
+  }
+}
+
+async function guardarClavesFormulario(e) {
+  e.preventDefault();
+  const entradaAnthropic = $("#clave-anthropic");
+  const entradaPangram = $("#clave-pangram");
+  const mensaje = $("#mensaje-claves");
+  const cuerpo = {};
+  if (entradaAnthropic.value.trim()) cuerpo.anthropic = entradaAnthropic.value.trim();
+  if (entradaPangram.value.trim()) cuerpo.pangram = entradaPangram.value.trim();
+  if (!Object.keys(cuerpo).length) {
+    mensaje.className = "mensaje-claves tenue";
+    mensaje.textContent = "Pega alguna clave antes de pulsar «Guardar claves».";
+    return;
+  }
+  const boton = $("#boton-guardar-claves");
+  boton.disabled = true;
+  mensaje.className = "mensaje-claves tenue";
+  mensaje.textContent = "Guardando…";
+  try {
+    const cfg = await api("/api/configuracion", json(cuerpo));
+    entradaAnthropic.value = "";
+    entradaPangram.value = "";
+    pintarEstadoClaves(cfg);
+    await refrescarEstadoServidor();
+    mensaje.className = "mensaje-claves estado-ok";
+    mensaje.textContent = "Claves guardadas en este ordenador.";
+  } catch (err) {
+    mensaje.className = "mensaje-claves error";
+    mensaje.textContent = err.message;
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+async function quitarClave(cual) {
+  const nombre = cual === "anthropic" ? "Anthropic" : "Pangram";
+  if (!window.confirm(`¿Quitar la clave de ${nombre}?`)) return;
+  const mensaje = $("#mensaje-claves");
+  const boton = $(`#quitar-${cual}`);
+  boton.disabled = true;
+  try {
+    const cfg = await api("/api/configuracion", json({ [cual]: "" }));
+    pintarEstadoClaves(cfg);
+    await refrescarEstadoServidor();
+    mensaje.className = "mensaje-claves tenue";
+    mensaje.textContent = `Clave de ${nombre} quitada.`;
+  } catch (err) {
+    mensaje.className = "mensaje-claves error";
+    mensaje.textContent = err.message;
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+async function salirAplicacion() {
+  if (!window.confirm("¿Cerrar Detectame?")) return;
+  for (const modo of ["corrector", "juez"]) clearInterval(S.sondeos[modo]);
+  try { await api("/api/salir", { method: "POST" }); } catch (_) { /* el servidor puede haberse apagado ya */ }
+  $("#vista-analisis").hidden = true;
+  $("#vista-alimentar").hidden = true;
+  $("#vista-configuracion").hidden = true;
+  $("#vista-cerrado").hidden = false;
+  for (const b of document.querySelectorAll(".cabecera button")) b.disabled = true;
+}
+
 // --- Arranque ----------------------------------------------------------------------------
 
 function enlazar() {
@@ -1129,6 +1258,10 @@ function enlazar() {
     botones[j].focus();
     mostrarVista(botones[j].dataset.vista);
   });
+  $("#boton-salir").addEventListener("click", salirAplicacion);
+  $("#form-claves").addEventListener("submit", guardarClavesFormulario);
+  $("#quitar-anthropic").addEventListener("click", () => quitarClave("anthropic"));
+  $("#quitar-pangram").addEventListener("click", () => quitarClave("pangram"));
   $("#texto-entrada").addEventListener("input", pedirPresupuesto);
   for (const r of document.querySelectorAll('input[name="nivel"]')) r.addEventListener("change", pedirPresupuesto);
   $("#archivo-entrada").addEventListener("change", (e) => { if (e.target.files[0]) subirArchivo(e.target.files[0]); e.target.value = ""; });
@@ -1155,6 +1288,7 @@ function enlazar() {
   });
   texto.addEventListener("input", () => { S.sucio = true; $("#editado").hidden = false; });
   document.addEventListener("keydown", (e) => {
+    if (S.vista !== "corrector" && S.vista !== "juez") return;
     if (e.target.closest && e.target.closest("textarea, input, select, [contenteditable='true']")) return;
     if (e.key === "j") mover(1);
     if (e.key === "k") mover(-1);
@@ -1188,20 +1322,17 @@ function enlazar() {
 async function arrancar() {
   enlazar();
   rellenarCapas();
-  try { S.servidor = await api("/api/estado"); } catch (_) { /* se queda con los valores por defecto */ }
-  $("#aviso-demo").hidden = !S.servidor.demo;
-  if (!S.servidor.claude) {
-    const completo = document.querySelector('input[name="nivel"][value="completo"]');
-    completo.disabled = true;
-    $("#opcion-completo").classList.add("tenue");
-    $("#sin-clave").hidden = false;
-  }
+  await refrescarEstadoServidor();
   for (const modo of ["corrector", "juez"]) {
     const id = leer(clave_tarea(modo));
     if (id) { S.tareas[modo] = id; sondear(modo); }
   }
   const vista = leer("detectame.vista");
-  mostrarVista(["corrector", "juez", "alimentar"].includes(vista) ? vista : "corrector");
+  if (!S.servidor.demo && !S.servidor.claude && !vista) {
+    mostrarVista("configuracion", false);
+  } else {
+    mostrarVista(["corrector", "juez", "alimentar", "configuracion"].includes(vista) ? vista : "corrector");
+  }
 }
 
 arrancar();

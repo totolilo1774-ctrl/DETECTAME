@@ -376,12 +376,91 @@ def test_app_demo(tmp_path):
 
 
 def test_rutas_por_defecto(tmp_path, monkeypatch):
+    from detectame.rutas import carpeta_datos, ruta_biblioteca
+
     monkeypatch.chdir(tmp_path)
     r = Rutas.desde_entorno({})
-    assert (r.datos, r.biblioteca) == (tmp_path / "datos", tmp_path / "biblioteca")
+    assert (r.datos, r.biblioteca) == (carpeta_datos({}), ruta_biblioteca({}))
     r = Rutas.desde_entorno({"DETECTAME_DATOS": str(tmp_path / "x")})
     assert (r.datos, r.biblioteca) == (tmp_path / "x", tmp_path / "x" / "biblioteca")
     assert r.base == tmp_path / "x" / "referencia.sqlite" and r.modelo == tmp_path / "x" / "modelo.joblib"
+    assert r.config == tmp_path / "x" / "config.env"
+
+
+def test_salud(cliente):
+    r = cliente.get("/api/salud")
+    assert r.status_code == 200 and r.json() == {"ok": True}
+
+
+def test_api_configuracion_no_devuelve_claves(cliente):
+    r_post = cliente.post("/api/configuracion", json={"anthropic": "secreta"})
+    assert r_post.status_code == 200 and r_post.json() == {"anthropic": True, "pangram": False}
+    assert "secreta" not in r_post.text
+    r = cliente.get("/api/configuracion").json()
+    assert r == {"anthropic": True, "pangram": False} and "secreta" not in str(r)
+
+
+def test_api_configuracion_guarda_y_borra_sin_reiniciar(rutas):
+    cliente = TestClient(app_prueba(deps(claude=None, pangram=None), rutas))
+    assert cliente.get("/api/configuracion").json() == {"anthropic": False, "pangram": False}
+    assert cliente.get("/api/estado").json()["claude"] is False
+
+    r = cliente.post("/api/configuracion", json={"anthropic": "sk-prueba", "pangram": "pg-prueba"})
+    assert r.status_code == 200 and r.json() == {"anthropic": True, "pangram": True}
+    assert "sk-prueba" not in r.text and "pg-prueba" not in r.text
+    assert cliente.get("/api/estado").json()["claude"] is True
+    assert cliente.get("/api/estado").json()["pangram"] is True
+    assert rutas.config.exists()
+
+    # Borrar solo Anthropic mantiene Pangram y bloquea análisis completo sin reiniciar
+    r_borra = cliente.post("/api/configuracion", json={"anthropic": ""})
+    assert r_borra.status_code == 200 and r_borra.json() == {"anthropic": False, "pangram": True}
+    assert cliente.get("/api/estado").json()["claude"] is False
+    assert cliente.get("/api/estado").json()["pangram"] is True
+    assert analizar(cliente).status_code == 422
+
+    # Borrar Pangram
+    r_borra2 = cliente.post("/api/configuracion", json={"pangram": "  "})
+    assert r_borra2.status_code == 200 and r_borra2.json() == {"anthropic": False, "pangram": False}
+    assert cliente.get("/api/estado").json()["pangram"] is False
+
+
+def test_salir_apaga(cliente, monkeypatch):
+    llamado = []
+    monkeypatch.setattr("detectame.web._apagar", lambda: llamado.append(1))
+    r = cliente.post("/api/salir")
+    assert r.status_code == 202 and r.json() == {"estado": "apagando"} and llamado
+
+
+def test_app_sin_clave_conserva_otros_valores_de_config_env(tmp_path, monkeypatch):
+    from detectame.config import guardar_claves
+
+    datos = tmp_path / "datos"
+    guardar_claves(None, "pg-guardada", ruta=datos / "config.env")
+    monkeypatch.setenv("DETECTAME_DATOS", str(datos))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("PANGRAM_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)
+    app = web.app_desde_entorno()
+    cliente = TestClient(base_url=LOCAL, app=app)
+    assert cliente.get("/api/estado").json()["claude"] is False
+    assert cliente.get("/api/estado").json()["pangram"] is True
+    assert cliente.get("/api/configuracion").json() == {"anthropic": False, "pangram": True}
+
+
+def test_estado_avisa_de_claves_externas_sin_romper_configuracion(tmp_path, monkeypatch):
+    datos = tmp_path / "datos"
+    monkeypatch.setenv("DETECTAME_DATOS", str(datos))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-entorno")
+    monkeypatch.delenv("PANGRAM_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    cliente = TestClient(base_url=LOCAL, app=web.app_desde_entorno())
+    estado = cliente.get("/api/estado").json()
+    assert estado["claude"] is True
+    assert estado["claves_externas"] == {"anthropic": True, "pangram": False}
+    assert "sk-entorno" not in str(estado)
+    assert cliente.get("/api/configuracion").json() == {"anthropic": True, "pangram": False}
 
 
 # --- Seguridad: solo la página local -----------------------------------------------------

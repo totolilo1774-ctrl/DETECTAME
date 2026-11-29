@@ -1,0 +1,143 @@
+name: Instalador de Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Número de versión (por ejemplo 1.0.0; vacío usa 0.0.0-dev)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  construir-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependencias y PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Ejecutar tests
+        shell: pwsh
+        run: pytest -q
+
+      - name: Calcular versión
+        id: ver
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref }}"
+          if ($ref.StartsWith("refs/tags/v")) {
+            $version = $ref.Substring("refs/tags/v".Length)
+          } elseif ("${{ inputs.version }}".Trim() -ne "") {
+            $version = "${{ inputs.version }}".Trim().TrimStart("v")
+          } else {
+            $version = "0.0.0-dev"
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Versión del instalador: $version"
+
+      - name: Empaquetar con PyInstaller
+        shell: pwsh
+        run: pyinstaller --noconfirm empaquetado\detectame.spec
+
+      - name: Prueba de humo del ejecutable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $puerto = 8765
+          $tempDatos = Join-Path $env:RUNNER_TEMP ("detectame-humo-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $tempDatos | Out-Null
+
+          $env:DETECTAME_DATOS = $tempDatos
+          $env:DETECTAME_SIN_NAVEGADOR = "1"
+          $env:DETECTAME_PUERTO = "$puerto"
+
+          $proc = Start-Process -FilePath "dist\Detectame\Detectame.exe" -PassThru
+          try {
+            $listo = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              if ($proc.HasExited) {
+                throw "Detectame.exe se cerró antes de responder (código $($proc.ExitCode))."
+              }
+              try {
+                $salud = Invoke-RestMethod -Uri "http://127.0.0.1:$puerto/api/salud" -TimeoutSec 2
+                if ($salud.ok -eq $true) {
+                  $listo = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $listo) {
+              throw "Detectame.exe no respondió en /api/salud tras 30 segundos."
+            }
+
+            $resp = Invoke-WebRequest -Method Post `
+              -Uri "http://127.0.0.1:$puerto/api/salir" `
+              -Headers @{ Origin = "http://127.0.0.1:$puerto" } `
+              -TimeoutSec 5
+            if ($resp.StatusCode -ne 202) {
+              throw "Se esperaba HTTP 202 en /api/salir y se recibió $($resp.StatusCode)."
+            }
+
+            if (-not $proc.WaitForExit(10000)) {
+              throw "Detectame.exe no terminó en menos de 10 segundos tras /api/salir."
+            }
+            if ($proc.ExitCode -ne 0) {
+              throw "Detectame.exe terminó con código de error $($proc.ExitCode)."
+            }
+            Write-Host "Prueba de humo superada: arranque, /api/salud y cierre limpio con /api/salir."
+          } finally {
+            if (-not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -Path $tempDatos -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Compilar instalador con Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if ($null -eq $iscc) {
+            $rutaIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $rutaIscc)) {
+              throw "No se encontró Inno Setup (ISCC.exe) en el runner."
+            }
+            & $rutaIscc "/DVersion=$env:VERSION" empaquetado\instalador.iss
+          } else {
+            iscc "/DVersion=$env:VERSION" empaquetado\instalador.iss
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC falló con código $LASTEXITCODE."
+          }
+
+      - name: Subir instalador como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: Detectame-Instalador-Windows
+          path: dist/instalador/Detectame-Instalador-*.exe
+          if-no-files-found: error
+
+      - name: Adjuntar instalador a la release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/instalador/Detectame-Instalador-*.exe
