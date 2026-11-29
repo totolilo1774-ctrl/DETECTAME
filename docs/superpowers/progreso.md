@@ -114,3 +114,4 @@ Task 13: fix round 1/5 (6 addressed; commit eee639e); suite 425
 Task 13: minor (deferred): «2 (2 sin confirmar)» → «2, sin confirmar» when all unconfirmed; page h4/chapter lists use full titles; new test duplicates vista logic
 Task 13: complete (commits 6241991..eee639e, review clean after 1 fix round)
 Ruling (Task 17): dictionary from PyPI package pyspellchecker (Spanish list) instead of committing a Hunspell file — network to LibreOffice hosts likely blocked; PyPI allowed — cost if wrong: smaller word list → more false «trampa» rejections; mitigated by allowing words present in the original and in the author's base
+Ruling: accept wordfreq==3.1.1 over pyspellchecker (22 % of real novel words missing in pyspellchecker) — cost: 56 MB in installer; accent slips like «habia» accepted → reviewer to judge
