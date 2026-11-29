@@ -40,6 +40,9 @@ AVISO_METRICAS_ANTIGUAS = (
     "y después vuelve a entrenar el detector, o las comparaciones no serán fiables."
 )
 
+# Lo que se guarda cuando el autor deja la ficha sin autor. En la capa de control no cuenta como una IA.
+AUTOR_DESCONOCIDO = "Autor desconocido"
+
 # La columna `anio` es NOT NULL en las bases ya creadas: el año desconocido se guarda como 0.
 ANIO_DESCONOCIDO = 0
 
@@ -353,8 +356,25 @@ class BaseReferencia:
     # --- entrenamiento -------------------------------------------------------
 
     def fuentes_control(self) -> set[str]:
+        """Las IA distintas de la capa de control, según el campo «autor» (sin distinguir mayúsculas).
+        «Autor desconocido» no cuenta: no dice qué IA escribió el texto."""
         filas = self._con.execute("SELECT DISTINCT autor FROM libros WHERE capa = ?", (CAPA_CONTROL,))
-        return {f[0] for f in filas}
+        return {f[0].strip().casefold() for f in filas if f[0].strip() and f[0].strip() != AUTOR_DESCONOCIDO}
+
+    def cambiar_ficha(self, libro_id: int, autor: str, titulo: str, anio: int | None) -> Libro:
+        """Corrige autor, título y año de un libro ya alimentado (sus cifras no cambian)."""
+        libro = next((lb for lb in self.libros() if lb.id == libro_id), None)
+        if libro is None:
+            raise LibroRechazado("Ese libro ya no está en la base.")
+        if libro.capa in ("clasicos", "moderna", "traducida") and anio is not None and anio >= ANIO_CORTE:
+            raise LibroRechazado(f"En esta capa el libro tiene que ser anterior a {ANIO_CORTE}.")
+        with self._con:
+            self._con.execute(
+                "UPDATE libros SET autor = ?, titulo = ?, anio = ? WHERE id = ?",
+                (autor, titulo, ANIO_DESCONOCIDO if anio is None else anio, libro_id),
+            )
+        self._cache.clear()
+        return next(lb for lb in self.libros() if lb.id == libro_id)
 
     def filas_entrenamiento(self) -> tuple[list[dict[str, float]], list[int], list[int], list[str]]:
         """Una fila por grupo de párrafos: métricas + frecuencia por 1.000 palabras de cada rasgo."""

@@ -207,7 +207,7 @@ def test_filas_comparten_claves(base, libro_con_rasgos):
 def test_control_etiqueta_uno_y_fuentes(base, libro_txt, otro_txt):
     base.alimentar(libro_txt, "ChatGPT", "c1", 2025, "ia_control")
     base.alimentar(otro_txt, "Gemini", "c2", 2025, "ia_control")
-    assert base.fuentes_control() == {"ChatGPT", "Gemini"}
+    assert base.fuentes_control() == {"chatgpt", "gemini"}
     assert set(base.filas_entrenamiento()[1]) == {1}
 
 
@@ -390,3 +390,23 @@ def test_recalcular_avisa_del_progreso(base, libro_txt, libro_con_rasgos):
     pasos = []
     assert base.recalcular(lambda n, total, titulo: pasos.append((n, total, titulo))) == []
     assert pasos == [(1, 2, "Uno"), (2, 2, "Dos")]
+
+
+def test_fuentes_control_ignora_autor_desconocido_y_mayusculas(base, tmp_path):
+    from detectame.referencia import AUTOR_DESCONOCIDO
+
+    for i, autor in enumerate([AUTOR_DESCONOCIDO, AUTOR_DESCONOCIDO, "ChatGPT", "chatgpt ", "Gemini"]):
+        ruta = tmp_path / f"ia{i}.txt"
+        ruta.write_text(f"Texto de prueba número {i}. " * 60, encoding="utf-8")
+        base.alimentar(ruta, autor, f"T{i}", 2025, "ia_control")
+    assert base.fuentes_control() == {"chatgpt", "gemini"}
+
+
+def test_cambiar_ficha(base, libro_txt):
+    lb = base.alimentar(libro_txt, "Autor desconocido", "x", None, "moderna")
+    nuevo = base.cambiar_ficha(lb.id, "Galdós", "Miau", 1888)
+    assert (nuevo.autor, nuevo.titulo, nuevo.anio, nuevo.palabras) == ("Galdós", "Miau", 1888, lb.palabras)
+    with pytest.raises(LibroRechazado, match="anterior a 2022"):
+        base.cambiar_ficha(lb.id, "Galdós", "Miau", 2023)
+    with pytest.raises(LibroRechazado, match="ya no está"):
+        base.cambiar_ficha(999, "a", "b", None)

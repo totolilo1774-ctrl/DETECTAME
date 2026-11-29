@@ -38,7 +38,7 @@ from detectame.humanizador import proponer as proponer_alternativas
 from detectame.informe_pdf import MAX_MARCAS_PDF, TITULO_BASE_ACTUAL, generar_pdf, validar_informe_dict
 from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.referencia import (
-    CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
+    AUTOR_DESCONOCIDO, CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
 )
 from detectame.rutas import carpeta_datos, ruta_biblioteca, ruta_paquete
 from detectame.textos import Tramo, contar_palabras, leer_archivo, trocear
@@ -184,6 +184,12 @@ class PeticionReanalizarBloque(BaseModel):
     nivel: str = "rapido"
 
 
+class PeticionFicha(BaseModel):
+    autor: str = ""
+    titulo: str = ""
+    anio: str = ""
+
+
 class PeticionInformePDF(BaseModel):
     informe: dict[str, Any]
 
@@ -219,9 +225,6 @@ def _medicion(m: Medicion | None) -> dict | None:
     if m is None:
         return None
     return {**asdict(m), "resumen": m.resumen(), "palabras_base_texto": num(m.palabras_base), "fecha_texto": fecha_texto(m.fecha)}
-
-
-AUTOR_DESCONOCIDO = "Autor desconocido"
 
 
 def _libro(lb: Libro) -> dict:
@@ -653,6 +656,18 @@ def crear_app(
         except Exception:
             ruta.unlink(missing_ok=True)
             raise _Error("No he podido leer ese archivo: puede que esté dañado.")
+        return _libro(libro)
+
+    @app.patch("/api/libros/{libro_id}")
+    def cambiar_ficha(libro_id: int, p: PeticionFicha):
+        autor = p.autor.strip() or AUTOR_DESCONOCIDO
+        titulo = p.titulo.strip() or "Sin título"
+        cifras = re.search(r"(?<![0-9])[0-9]{4}(?![0-9])", p.anio or "")
+        with abrir_base() as base:
+            try:
+                libro = base.cambiar_ficha(libro_id, autor, titulo, int(cifras.group()) if cifras else None)
+            except LibroRechazado as e:
+                raise _Error(str(e))
         return _libro(libro)
 
     @app.delete("/api/libros/{libro_id}", status_code=204)

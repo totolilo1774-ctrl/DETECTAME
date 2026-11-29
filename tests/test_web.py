@@ -798,3 +798,12 @@ def test_recalcular_dos_a_la_vez_se_rechaza(cliente, monkeypatch):
     monkeypatch.setattr(BaseReferencia, "recalcular", lambda self, progreso=None: respuestas.append(cliente.post("/api/recalcular")) or [])
     assert cliente.post("/api/recalcular").status_code == 200
     assert respuestas[0].status_code == 409 and "Ya se está recalculando" in respuestas[0].json()["error"]
+
+
+def test_editar_ficha_de_un_libro(cliente, txt_ejemplo):
+    lb = alimentar(cliente, txt_ejemplo, autor="", titulo="", anio="", capa="ia_control").json()
+    assert lb["autor"] == "Autor desconocido"
+    r = cliente.patch(f"/api/libros/{lb['id']}", json={"autor": " ChatGPT ", "titulo": "Relatos", "anio": "2025"})
+    assert r.status_code == 200 and (r.json()["autor"], r.json()["titulo"], r.json()["anio"]) == ("ChatGPT", "Relatos", 2025)
+    assert cliente.get("/api/libros").json()["libros"][0]["autor"] == "ChatGPT"
+    assert cliente.patch("/api/libros/999", json={"autor": "x"}).status_code == 422

@@ -102,7 +102,11 @@ def puede_entrenar(base: BaseReferencia) -> tuple[bool, str]:
         return False, f"Faltan {num(PALABRAS_CONTROL_MIN - control)} palabras de IA de control."
     fuentes = len(base.fuentes_control())
     if fuentes < FUENTES_CONTROL_MIN:
-        return False, f"Hacen falta textos de al menos {FUENTES_CONTROL_MIN} IA distintas; hay {fuentes}."
+        return False, (
+            f"Hacen falta textos de al menos {FUENTES_CONTROL_MIN} IA distintas; hay {fuentes}. "
+            "La IA se toma del campo «Autor»: pulsa «Editar» en la lista y pon qué IA escribió cada texto "
+            "(ChatGPT, Gemini, Claude…)."
+        )
     libros = base.libros()
     n_ia = sum(1 for lb in libros if lb.capa == CAPA_CONTROL)
     n_humanos = sum(1 for lb in libros if lb.capa in CAPAS_HUMANAS)

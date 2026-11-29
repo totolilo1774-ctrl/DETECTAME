@@ -853,6 +853,7 @@ function explicarCapa() {
   for (const f of L.filas) {
     const opcion = f.capa.querySelector('option[value=""]');
     if (opcion) opcion.textContent = `Lote (${nombreCapa($("#capa-lote").value)})`;
+    if (f.pistaAutor) f.pistaAutor();
   }
 }
 
@@ -916,9 +917,17 @@ function crearFila(p, { archivo, nombre }) {
   const id = `fila-${Math.random().toString(36).slice(2, 9)}`;
   f.incluir = el("input", { type: "checkbox", checked: true, "aria-label": `Incluir ${nombre}` });
   f.autor = el("input", { type: "text", value: p.autor || "", "aria-label": "Autor" });
+  // En la capa de IA el «autor» dice qué IA lo escribió: el programa necesita tres distintas para entrenar.
+  f.pistaAutor = () => {
+    const ia = (f.capa.value || $("#capa-lote").value) === "ia_control";
+    f.autor.placeholder = ia ? "Qué IA lo escribió: ChatGPT, Gemini…" : "";
+    f.autor.setAttribute("aria-label", ia ? "IA que lo escribió" : "Autor");
+  };
   f.titulo = el("input", { type: "text", value: p.titulo || "", "aria-label": "Título" });
   f.anio = el("input", { type: "number", value: p.anio ?? "", min: "1000", max: "2100", "aria-label": "Año" });
   f.capa = el("select", { "aria-label": "Capa" }, el("option", { value: "" }, "Lote"), CAPAS.map(([v, n]) => el("option", { value: v }, n)));
+  f.capa.addEventListener("change", () => f.pistaAutor());
+  f.pistaAutor();
   f.estado = el("td", { id }, p.aviso ? el("span", { class: "aviso-fila" }, p.aviso) : null);
   f.tr = el("tr", { class: p.aviso ? "con-aviso" : null },
     el("td", {}, f.incluir), el("td", { class: "archivo" }, nombre), el("td", {}, f.autor), el("td", {}, f.titulo),
@@ -983,10 +992,7 @@ function descartarLote() {
 async function cargarLibros() {
   let d;
   try { d = await api("/api/libros"); } catch (e) { $("#motivo-entrenar").textContent = e.message; return; }
-  vaciar($("#tabla-libros tbody"), d.libros.map((lb) => el("tr", {},
-    el("td", {}, lb.titulo), el("td", {}, lb.autor), el("td", {}, lb.anio_texto), el("td", {}, lb.capa_texto),
-    el("td", { class: "num" }, lb.palabras_texto),
-    el("td", {}, el("button", { type: "button", class: "boton secundario pequeno", onclick: () => quitarLibro(lb) }, "Quitar")))));
+  vaciar($("#tabla-libros tbody"), d.libros.map(filaLibro));
   $("#sin-libros").hidden = d.libros.length > 0;
   vaciar($("#palabras-capa"),
     CAPAS.flatMap(([id, nombre]) => [el("dt", {}, nombre), el("dd", {}, d.palabras_por_capa_texto[id])]),
@@ -1009,6 +1015,42 @@ function pintarMedicion(m) {
     el("dt", {}, "De tus libros tomados por IA"), el("dd", {}, r.falsos_positivos_propios),
     el("dt", {}, "Aciertos sobre IA"), el("dd", {}, r.aciertos_ia)),
     el("p", { class: "tenue" }, `Entrenado el ${m.fecha_texto}, con ${m.palabras_base_texto} palabras.`));
+}
+
+function filaLibro(lb) {
+  const tr = el("tr", {},
+    el("td", {}, lb.titulo), el("td", {}, lb.autor), el("td", {}, lb.anio_texto), el("td", {}, lb.capa_texto),
+    el("td", { class: "num" }, lb.palabras_texto),
+    el("td", { class: "acciones" },
+      el("button", { type: "button", class: "boton secundario pequeno", onclick: () => editarLibro(lb, tr) }, "Editar"),
+      " ",
+      el("button", { type: "button", class: "boton secundario pequeno", onclick: () => quitarLibro(lb) }, "Quitar")));
+  return tr;
+}
+
+/** Corrige autor, título y año de un libro de la lista. En la capa de IA, el «autor» es la IA que lo escribió. */
+function editarLibro(lb, tr) {
+  const ia = lb.capa === "ia_control";
+  const titulo = el("input", { type: "text", value: lb.titulo, "aria-label": "Título" });
+  const autor = el("input", {
+    type: "text", value: lb.autor === "Autor desconocido" ? "" : lb.autor,
+    placeholder: ia ? "Qué IA lo escribió: ChatGPT, Gemini…" : "Autor", "aria-label": ia ? "IA que lo escribió" : "Autor",
+  });
+  const anio = el("input", { type: "text", inputmode: "numeric", value: lb.anio ?? "", "aria-label": "Año", size: "6" });
+  const error = el("span", { class: "estado-error" });
+  const guardar = async () => {
+    try {
+      await api(`/api/libros/${lb.id}`, { ...json({ autor: autor.value, titulo: titulo.value, anio: anio.value }), method: "PATCH" });
+      cargarLibros();
+    } catch (e) { error.textContent = e.message; }
+  };
+  vaciar(tr,
+    el("td", {}, titulo), el("td", {}, autor), el("td", {}, anio), el("td", {}, lb.capa_texto),
+    el("td", { class: "num" }, lb.palabras_texto),
+    el("td", { class: "acciones" },
+      el("button", { type: "button", class: "boton pequeno", onclick: guardar }, "Guardar"), " ",
+      el("button", { type: "button", class: "boton secundario pequeno", onclick: () => cargarLibros() }, "Cancelar"), error));
+  (ia ? autor : titulo).focus();
 }
 
 async function quitarLibro(lb) {

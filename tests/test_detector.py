@@ -145,7 +145,7 @@ def test_motivo_de_control_con_formato_espanol(base):
 def test_exige_tres_fuentes(base_grande_dos_fuentes):
     ok, motivo = puede_entrenar(base_grande_dos_fuentes)
     assert not ok and "3 IA distintas" in motivo
-    assert motivo == "Hacen falta textos de al menos 3 IA distintas; hay 2."
+    assert motivo.startswith("Hacen falta textos de al menos 3 IA distintas; hay 2. ") and "«Editar»" in motivo
 
 
 def test_exige_dos_libros_por_clase(base):
