@@ -234,8 +234,19 @@ function pintarResultado() {
   pintarPruebas(inf, juez);
   pintarSueltas(inf);
   if (S.seleccion) seleccionar(S.seleccion.tipo, S.seleccion.id, false);
-  else vaciar($("#fragmento-cuerpo"), el("p", { class: "tenue" }, "Pulsa un subrayado o un porcentaje del margen para ver por qué."));
+  else vaciar($("#fragmento-cuerpo"), el("p", { class: "tenue" }, textoSinSeleccion(inf)));
   actualizarNavegacion();
+}
+
+/** Qué decir en el panel del fragmento cuando no hay nada elegido. */
+function textoSinSeleccion(inf) {
+  if (S.sospechosos.length) return "Pulsa un subrayado o un porcentaje del margen para ver por qué.";
+  const basePequena = inf.avisos.some((a) => a.startsWith("Base de referencia pequeña"));
+  if (basePequena) {
+    return "No hay ningún fragmento señalado, pero eso aún no significa nada: con la base de referencia casi vacía no hay con qué comparar. "
+      + "Alimenta la base en «Alimentar» o lanza el análisis completo.";
+  }
+  return "No hay ningún fragmento señalado en este texto.";
 }
 
 function pintarResumen(inf) {
@@ -265,7 +276,7 @@ function pintarVeredicto(inf) {
   } else {
     partes.push(el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
   }
-  partes.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
+  if (v.fuente_texto) partes.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
   if (v.sin_veredicto_texto) partes.push(el("p", {}, v.sin_veredicto_texto));
   if (v.segunda_opinion_texto) partes.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
   if (v.discrepancia) partes.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));

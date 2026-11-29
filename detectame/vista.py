@@ -15,7 +15,7 @@ from detectame.textos import Tramo
 from detectame.veredicto import AVISO_RESPALDO, SIN_VEREDICTO
 
 UMBRAL_SOPORTE = 0.5
-FUENTES = {"propio": "detector propio", "pangram": "Pangram", "respaldo": "respaldo"}
+FUENTES = {"propio": "detector propio", "pangram": "Pangram", "respaldo": "lectura de Claude"}
 SIN_VEREDICTO_TEXTO = (
     "El análisis rápido no da porcentaje sin el detector propio. "
     "Entrénalo en «Alimentar» o lanza el análisis completo."
@@ -58,7 +58,8 @@ def _veredicto(v: dict) -> dict:
     fuente = str(v.get("fuente") or "respaldo")
     v["fuente"] = fuente
     v["porcentaje_texto"] = _porcentaje(v.get("porcentaje_ia"))
-    v["fuente_texto"] = FUENTES.get(fuente, fuente)
+    # Sin veredicto no hay fuente que nombrar: «respaldo» es un nombre interno del programa.
+    v["fuente_texto"] = None if v.get("categoria") == SIN_VEREDICTO else FUENTES.get(fuente, fuente)
     v["segunda_opinion_texto"] = None
     if v.get("segunda_opinion") is not None:
         texto = f"Pangram: {pct(100 * v['segunda_opinion'])} de IA"
@@ -93,7 +94,7 @@ def _resumen_libro(inf: Informe, v: dict) -> dict:
             mejores[e.clave] = (cociente, e.texto)
     rasgos = sorted(mejores.values(), key=lambda par: -par[0])[:TOP_RESUMEN]
     return {
-        "veredicto_texto": " · ".join(cabeza + [v["fuente_texto"]]),
+        "veredicto_texto": " · ".join([*cabeza, v["fuente_texto"]] if v["fuente_texto"] else cabeza),
         "capitulos_sospechosos": [
             {"indice": i, "titulo": c.titulo, "porcentaje_texto": pct(100 * c.porcentaje_ia)} for i, c in con_cifra[:TOP_RESUMEN]
         ],

@@ -53,13 +53,24 @@ Dentro encontrarás:
 - `config.env`: tus claves de Anthropic y Pangram, guardadas solo en este ordenador.
 - `detectame.log`: registro técnico por si alguna vez hubiera que diagnosticar un fallo.
 
-## 6. Cómo actualizar sin perder tu biblioteca
+## 6. Alimentar la base con libros de Google Drive
+
+Detectame no se conecta a Google: lee carpetas de tu ordenador. Para usar los libros que tienes en Drive, instala **Google Drive para ordenadores**, la aplicación gratuita de Google, y tu Drive aparecerá en el Explorador como una unidad más.
+
+1. Descarga **Google Drive para ordenadores** desde la página oficial de Google, instálalo e inicia sesión con tu cuenta.
+2. En sus preferencias elige **«Transmitir archivos»**: así no llena el disco, porque cada archivo se descarga cuando se abre.
+3. Tu Drive aparece en el Explorador como una unidad, normalmente `G:\Mi unidad`.
+4. En Detectame, abre **Alimentar**, pulsa **Elegir carpeta** y busca la carpeta de tus libros dentro de esa unidad.
+
+Ojo con los **Documentos de Google**: en esa unidad no son archivos de verdad sino accesos directos a la web, y Detectame no puede leerlos. Ábrelos en Drive y descárgalos antes con **Archivo → Descargar → Microsoft Word (.docx)**.
+
+## 7. Cómo actualizar sin perder tu biblioteca
 
 1. Cierra Detectame pulsando el botón **Salir** dentro de la aplicación.
 2. Descarga el nuevo `Detectame-Instalador-x.y.z.exe` desde GitHub y ejecútalo siguiendo los mismos pasos.
 3. El instalador actualiza solo los archivos del programa. Tu base de referencia, tus libros de `biblioteca\`, tu modelo entrenado y tus claves en `%APPDATA%\Detectame` permanecen intactos.
 
-## 7. Cómo desinstalar
+## 8. Cómo desinstalar
 
 1. Abre **Configuración de Windows → Aplicaciones → Aplicaciones instaladas** (o usa el acceso directo **Desinstalar Detectame** en el menú Inicio) y elige **Desinstalar**.
 2. Por seguridad, el desinstalador **no borra** la carpeta `%APPDATA%\Detectame`, para que nunca pierdas tu biblioteca ni tu base por accidente.

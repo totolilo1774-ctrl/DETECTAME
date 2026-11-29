@@ -145,7 +145,7 @@ def test_pdf_respaldo_lleva_aviso():
     pdf = generar_pdf(informe_ejemplo(porcentaje=None, fuente="respaldo"))
     texto = extraer_texto_pdf(pdf)
     assert "fiabilidad es claramente menor" in texto
-    assert "respaldo" in texto
+    assert "lectura de Claude" in texto and "respaldo" not in texto
 
 
 def test_pdf_propio_con_fiabilidad_y_segunda_opinion():

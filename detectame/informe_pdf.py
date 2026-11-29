@@ -556,7 +556,8 @@ def _pintar_veredicto(pdf: _DocumentoPDF, inf: dict) -> None:
         cat = v["categoria"]
         titular = cat[:1].upper() + cat[1:] if cat else "Sin veredicto"
     pdf.parrafo(titular, estilo="B", tamano=14, alto=7.0, color=_TINTA, espacio_despues=1.5)
-    pdf.parrafo(f"Fuente: {v['fuente_texto']}", tamano=9.5, alto=5.0, color=_TENUE, espacio_despues=2.0)
+    if v.get("fuente_texto"):
+        pdf.parrafo(f"Fuente: {v['fuente_texto']}", tamano=9.5, alto=5.0, color=_TENUE, espacio_despues=2.0)
 
     if v.get("sin_veredicto_texto"):
         pdf.parrafo(v["sin_veredicto_texto"], tamano=9.3, alto=4.9, espacio_despues=2.0)

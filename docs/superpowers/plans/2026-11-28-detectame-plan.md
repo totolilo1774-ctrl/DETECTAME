@@ -883,3 +883,10 @@ def test_salir_apaga(cliente, monkeypatch):
 - Tests: el extremo alto de riqueza léxica no produce evidencia; el bajo sí; el percentil 3 ya no es evidencia y el 0,5 sí; con una capa de control cuya mediana está por encima, la dirección de esa métrica pasa a «alto»; `dc:date` igual a 0101 da `anio=None` con aviso.
 - **Capa nueva «traducida»** (decisión del autor: las traducciones entran marcadas aparte). `CAPAS_HUMANAS` pasa a incluir `"traducida"`, con la misma regla de año < 2022 que «moderna», aplicada al año de la traducción. En los textos del comparador aparece como «traducciones». Hay que actualizar las validaciones, los mensajes y los tests que listan capas.
 - Verificación real (sin commit de datos): repetir la prueba de la base con las novelas del Drive y anotar los indicios por cada 1.000 palabras de la novela del autor y del texto de IA. Lo esperado es que caigan en el texto humano y suban en proporción en el de IA.
+
+### Cambios del 29-11-2026 tras la revisión en el navegador
+
+- **Google Drive (decisión del autor):** no se hace una conexión propia con la API de Drive, porque exigiría crear un cliente OAuth en Google Cloud. Los libros de Drive se cargan con «Elegir carpeta» desde la unidad de Google Drive para ordenadores. El manual (`docs/manual/instalar.md`, apartado 6) explica cómo, y avisa de que los Documentos de Google hay que descargarlos antes como `.docx`.
+- **Panel del fragmento sin nada señalado:** en lugar de «Pulsa un subrayado…», dice que no hay fragmentos señalados y, si la base es pequeña, que eso aún no significa nada y cómo remediarlo.
+- **Fuente del veredicto:** «respaldo» se muestra como «lectura de Claude». Sin veredicto, no se nombra ninguna fuente, ni en la página ni en el PDF.
+
