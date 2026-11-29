@@ -19,6 +19,7 @@ const S = {
   informes: { corrector: null, juez: null },
   tareas: { corrector: null, juez: null },
   sondeos: { corrector: null, juez: null },
+  sondeoRecalculo: null,
   capitulo: 0,
   seleccion: null, // {tipo: "m"|"g", id}
   sospechosos: [],
@@ -47,7 +48,7 @@ function mostrarVista(vista, recordar = true) {
   $("#vista-configuracion").hidden = vista !== "configuracion";
   if (recordar) guardar("detectame.vista", vista);
   if (esAnalisis) R.vista = vista;
-  if (vista === "alimentar") cargarLibros();
+  if (vista === "alimentar") { cargarLibros(); if (!S.sondeoRecalculo) seguirRecalculo(); }
   else if (vista === "configuracion") cargarConfiguracion();
   else pintarAnalisis();
 }
@@ -1016,15 +1017,51 @@ async function quitarLibro(lb) {
   cargarLibros();
 }
 
+/** Barra de «Recalcular»: pregunta cada segundo por qué libro va. */
+function seguirRecalculo() {
+  clearInterval(S.sondeoRecalculo);
+  const barra = $("#progreso-recalcular");
+  const texto = $("#texto-recalcular");
+  const paso = async () => {
+    let p;
+    try { p = await api("/api/recalcular"); } catch (_) { return; }
+    if (!p.en_curso) {
+      clearInterval(S.sondeoRecalculo);
+      S.sondeoRecalculo = null;
+      return;
+    }
+    $("#boton-recalcular").disabled = true;
+    $("#caja-progreso-recalcular").hidden = false;
+    barra.max = p.total || 1;
+    barra.value = Math.max(0, p.hecho - 1); // el libro en curso aún no está hecho
+    texto.textContent = p.total
+      ? `Recalculando: libro ${p.hecho} de ${p.total}${p.titulo ? ` («${p.titulo}»)` : ""}. Los PDF largos tardan más.`
+      : "Preparando el recálculo…";
+  };
+  paso();
+  S.sondeoRecalculo = setInterval(paso, 1000);
+}
+
+function terminarBarraRecalculo() {
+  clearInterval(S.sondeoRecalculo);
+  S.sondeoRecalculo = null;
+  $("#caja-progreso-recalcular").hidden = true;
+  $("#boton-recalcular").disabled = false;
+}
+
 async function recalcular() {
   const boton = $("#boton-recalcular");
   boton.disabled = true;
-  vaciar($("#avisos-recalcular"), el("li", {}, "Recalculando…"));
+  vaciar($("#avisos-recalcular"));
+  $("#caja-progreso-recalcular").hidden = false;
+  $("#texto-recalcular").textContent = "Preparando el recálculo…";
+  $("#progreso-recalcular").removeAttribute("value");
+  seguirRecalculo();
   try {
     const r = await api("/api/recalcular", { method: "POST" });
     vaciar($("#avisos-recalcular"), r.avisos.length ? r.avisos.map((a) => el("li", {}, a)) : [el("li", {}, "Cifras recalculadas.")]);
   } catch (e) { vaciar($("#avisos-recalcular"), el("li", {}, e.message)); }
-  boton.disabled = false;
+  terminarBarraRecalculo();
   cargarLibros();
 }
 

@@ -12,6 +12,7 @@ import re
 import sqlite3
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -244,10 +245,15 @@ class BaseReferencia:
             self._con.execute("DELETE FROM libros WHERE id = ?", (libro_id,))
         self._cache.clear()
 
-    def recalcular(self) -> list[str]:
-        """Recalcula cifras y rasgos de cada libro desde su archivo; avisa de los que fallen y continúa."""
+    def recalcular(self, progreso: Callable[[int, int, str], None] | None = None) -> list[str]:
+        """Recalcula cifras y rasgos de cada libro desde su archivo; avisa de los que fallen y continúa.
+
+        `progreso(n, total, titulo)` se llama antes de cada libro (n empieza en 1)."""
         avisos = []
-        for libro in self.libros():
+        libros = self.libros()
+        for n, libro in enumerate(libros, 1):
+            if progreso is not None:
+                progreso(n, len(libros), libro.titulo)
             ruta = Path(libro.ruta)
             if not ruta.is_file():
                 avisos.append(f'No encuentro el archivo de "{libro.titulo}": {libro.ruta}')

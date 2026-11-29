@@ -152,6 +152,7 @@ class _Estado:
     claves_externas_origen: dict[str, str] = field(default_factory=dict)
     tareas: dict[str, Tarea] = field(default_factory=dict)
     cerrojo: threading.Lock = field(default_factory=threading.Lock)
+    recalculo: dict | None = None  # {"hecho", "total", "titulo"} mientras se recalcula la base
 
 
 class _Error(Exception):
@@ -668,8 +669,30 @@ def crear_app(
 
     @app.post("/api/recalcular")
     def recalcular():
-        with abrir_base() as base:
-            return {"avisos": base.recalcular()}
+        with estado.cerrojo:
+            if estado.recalculo is not None:
+                raise _Error("Ya se está recalculando la base: espera a que termine.", 409)
+            estado.recalculo = {"hecho": 0, "total": 0, "titulo": ""}
+
+        def avanzar(n: int, total: int, titulo: str) -> None:
+            with estado.cerrojo:
+                estado.recalculo = {"hecho": n, "total": total, "titulo": titulo}
+
+        try:
+            with abrir_base() as base:
+                return {"avisos": base.recalcular(avanzar)}
+        finally:
+            with estado.cerrojo:
+                estado.recalculo = None
+
+    @app.get("/api/recalcular")
+    def progreso_recalculo():
+        """Por qué libro va «Recalcular» (para la barra de la pestaña Alimentar)."""
+        with estado.cerrojo:
+            r = estado.recalculo
+        if r is None:
+            return {"en_curso": False}
+        return {"en_curso": True, **r}
 
     @app.post("/api/entrenar")
     def entrenar_detector():

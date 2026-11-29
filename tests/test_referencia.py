@@ -382,3 +382,11 @@ def test_base_con_metricas_antiguas_avisa_hasta_recalcular(tmp_path, libro_txt):
 def test_propuesta_slug_en_minusculas_es_titulo():
     p = proponer_metadatos("la-regenta.epub", b"x")
     assert (p.autor, p.titulo) == (None, "la regenta")
+
+
+def test_recalcular_avisa_del_progreso(base, libro_txt, libro_con_rasgos):
+    base.alimentar(libro_txt, "A", "Uno", 1990, "moderna")
+    base.alimentar(libro_con_rasgos, "B", "Dos", 1990, "moderna")
+    pasos = []
+    assert base.recalcular(lambda n, total, titulo: pasos.append((n, total, titulo))) == []
+    assert pasos == [(1, 2, "Uno"), (2, 2, "Dos")]

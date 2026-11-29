@@ -769,3 +769,32 @@ def test_apariencia_temas(cliente):
     css = cliente.get("/static/estilo.css").text
     for valor in ("oscuro", "papel", "contraste"):
         assert f':root[data-tema="{valor}"]' in css
+
+
+def test_progreso_del_recalculo(cliente, txt_ejemplo, monkeypatch):
+    from detectame.referencia import BaseReferencia
+
+    assert cliente.get("/api/recalcular").json() == {"en_curso": False}
+    alimentar(cliente, txt_ejemplo)
+    vistos = []
+    original = BaseReferencia.recalcular
+
+    def espiar(self, progreso=None):
+        def envuelto(n, total, titulo):
+            progreso(n, total, titulo)
+            vistos.append(cliente.get("/api/recalcular").json())
+        return original(self, envuelto)
+
+    monkeypatch.setattr(BaseReferencia, "recalcular", espiar)
+    assert cliente.post("/api/recalcular").status_code == 200
+    assert vistos == [{"en_curso": True, "hecho": 1, "total": 1, "titulo": "Miau"}]
+    assert cliente.get("/api/recalcular").json() == {"en_curso": False}
+
+
+def test_recalcular_dos_a_la_vez_se_rechaza(cliente, monkeypatch):
+    from detectame.referencia import BaseReferencia
+
+    respuestas = []
+    monkeypatch.setattr(BaseReferencia, "recalcular", lambda self, progreso=None: respuestas.append(cliente.post("/api/recalcular")) or [])
+    assert cliente.post("/api/recalcular").status_code == 200
+    assert respuestas[0].status_code == 409 and "Ya se está recalculando" in respuestas[0].json()["error"]

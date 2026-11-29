@@ -401,3 +401,8 @@ mark.m.activa { outline: 2px solid var(--activa); outline-offset: 1px; }
 .muestra-oscuro { background: linear-gradient(90deg, #191714 70%, #e0a372 70%); }
 .muestra-papel { background: linear-gradient(90deg, #f1e7d0 70%, #8a4b16 70%); }
 .muestra-contraste { background: linear-gradient(90deg, #000 70%, #ffd400 70%); }
+
+/* Alimentar → Recalcular */
+.progreso-recalcular { margin-top: .6rem; }
+.progreso-recalcular progress { width: 100%; height: .9rem; accent-color: var(--acento); }
+.progreso-recalcular p { margin: .3rem 0 0; font-size: .9rem; }
