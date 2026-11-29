@@ -66,34 +66,31 @@ Se sube **el libro entero de una vez**. Por dentro se trocea en bloques de 3.000
 - Código: `detectame/` (config, textos, metricas + rasgos.yaml, referencia, comparador, formato, detector, pangram_cliente), `scripts/` (prueba_espanol, generar_textos_ia) y `tests/`.
 - Corpus privado: `corpus/humano/` guarda su novela *No quiero ir a trabajar* (PDF de 174 páginas, unas 41.300 palabras). **Nunca se sube a git ni se cita.**
 
-## 6. Estado de la construcción (a 28-11-2026)
+## 6. Estado de la construcción (a 29-11-2026)
 
-Orden de ejecución acordado: 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, 17, 10, 11, 12, 13, 14 (solo el manual) y 18.
+Orden de ejecución acordado: 1, 2, 5, 6, 7, 15, 8, 16, 3, 4, 9, 17, 10, 11, 12, 13, 14 (solo el manual), 18 y 19.
 
 | Tarea | Qué | Estado |
 |---|---|---|
 | 1 | Configuración y claves | ✅ |
 | 2 | Lectura de txt/md/docx/pdf, frases, párrafos, bloques | ✅ |
-| 5 | Lectura de EPUB | ✅ |
+| 5 | Lectura de EPUB (incluidas ediciones poco habituales) | ✅ |
 | 6 | Métricas y 20 rasgos (`rasgos.yaml`) | ✅ |
 | 7 | Base de referencia SQLite y propuesta de metadatos | ✅ |
 | 15 | Rasgos por grupo de párrafos y `filas_entrenamiento` | ✅ |
 | 8 | Comparador (frases con cifras) | ✅ |
 | 16 | Detector propio | ✅ |
-| 3 | Cliente de Pangram y scripts de la prueba del español | ✅ (falta la ejecución real, paso 5: usar `python -m scripts.prueba_espanol`) |
-| 4 | Recolocar las ventanas de Pangram sobre el original | pendiente |
-| 9 | Lector Claude con citas y cifras verificadas | pendiente |
-| 17 | Humanizador | pendiente |
-| 10–13 | Veredicto, orquestación, web, PDF | pendiente (con los cambios anotados al final del plan) |
-| 14, 18 | Manual e instalador para Windows | pendiente |
+| 3 | Cliente de Pangram y scripts de la prueba del español | ✅ (falta la ejecución real en su portátil con saldo en Pangram: `python -m scripts.prueba_espanol`) |
+| 4 | Recolocar las ventanas de Pangram sobre el original | ✅ (optimizado con anclas únicas) |
+| 9 | Lector Claude con citas y cifras verificadas | ✅ |
+| 17 | Humanizador con control de calidad y perfil de voz | ✅ |
+| 10–12 | Veredicto, orquestación por bloques, web (Corrector, Juez, Alimentar) | ✅ |
+| 13 | Informe PDF del modo juez (DejaVu, tabla de capítulos, pruebas agrupadas) | ✅ |
+| 14, 18 | Manual (`README.md`, `docs/manual/instalar.md`), pantalla de Configuración, botón «Salir» e instalador Windows (PyInstaller + Inno Setup + `windows.yml`) | ✅ |
+| 19 | Comparador solo hacia el lado de la IA y capa `traducida` | ✅ |
 
-Pruebas: 194 en verde (`.venv/bin/pytest -q`).
-
-Fallos menores aplazados para la revisión final, apuntados en el registro:
-- las ediciones EPUB poco habituales;
-- un giro algo acartonado en una frase de los «inicios repetidos»;
-- que «Recalcular» se corte a medias ante un error raro;
-- la etiqueta engañosa `en_un_mundo_donde`.
+Pruebas: 493 en verde (`.venv\Scripts\pytest.exe -q`, 0 fallos), más revisión en vivo en navegador real sobre todas las pestañas.
+Los cuatro fallos menores aplazados anteriores quedaron resueltos en la revisión final.
 
 ## 7. Pendiente del autor
 

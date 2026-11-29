@@ -392,7 +392,9 @@ def _limpiar(texto: str) -> str:
 def _extraer_cita(texto: str, item: Mapping, maximo: int | None = None) -> str:
     inicio = max(0, int(item.get("inicio", 0)))
     fin = max(inicio, int(item.get("fin", inicio)))
-    trozo = texto[inicio:fin] if texto and inicio < len(texto) else str(item.get("cita") or "")
+    trozo = texto[inicio:fin] if texto and inicio < fin <= len(texto) else ""
+    if not trozo.strip():
+        trozo = str(item.get("cita") or "")
     trozo = " ".join(trozo.split())
     if maximo and len(trozo) > maximo:
         return trozo[:maximo].rstrip() + "…"
@@ -614,6 +616,7 @@ def _pintar_base_referencia(
 
 
 def _pintar_tabla_capitulos(pdf: _DocumentoPDF, capitulos: list[dict]) -> None:
+    pdf.asegurar_espacio(28)
     pdf.titulo_seccion("Capítulos")
     w_ia, w_hal = 28.0, 26.0
     w_cap = pdf.epw - w_ia - w_hal

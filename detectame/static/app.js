@@ -619,6 +619,34 @@ function actualizarCapitulos(inf) {
       cap.intensidad = p >= 0.8 ? 3 : p >= 0.5 ? 2 : 0;
     }
   }
+  if (inf.veredicto && inf.veredicto.fuente === "propio" && inf.grupos.length) {
+    let suma = 0, peso = 0;
+    for (const g of inf.grupos) {
+      const trozo = inf.texto.slice(g.inicio, g.fin);
+      const w = (trozo.match(/\w+/g) || []).length || 1;
+      suma += g.probabilidad * w;
+      peso += w;
+    }
+    const pGlobal = suma / peso;
+    const entero = Math.round(100 * pGlobal);
+    inf.veredicto.porcentaje_ia = pGlobal;
+    inf.veredicto.porcentaje_texto = pctEspanol(pGlobal);
+    inf.veredicto.categoria = entero >= 70 ? "probablemente IA" : entero <= 30 ? "probablemente humano" : "mixto";
+  }
+  if (inf.resumen_libro) {
+    const v = inf.veredicto;
+    if (v) {
+      const cat = v.categoria || "";
+      const cabeza = v.porcentaje_texto ? [`${v.porcentaje_texto} de IA`, cat] : [cat.charAt(0).toUpperCase() + cat.slice(1)];
+      inf.resumen_libro.veredicto_texto = [...cabeza, v.fuente_texto].filter(Boolean).join(" · ");
+    }
+    inf.resumen_libro.capitulos_sospechosos = inf.capitulos
+      .map((c, i) => ({ indice: i, titulo: c.titulo, porcentaje_ia: c.porcentaje_ia, porcentaje_texto: c.porcentaje_texto }))
+      .filter((c) => c.porcentaje_ia !== null && c.porcentaje_ia !== undefined)
+      .sort((a, b) => b.porcentaje_ia - a.porcentaje_ia)
+      .slice(0, 3)
+      .map(({ indice, titulo, porcentaje_texto }) => ({ indice, titulo, porcentaje_texto }));
+  }
 }
 
 function bloquearHumanizador(contenedor, bloqueado) {

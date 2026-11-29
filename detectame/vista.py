@@ -80,7 +80,8 @@ def _veredicto(v: dict) -> dict:
 def _resumen_libro(inf: Informe, v: dict) -> dict:
     """Lo de arriba del todo (spec §7.7): veredicto en una línea, capítulos más sospechosos y
     rasgos más frecuentes frente a la base (por cociente frecuencia en el texto / en la base)."""
-    cabeza = [v["porcentaje_texto"] + " de IA", v["categoria"]] if v["porcentaje_texto"] else [v["categoria"].capitalize()]
+    cat = v["categoria"]
+    cabeza = [v["porcentaje_texto"] + " de IA", cat] if v["porcentaje_texto"] else [cat[:1].upper() + cat[1:]]
     con_cifra = [(i, c) for i, c in enumerate(inf.capitulos) if c.porcentaje_ia is not None]
     con_cifra.sort(key=lambda par: -par[1].porcentaje_ia)
     mejores: dict[str, tuple[float, str]] = {}
