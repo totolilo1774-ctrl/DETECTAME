@@ -58,12 +58,13 @@
         <button type="button" id="boton-reanalizar" class="boton">Reanalizar</button>
         <button type="button" id="boton-deshacer" class="boton secundario" disabled hidden title="Deshacer el último cambio aplicado">Deshacer</button>
         <button type="button" id="boton-nuevo" class="boton secundario">Texto nuevo</button>
-        <span id="hueco-pdf"><button type="button" class="boton secundario" disabled aria-disabled="true" title="Llega en la próxima versión">Exportar PDF</button></span>
+        <span id="hueco-pdf"><button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button></span>
         <span class="separador"></span>
         <button type="button" id="boton-anterior" class="boton secundario" title="Anterior fragmento sospechoso">← Anterior sospechoso</button>
         <button type="button" id="boton-siguiente" class="boton secundario" title="Siguiente fragmento sospechoso">Siguiente sospechoso →</button>
       </div>
       <p id="editado" class="aviso" hidden>Has cambiado el texto. Pulsa «Reanalizar» para actualizar las marcas.</p>
+      <p id="error-pdf" class="error" role="alert" hidden></p>
 
       <section id="resumen-libro" class="caja resumen-libro" aria-label="Resumen" hidden></section>
       <div class="rejilla">

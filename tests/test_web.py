@@ -189,9 +189,68 @@ def test_libro_entero_con_pangram_y_capitulos(rutas):
     assert inf["veredicto"]["segunda_opinion_texto"].startswith("Pangram:")
 
 
-def test_pdf_aun_no(cliente):
-    r = cliente.post("/api/informe.pdf", json={"informe": {}})
-    assert r.status_code == 501 and "próxima versión" in r.json()["error"]
+def test_ruta_pdf(rutas, txt_ejemplo):
+    from pypdf import PdfReader
+
+    cliente = TestClient(app_prueba(deps(pangram=PangramDemo(), detector=DetectorFalso(0.84)), rutas))
+    alimentar(cliente, txt_ejemplo)
+    estado = esperar(cliente, analizar(cliente, modo="juez").json()["tarea"])
+    inf = estado["informe"]
+    r = cliente.post("/api/informe.pdf", json={"informe": inf})
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/pdf"
+    assert 'filename="informe-detectame.pdf"' in r.headers.get("content-disposition", "")
+    assert r.content.startswith(b"%PDF")
+    texto = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(r.content)).pages)
+    assert "84 %" in texto
+    assert "ningún detector es infalible" in texto
+    assert "clásicos" in texto
+
+
+def test_ruta_pdf_cuerpo_invalido_422(cliente):
+    for cuerpo in ({}, {"informe": {}}, {"informe": "no-es-diccionario"}, {"informe": []}):
+        r = cliente.post("/api/informe.pdf", json=cuerpo)
+        assert r.status_code == 422 and "error" in r.json()
+
+
+def test_ruta_pdf_texto_demasiado_largo_413(cliente, monkeypatch):
+    monkeypatch.setattr(web, "LIMITE_CARACTERES", 100)
+    inf = {
+        "texto": "a" * 150,
+        "veredicto": {"fuente": "respaldo", "porcentaje_ia": None, "categoria": "mixto"},
+    }
+    r = cliente.post("/api/informe.pdf", json={"informe": inf})
+    assert r.status_code == 413 and "demasiado largo" in r.json()["error"]
+
+
+def test_ruta_pdf_texto_ausente_o_no_str_422(cliente):
+    veredicto = {"fuente": "respaldo", "porcentaje_ia": None, "categoria": "mixto"}
+    for inf in ({"veredicto": veredicto}, {"texto": None, "veredicto": veredicto}, {"texto": 123, "veredicto": veredicto}):
+        r = cliente.post("/api/informe.pdf", json={"informe": inf})
+        assert r.status_code == 422 and "texto" in r.json()["error"].lower()
+
+
+def test_ruta_pdf_tipos_invalidos_422_sin_detalles_internos(cliente):
+    base = {
+        "texto": "Un texto breve de prueba.",
+        "veredicto": {"fuente": "pangram", "porcentaje_ia": 0.5, "categoria": "mixto"},
+    }
+    casos = [
+        {"texto": "x", "veredicto": 123},
+        {**base, "veredicto": {"fuente": "pangram", "porcentaje_ia": "ochenta"}},
+        {**base, "veredicto": {"fuente": "pangram", "porcentaje_ia": True}},
+        {**base, "veredicto": {"fuente": "propio", "pangram_bloques": "42"}},
+        {**base, "avisos": "aviso suelto"},
+        {**base, "marcas": [123]},
+        {**base, "marcas": [{"inicio": "mal"}]},
+        {**base, "capitulos": ["cap1"]},
+    ]
+    for inf in casos:
+        r = cliente.post("/api/informe.pdf", json={"informe": inf})
+        assert r.status_code == 422
+        mensaje = r.json()["error"]
+        for prohibido in ("AttributeError", "TypeError", "has no attribute", "Traceback", "object"):
+            assert prohibido not in mensaje
 
 
 # --- Alimentar -------------------------------------------------------------------------

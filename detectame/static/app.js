@@ -215,6 +215,8 @@ function pintarResultado() {
   const juez = S.vista === "juez";
   if (S.capitulo >= inf.capitulos.length) S.capitulo = 0;
   $("#hueco-pdf").hidden = !juez;
+  $("#error-pdf").hidden = true;
+  $("#error-pdf").textContent = "";
   const botonDeshacer = $("#boton-deshacer");
   botonDeshacer.hidden = juez;
   botonDeshacer.disabled = S.pilaDeshacer.length === 0;
@@ -864,6 +866,39 @@ function textoNuevo() {
   $("#texto-entrada").focus();
 }
 
+async function exportarPdf() {
+  const inf = informe();
+  if (!inf || S.vista !== "juez") return;
+  const boton = $("#boton-pdf");
+  const error = $("#error-pdf");
+  error.hidden = true;
+  error.textContent = "";
+  const textoOriginal = boton.textContent;
+  boton.disabled = true;
+  boton.textContent = "Generando PDF…";
+  try {
+    const respuesta = await fetch("/api/informe.pdf", json({ informe: inf }));
+    if (!respuesta.ok) {
+      let datos = null;
+      try { datos = await respuesta.json(); } catch (_) { /* sin cuerpo JSON */ }
+      throw new Error((datos && datos.error) || "No se ha podido generar el PDF.");
+    }
+    const blob = await respuesta.blob();
+    const url = URL.createObjectURL(blob);
+    const enlace = el("a", { href: url, download: "informe-detectame.pdf" });
+    document.body.append(enlace);
+    enlace.click();
+    enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    error.textContent = e.message || "No se ha podido generar el PDF.";
+    error.hidden = false;
+  } finally {
+    boton.disabled = false;
+    boton.textContent = textoOriginal;
+  }
+}
+
 // --- Alimentar ---------------------------------------------------------------------------
 
 /** Tras dos puntos va minúscula, salvo siglas («IA»). */
@@ -1103,6 +1138,7 @@ function enlazar() {
   $("#boton-reanalizar").addEventListener("click", () => prepararAnalisis(componerTexto(), informe().nivel));
   $("#boton-deshacer").addEventListener("click", deshacerCambio);
   $("#boton-nuevo").addEventListener("click", textoNuevo);
+  $("#boton-pdf").addEventListener("click", exportarPdf);
   $("#boton-anterior").addEventListener("click", () => mover(-1));
   $("#boton-siguiente").addEventListener("click", () => mover(1));
 

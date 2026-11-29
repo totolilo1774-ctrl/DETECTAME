@@ -17,6 +17,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -33,6 +34,7 @@ from detectame.config import SinClaveAnthropic, cargar_ajustes
 from detectame.detector import Detector, Medicion, entrenar, puede_entrenar
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
+from detectame.informe_pdf import generar_pdf, validar_informe_dict
 from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.referencia import (
     CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
@@ -180,6 +182,10 @@ class PeticionReanalizarBloque(BaseModel):
     texto: str
     modo: str = "corrector"
     nivel: str = "rapido"
+
+
+class PeticionInformePDF(BaseModel):
+    informe: dict[str, Any]
 
 
 def _medicion(m: Medicion | None) -> dict | None:
@@ -356,8 +362,32 @@ def crear_app(
             return tarea.a_dict()
 
     @app.post("/api/informe.pdf")
-    def informe_pdf():
-        raise _Error("La exportación a PDF llega en la próxima versión.", 501)
+    async def informe_pdf(p: PeticionInformePDF):
+        texto = p.informe.get("texto")
+        if not isinstance(texto, str):
+            raise _Error("El informe no es válido: falta el texto.")
+        _comprobar_texto(texto)
+        try:
+            validar_informe_dict(p.informe, exigir_texto=True)
+        except ValueError as e:
+            raise _Error(str(e))
+
+        def ejecutar() -> bytes:
+            with abrir_base() as base:
+                por_capa = {capa: base.palabras((capa,)) for capa in CAPAS}
+            return generar_pdf(p.informe, por_capa, deps.rasgos)
+
+        try:
+            pdf = await run_in_threadpool(ejecutar)
+        except ValueError as e:
+            raise _Error(str(e))
+        except Exception:
+            raise _Error("No se ha podido generar el PDF.")
+        return Response(
+            pdf,
+            media_type="application/pdf",
+            headers={"Content-Disposition": 'attachment; filename="informe-detectame.pdf"'},
+        )
 
     @app.post("/api/humanizar")
     async def humanizar(p: PeticionHumanizar):
