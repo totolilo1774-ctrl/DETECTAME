@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detectame · Resultados</title>
+<link rel="stylesheet" href="/static/estilo.css">
+<script src="/static/tema.js"></script>
+</head>
+<body class="pagina-resultados">
+<header class="cabecera">
+  <h1 class="marca-app">Resultados</h1>
+  <span id="vista-resultados" class="vista-resultados"></span>
+</header>
+
+<main>
+  <p id="espera" class="tenue" aria-live="polite">Esperando a la ventana principal…</p>
+
+  <div id="contenido" hidden>
+    <section id="veredicto" class="caja veredicto" aria-labelledby="titulo-veredicto">
+      <h3 id="titulo-veredicto">Veredicto</h3>
+      <div id="veredicto-cuerpo"></div>
+    </section>
+
+    <section id="resumen-libro" class="caja resumen-libro" aria-label="Resumen" hidden></section>
+
+    <section id="fragmento" class="caja fragmento" aria-labelledby="titulo-fragmento" tabindex="-1">
+      <div class="cabecera-caja">
+        <h3 id="titulo-fragmento">Fragmento</h3>
+        <button type="button" id="boton-anterior" class="boton secundario pequeno" title="Anterior fragmento sospechoso (tecla k)">← Anterior</button>
+        <button type="button" id="boton-siguiente" class="boton secundario pequeno" title="Siguiente fragmento sospechoso (tecla j)">Siguiente →</button>
+      </div>
+      <div id="fragmento-cuerpo"></div>
+    </section>
+
+    <section id="sospechosos" class="caja" aria-labelledby="titulo-sospechosos">
+      <h3 id="titulo-sospechosos">Fragmentos señalados</h3>
+      <div id="lista-sospechosos" class="caja-lista"></div>
+    </section>
+
+    <section id="juez" class="caja" aria-label="Informe del juez" hidden>
+      <div class="fila-controles">
+        <button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button>
+      </div>
+      <p id="error-pdf" class="error" role="alert" hidden></p>
+      <div id="pruebas" class="pruebas"></div>
+    </section>
+  </div>
+</main>
+<script src="/static/comun.js"></script>
+<script src="/static/resultados.js"></script>
+</body>
+</html>

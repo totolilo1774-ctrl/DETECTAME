@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 from collections.abc import Mapping
@@ -98,6 +99,121 @@ def _arrancar_servidor(puerto: int, entorno: Mapping[str, str] | None, sin_naveg
         web.registrar_servidor(None)
 
 
+ANCHO_RESULTADOS = 560
+ALTO_RESULTADOS = 860
+TITULO_RESULTADOS = "Detectame · Resultados"
+
+
+class ApiVentana:
+    """Lo que la página puede pedir a la ventana nativa: `window.pywebview.api.abrir_resultados(id)`.
+
+    pywebview publica los métodos y atributos sin guion bajo; por eso todo lo demás va con guion bajo."""
+
+    def __init__(self, url_base: str) -> None:
+        self._url_base = url_base.rstrip("/")
+        self._principal = None
+        self._resultados = None
+        self._url_resultados: str | None = None
+        self._minimizada = False
+        self._principal_cerrada = False
+        self._cerrojo = threading.Lock()
+
+    def _vincular(self, principal) -> None:
+        """Asocia la ventana principal: al cerrarse, se cierra también la de resultados."""
+        self._principal = principal
+        principal.events.closed += self._al_cerrar_principal
+
+    def abrir_resultados(self, de: str = "") -> bool:
+        """Abre la ventana de resultados, o la vuelve a enseñar si ya existe."""
+        import webview
+
+        url = f"{self._url_base}/resultados" + (f"?de={urllib.parse.quote(str(de), safe='')}" if de else "")
+        with self._cerrojo:
+            ventana = self._resultados
+            if ventana is not None:
+                try:
+                    if url != self._url_resultados:
+                        ventana.load_url(url)
+                        self._url_resultados = url
+                    if self._minimizada:
+                        ventana.restore()
+                    ventana.show()
+                    return True
+                except Exception:
+                    logging.warning("La ventana de resultados no responde; se abre otra.", exc_info=True)
+                    self._resultados = None
+            x, y = self._posicion()
+            ventana = webview.create_window(
+                TITULO_RESULTADOS, url, width=ANCHO_RESULTADOS, height=ALTO_RESULTADOS, x=x, y=y,
+                min_size=(420, 480), text_select=True,
+            )
+            if ventana is None:
+                return False
+            self._resultados = ventana
+            self._url_resultados = url
+            self._minimizada = False
+            ventana.events.closed += lambda v=ventana: self._al_cerrar_resultados(v)
+            ventana.events.minimized += self._al_minimizar
+            ventana.events.restored += self._al_restaurar
+            return True
+
+    def _posicion(self) -> tuple[int | None, int | None]:
+        """A la derecha de la principal, sin salirse de la pantalla; si no se sabe, donde la ponga Windows."""
+        principal = self._principal
+        if principal is None:
+            return None, None
+        try:
+            import webview
+
+            x, y = int(principal.x) + int(principal.width), int(principal.y)
+            pantallas = list(webview.screens or [])
+            if pantallas:
+                p = pantallas[0]
+                for candidata in pantallas:
+                    if candidata.x <= principal.x < candidata.x + candidata.width:
+                        p = candidata
+                        break
+                x = max(p.x, min(x, p.x + p.width - ANCHO_RESULTADOS))
+                y = max(p.y, min(y, p.y + p.height - ALTO_RESULTADOS))
+            return x, y
+        except Exception:
+            return None, None
+
+    def _al_minimizar(self) -> None:
+        self._minimizada = True
+
+    def _al_restaurar(self) -> None:
+        self._minimizada = False
+
+    def _al_cerrar_resultados(self, ventana=None) -> None:
+        with self._cerrojo:
+            if ventana is not None and ventana is not self._resultados:
+                return  # aviso tardío de una ventana ya sustituida: la nueva sigue viva
+            self._resultados = None
+            self._url_resultados = None
+        principal = self._principal
+        if principal is not None and not self._principal_cerrada:
+            # La página principal vuelve a enseñar su columna de resultados aunque la otra no se haya despedido.
+            try:
+                principal.evaluate_js("window.detectameResultadosCerrada && window.detectameResultadosCerrada()")
+            except Exception:
+                pass
+
+    def _al_cerrar_principal(self) -> None:
+        self._principal_cerrada = True
+        self._cerrar_resultados()
+
+    def _cerrar_resultados(self) -> None:
+        with self._cerrojo:
+            ventana, self._resultados = self._resultados, None
+            self._url_resultados = None
+        if ventana is not None:
+            try:
+                ventana.destroy()
+            except Exception:
+                pass
+
+
 def _abrir_ventana(url: str, puerto: int, entorno: Mapping[str, str] | None) -> bool:
     """Abre Detectame en su propia ventana (pywebview sobre WebView2, el motor de Edge que trae Windows).
 
@@ -114,9 +230,11 @@ def _abrir_ventana(url: str, puerto: int, entorno: Mapping[str, str] | None) -> 
     webview.settings["ALLOW_DOWNLOADS"] = True  # el PDF del juez se descarga desde la ventana
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     # La ventana sale al instante con un aviso; la aplicación tarda unos segundos en estar lista.
+    api = ApiVentana(url)
     ventana = webview.create_window(
-        "Detectame", html=PAGINA_CARGANDO, width=1280, height=860, min_size=(900, 600), confirm_close=False,
+        "Detectame", html=PAGINA_CARGANDO, js_api=api, width=1280, height=860, min_size=(900, 600), confirm_close=False,
     )
+    api._vincular(ventana)
 
     def cargar_y_vigilar() -> None:
         limite = time.monotonic() + 120
@@ -128,6 +246,9 @@ def _abrir_ventana(url: str, puerto: int, entorno: Mapping[str, str] | None) -> 
             time.sleep(0.2)
         ventana.load_url(url)
         hilo.join()
+        # «Salir» cierra las dos ventanas. Se marca la principal como cerrada antes, para que el aviso
+        # de cierre de la de resultados no intente hablar con una ventana a punto de desaparecer.
+        api._al_cerrar_principal()
         try:
             ventana.destroy()
         except Exception:
@@ -169,7 +290,8 @@ def _solo_ventana(url: str) -> bool:
 
         webview.settings["ALLOW_DOWNLOADS"] = True
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
-        webview.create_window("Detectame", url, width=1280, height=860, min_size=(900, 600))
+        api = ApiVentana(url)
+        api._vincular(webview.create_window("Detectame", url, js_api=api, width=1280, height=860, min_size=(900, 600)))
         webview.start(gui="edgechromium", private_mode=False)
         return True
     except Exception:

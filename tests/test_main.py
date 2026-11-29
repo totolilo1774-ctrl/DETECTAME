@@ -1,4 +1,5 @@
 import sys
+from types import ModuleType, SimpleNamespace
 
 import uvicorn
 
@@ -57,6 +58,147 @@ def test_abrir_ventana_sin_pywebview_vuelve_al_navegador(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", falso)
     assert lanzador._abrir_ventana("http://127.0.0.1:1", 1, {}) is False
+
+
+# --- Ventana de resultados (pywebview falso: en las pruebas no se abre ninguna ventana) ----------
+
+class EventoFalso:
+    def __init__(self):
+        self.manejadores = []
+
+    def __iadd__(self, f):
+        self.manejadores.append(f)
+        return self
+
+    def set(self):
+        for f in list(self.manejadores):
+            f()
+
+
+class VentanaFalsa:
+    def __init__(self, titulo, url=None, html=None, js_api=None, width=800, height=600, x=None, y=None, **opciones):
+        self.titulo, self.url, self.html, self.js_api = titulo, url, html, js_api
+        self.width, self.height, self.x, self.y = width, height, x, y
+        self.opciones = opciones
+        self.events = SimpleNamespace(closed=EventoFalso(), minimized=EventoFalso(), restored=EventoFalso())
+        self.llamadas = []
+        self.scripts = []
+
+    def load_url(self, url):
+        self.llamadas.append(("load_url", url))
+        self.url = url
+
+    def load_html(self, html):
+        self.llamadas.append(("load_html", html))
+
+    def show(self):
+        self.llamadas.append(("show",))
+
+    def restore(self):
+        self.llamadas.append(("restore",))
+
+    def destroy(self):
+        self.llamadas.append(("destroy",))
+        self.events.closed.set()
+
+    def evaluate_js(self, script):
+        self.scripts.append(script)
+
+
+def webview_falso(monkeypatch, pantallas=()):
+    modulo = ModuleType("webview")
+    modulo.settings = {}
+    modulo.screens = list(pantallas)
+    modulo.ventanas = []
+
+    def create_window(*a, **kw):
+        v = VentanaFalsa(*a, **kw)
+        modulo.ventanas.append(v)
+        return v
+
+    modulo.create_window = create_window
+    modulo.start = lambda *a, **kw: None
+    monkeypatch.setitem(sys.modules, "webview", modulo)
+    return modulo
+
+
+def principal_falsa(x=100, y=50, width=1280, height=860):
+    return VentanaFalsa("Detectame", x=x, y=y, width=width, height=height)
+
+
+def test_abrir_resultados_crea_la_ventana_a_la_derecha(monkeypatch):
+    webview = webview_falso(monkeypatch, [SimpleNamespace(x=0, y=0, width=3000, height=1600)])
+    api = lanzador.ApiVentana("http://127.0.0.1:8799")
+    api._vincular(principal_falsa())
+    assert api.abrir_resultados("abc 1") is True
+    (v,) = webview.ventanas
+    assert v.titulo == "Detectame · Resultados"
+    assert v.url == "http://127.0.0.1:8799/resultados?de=abc%201"
+    assert (v.width, v.height) == (560, 860)
+    assert (v.x, v.y) == (100 + 1280, 50)
+
+
+def test_abrir_resultados_sin_salirse_de_la_pantalla(monkeypatch):
+    webview = webview_falso(monkeypatch, [SimpleNamespace(x=0, y=0, width=1920, height=1080)])
+    api = lanzador.ApiVentana("http://127.0.0.1:8799/")
+    api._vincular(principal_falsa(x=200, y=400))
+    api.abrir_resultados("")
+    (v,) = webview.ventanas
+    assert v.url == "http://127.0.0.1:8799/resultados"
+    assert (v.x, v.y) == (1920 - 560, 1080 - 860)
+
+
+def test_abrir_resultados_dos_veces_la_vuelve_a_ensenar(monkeypatch):
+    webview = webview_falso(monkeypatch)
+    api = lanzador.ApiVentana("http://127.0.0.1:8799")
+    api._vincular(principal_falsa())
+    api.abrir_resultados("a")
+    (v,) = webview.ventanas
+    assert api.abrir_resultados("a") is True
+    assert len(webview.ventanas) == 1 and v.llamadas == [("show",)]
+    v.events.minimized.set()
+    api.abrir_resultados("b")  # la principal se ha recargado con otro id: se lleva la ventana a su dirección
+    assert v.llamadas[1:] == [("load_url", "http://127.0.0.1:8799/resultados?de=b"), ("restore",), ("show",)]
+
+
+def test_cerrar_resultados_avisa_a_la_principal_y_permite_abrir_otra(monkeypatch):
+    webview = webview_falso(monkeypatch)
+    api = lanzador.ApiVentana("http://127.0.0.1:8799")
+    principal = principal_falsa()
+    api._vincular(principal)
+    api.abrir_resultados("a")
+    webview.ventanas[0].events.closed.set()  # el autor cierra la ventana de resultados
+    assert principal.scripts and "detectameResultadosCerrada" in principal.scripts[0]
+    api.abrir_resultados("a")
+    assert len(webview.ventanas) == 2
+
+
+def test_cerrar_la_principal_cierra_la_de_resultados(monkeypatch):
+    webview = webview_falso(monkeypatch)
+    api = lanzador.ApiVentana("http://127.0.0.1:8799")
+    principal = principal_falsa()
+    api._vincular(principal)
+    api.abrir_resultados("a")
+    principal.events.closed.set()
+    assert webview.ventanas[0].llamadas == [("destroy",)]
+    assert principal.scripts == []  # la principal ya no está para recibir avisos
+
+
+def test_la_api_solo_publica_abrir_resultados():
+    publicos = [n for n in dir(lanzador.ApiVentana("http://x")) if not n.startswith("_")]
+    assert publicos == ["abrir_resultados"]
+
+
+def test_abrir_ventana_pasa_la_api_a_la_principal(monkeypatch):
+    webview = webview_falso(monkeypatch)
+    monkeypatch.setattr(lanzador, "_hay_webview2", lambda: True)
+    monkeypatch.setattr(lanzador, "_arrancar_servidor", lambda *a, **kw: None)
+    monkeypatch.setattr(lanzador, "_parar_servidor", lambda: None)
+    assert lanzador._abrir_ventana("http://127.0.0.1:8799", 8799, {}) is True
+    (principal,) = webview.ventanas
+    assert isinstance(principal.js_api, lanzador.ApiVentana)
+    assert principal.js_api._principal is principal
+    assert webview.settings["ALLOW_DOWNLOADS"] is True  # el PDF también se descarga desde la de resultados
 
 
 def test_instancia_unica_respeta_sin_navegador(monkeypatch):

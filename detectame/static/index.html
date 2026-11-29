@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Detectame</title>
 <link rel="stylesheet" href="/static/estilo.css">
+<script src="/static/tema.js"></script>
 </head>
 <body>
 <header class="cabecera">
@@ -60,6 +61,7 @@
         <button type="button" id="boton-reanalizar" class="boton">Reanalizar</button>
         <button type="button" id="boton-deshacer" class="boton secundario" disabled hidden title="Deshacer el último cambio aplicado">Deshacer</button>
         <button type="button" id="boton-nuevo" class="boton secundario">Texto nuevo</button>
+        <button type="button" id="boton-ver-resultados" class="boton secundario" title="Abrir la ventana con el veredicto y la lista de fragmentos">Ver resultados</button>
         <span id="hueco-pdf"><button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button></span>
         <span class="separador"></span>
         <button type="button" id="boton-anterior" class="boton secundario" title="Anterior fragmento sospechoso">← Anterior sospechoso</button>
@@ -220,6 +222,19 @@
       </div>
       <p id="mensaje-claves" class="mensaje-claves" aria-live="polite"></p>
     </form>
+
+    <section class="caja panel-apariencia" aria-labelledby="titulo-apariencia">
+      <h3 id="titulo-apariencia">Apariencia</h3>
+      <p class="tenue">Los colores de las dos ventanas. El cambio se aplica al momento y se recuerda en este ordenador.</p>
+      <fieldset class="temas">
+        <legend class="solo-lector">Colores</legend>
+        <label class="tema-opcion"><input type="radio" name="tema" value="sistema"> <span class="muestra muestra-sistema" aria-hidden="true"></span> Como Windows <span class="tenue">(claro u oscuro según tu sistema)</span></label>
+        <label class="tema-opcion"><input type="radio" name="tema" value="claro"> <span class="muestra muestra-claro" aria-hidden="true"></span> Claro</label>
+        <label class="tema-opcion"><input type="radio" name="tema" value="oscuro"> <span class="muestra muestra-oscuro" aria-hidden="true"></span> Oscuro</label>
+        <label class="tema-opcion"><input type="radio" name="tema" value="papel"> <span class="muestra muestra-papel" aria-hidden="true"></span> Papel <span class="tenue">(sepia, descansado para leer mucho rato)</span></label>
+        <label class="tema-opcion"><input type="radio" name="tema" value="contraste"> <span class="muestra muestra-contraste" aria-hidden="true"></span> Alto contraste</label>
+      </fieldset>
+    </section>
   </section>
 
   <section id="vista-cerrado" class="caja pantalla-cerrado" aria-live="polite" hidden>
@@ -227,6 +242,7 @@
     <p>Ya puedes cerrar esta pestaña. Para volver a abrirlo, usa su acceso directo.</p>
   </section>
 </main>
+<script src="/static/comun.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

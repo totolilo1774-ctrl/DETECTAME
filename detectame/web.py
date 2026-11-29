@@ -322,6 +322,11 @@ def crear_app(
     def portada():
         return FileResponse(ESTATICOS / "index.html")
 
+    @app.get("/resultados")
+    def resultados():
+        """Ventana aparte con veredicto, resumen, fragmento y lista; se sincroniza con la principal en el navegador."""
+        return FileResponse(ESTATICOS / "resultados.html")
+
     @app.get("/api/salud")
     def salud():
         return {"ok": True}

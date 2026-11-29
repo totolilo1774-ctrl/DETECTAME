@@ -1,4 +1,5 @@
 import io
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -82,6 +83,39 @@ def test_portada(cliente):
     assert r.status_code == 200 and "Detectame" in r.text
     assert cliente.get("/static/app.js").status_code == 200
     assert cliente.get("/static/estilo.css").status_code == 200
+
+
+def test_ventana_de_resultados(cliente):
+    r = cliente.get("/resultados")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "<title>Detectame · Resultados</title>" in r.text
+    # Las dos páginas comparten comun.js, que va antes que el código de cada una.
+    assert r.text.index("/static/comun.js") < r.text.index("/static/resultados.js")
+    portada = cliente.get("/").text
+    assert portada.index("/static/comun.js") < portada.index("/static/app.js")
+    assert 'id="boton-ver-resultados"' in portada and ">Ver resultados<" in portada
+    for archivo in ("comun.js", "resultados.js"):
+        assert cliente.get(f"/static/{archivo}").status_code == 200
+    # La consulta con el id de la ventana principal no cambia nada en el servidor.
+    assert cliente.get("/resultados?de=abc123").status_code == 200
+
+
+def test_paginas_sin_innerhtml_y_mismo_canal():
+    estaticos = Path(web.ESTATICOS)
+    codigo = {n: (estaticos / n).read_text(encoding="utf-8") for n in ("comun.js", "app.js", "resultados.js")}
+    for nombre, texto in codigo.items():
+        sin_comentarios = "\n".join(linea for linea in texto.splitlines() if not linea.lstrip().startswith(("*", "/*", "//")))
+        assert "innerHTML" not in sin_comentarios, nombre
+    # El canal solo se nombra en comun.js; las dos ventanas lo usan por la misma constante.
+    assert "NOMBRE_CANAL = " in codigo["comun.js"]
+    assert "new BroadcastChannel(NOMBRE_CANAL)" in codigo["app.js"]
+    assert "new BroadcastChannel(NOMBRE_CANAL)" in codigo["resultados.js"]
+    # Lo compartido no se vuelve a definir en las páginas (con scripts clásicos sería un error de sintaxis).
+    compartidas = set(re.findall(r"^(?:async )?function (\w+)|^const (\w+)", codigo["comun.js"], re.M))
+    nombres = {a or b for a, b in compartidas}
+    for pagina in ("app.js", "resultados.js"):
+        propias = {a or b for a, b in re.findall(r"^(?:async )?function (\w+)|^const (\w+)", codigo[pagina], re.M)}
+        assert not (nombres & propias), (pagina, nombres & propias)
 
 
 def test_estado(cliente):
@@ -722,3 +756,16 @@ def test_reanalizar_bloque_completo_y_modo_invalido(rutas):
 def test_alimentar_anio_escrito_a_mano(cliente, txt_ejemplo, anio, esperado):
     r = alimentar(cliente, txt_ejemplo, anio=anio)
     assert r.status_code == 200 and r.json()["anio"] == esperado
+
+
+def test_apariencia_temas(cliente):
+    js = cliente.get("/static/tema.js")
+    assert js.status_code == 200 and "detectame-tema" in js.text
+    pagina = cliente.get("/").text
+    assert '<script src="/static/tema.js"></script>' in pagina.split("</head>")[0]
+    for valor in ("sistema", "claro", "oscuro", "papel", "contraste"):
+        assert f'name="tema" value="{valor}"' in pagina
+    assert '<script src="/static/tema.js"></script>' in cliente.get("/resultados").text.split("</head>")[0]
+    css = cliente.get("/static/estilo.css").text
+    for valor in ("oscuro", "papel", "contraste"):
+        assert f':root[data-tema="{valor}"]' in css

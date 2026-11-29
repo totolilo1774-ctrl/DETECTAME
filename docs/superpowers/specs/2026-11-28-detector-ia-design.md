@@ -71,7 +71,7 @@ La exigencia central es doble. El veredicto tiene que ser **tan fiable como Pang
    - repetición de estructuras sintácticas al inicio de frase.
 4. **Claude**: recibe el texto, las puntuaciones de Pangram por tramo, las métricas y la lista de rasgos (basada en el artículo de Wikipedia *Wikipedia:Signs of AI writing*, adaptado al español). Devuelve JSON estructurado: fragmentos sospechosos con cita literal, rasgos detectados de la lista, explicación breve y, en modo corrector, una sugerencia de reescritura orientativa.
 5. **Verificación**: cada cita de Claude se busca literalmente en el texto. Las que no aparecen se descartan. Los rasgos que no están en la lista se descartan o se marcan como «opinión del modelo».
-6. **Presentación**: texto subrayado por intensidad, panel lateral con la explicación del fragmento seleccionado y veredicto arriba.
+6. **Presentación**: texto subrayado por intensidad, panel lateral con la explicación del fragmento seleccionado y veredicto arriba. Desde el 29-11-2026 (petición del autor), el veredicto, el resumen del libro, la explicación del fragmento, la lista numerada de fragmentos y, en el modo juez, las pruebas, la tabla de capítulos y «Exportar PDF» salen en una ventana aparte, «Detectame · Resultados», que se abre sola al terminar el análisis. Mientras está abierta, la ventana principal deja solo el índice y el texto; si no hay segunda ventana, todo sigue en la principal.
 
 ### 7.2 Reglas del veredicto
 

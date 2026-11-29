@@ -1,44 +1,8 @@
-/* Detectame — página. Sin dependencias externas.
+/* Detectame — ventana principal. Sin dependencias externas.
+ * Las piezas que comparte con la ventana de resultados (el, api, veredicto, fragmento, humanizador…) están en comun.js.
  * El texto del autor nunca pasa por innerHTML: todo se construye con nodos y textContent.
  * Las cifras llegan ya redactadas del servidor (detectame/vista.py); aquí no se formatea ningún número. */
 "use strict";
-
-const $ = (sel) => document.querySelector(sel);
-
-function el(etiqueta, atributos = {}, ...hijos) {
-  const nodo = document.createElement(etiqueta);
-  for (const [clave, valor] of Object.entries(atributos)) {
-    if (valor === null || valor === undefined || valor === false) continue;
-    if (clave === "class") nodo.className = valor;
-    else if (clave === "dataset") Object.assign(nodo.dataset, valor);
-    else if (clave.startsWith("on")) nodo.addEventListener(clave.slice(2), valor);
-    else nodo.setAttribute(clave, valor === true ? "" : valor);
-  }
-  for (const hijo of hijos.flat()) {
-    if (hijo === null || hijo === undefined || hijo === false) continue;
-    nodo.append(hijo instanceof Node ? hijo : document.createTextNode(String(hijo)));
-  }
-  return nodo;
-}
-
-function vaciar(nodo, ...hijos) {
-  nodo.replaceChildren(...hijos.flat().filter((h) => h !== null && h !== undefined && h !== false));
-}
-
-async function api(url, opciones = {}) {
-  const respuesta = await fetch(url, opciones);
-  if (respuesta.status === 204) return null;
-  let datos = null;
-  try { datos = await respuesta.json(); } catch (_) { /* sin cuerpo JSON */ }
-  if (!respuesta.ok) {
-    const error = new Error((datos && datos.error) || "El servidor no responde como debería.");
-    error.estado = respuesta.status;
-    throw error;
-  }
-  return datos;
-}
-
-const json = (cuerpo) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
 
 function guardar(clave, valor) {
   try { valor === null ? localStorage.removeItem(clave) : localStorage.setItem(clave, valor); } catch (_) { /* sin almacenamiento */ }
@@ -65,6 +29,7 @@ const S = {
   pendiente: null, // {texto, nivel} a la espera de confirmar
   pilaDeshacer: [], // instantáneas previas al aplicar alternativas en modo corrector
   aplicando: false, // evita races si se pulsa varias veces Aplicar
+  avisoFragmento: null, // aviso para el panel del fragmento cuando no hay nada elegido
 };
 
 const clave_tarea = (modo) => `detectame.tarea.${modo}`;
@@ -81,6 +46,7 @@ function mostrarVista(vista, recordar = true) {
   $("#vista-alimentar").hidden = vista !== "alimentar";
   $("#vista-configuracion").hidden = vista !== "configuracion";
   if (recordar) guardar("detectame.vista", vista);
+  if (esAnalisis) R.vista = vista;
   if (vista === "alimentar") cargarLibros();
   else if (vista === "configuracion") cargarConfiguracion();
   else pintarAnalisis();
@@ -93,6 +59,7 @@ function pintarAnalisis() {
   $("#resultado").hidden = !informe();
   $("#confirmar").hidden = true;
   if (informe()) pintarResultado();
+  else publicarEstado();
 }
 
 // --- Entrada, presupuesto y lanzamiento --------------------------------------------------
@@ -169,11 +136,13 @@ async function lanzar(texto, nivel) {
     $("#progreso-texto").textContent = "Preparando el análisis…";
     $("#progreso-barra").value = 0;
     pintarAnalisis();
-    sondear(modo);
+    sondear(modo, true);
   } catch (e) { mostrarError(e.message); }
 }
 
-function sondear(modo) {
+/** `recienLanzado`: el análisis lo acaba de pedir el autor. Al retomar uno guardado al abrir el programa,
+ * los resultados no saltan solos en otra ventana: están a mano con «Ver resultados». */
+function sondear(modo, recienLanzado = false) {
   clearInterval(S.sondeos[modo]);
   const paso = async () => {
     const id = S.tareas[modo];
@@ -199,7 +168,12 @@ function sondear(modo) {
     clearInterval(S.sondeos[modo]);
     if (t.estado === "hecho") {
       S.informes[modo] = t.informe;
-      if (S.vista === modo) { S.capitulo = 0; S.seleccion = null; S.puntero = -1; pintarAnalisis(); }
+      if (S.vista === modo) {
+        S.capitulo = 0; S.seleccion = null; S.puntero = -1; S.avisoFragmento = null;
+        pintarAnalisis();
+        // Los resultados salen en su propia ventana; si ya está abierta en el navegador, le basta el aviso del canal.
+        if (recienLanzado && (!R.abierta || enVentanaPropia())) abrirResultados();
+      }
     } else {
       S.tareas[modo] = null;
       guardar(clave_tarea(modo), null);
@@ -224,71 +198,36 @@ function pintarResultado() {
   botonDeshacer.disabled = S.pilaDeshacer.length === 0;
   $("#editado").hidden = !hayEdiciones();
   pintarResumen(inf);
-  pintarVeredicto(inf);
+  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, S.vista));
   pintarIndice(inf);
-  S.sospechosos = [
-    ...inf.marcas.map((m) => ({ tipo: "m", id: m.id, inicio: m.inicio, capitulo: m.capitulo })),
-    ...inf.grupos.filter((g) => g.intensidad >= 2).map((g) => ({ tipo: "g", id: g.id, inicio: g.inicio, capitulo: g.capitulo })),
-  ].sort((a, b) => a.inicio - b.inicio || (a.tipo === "g" ? -1 : 1));
+  S.sospechosos = listaSospechosos(inf);
   pintarCapitulo(S.capitulo);
   pintarPruebas(inf, juez);
   pintarSueltas(inf);
   if (S.seleccion) seleccionar(S.seleccion.tipo, S.seleccion.id, false);
-  else vaciar($("#fragmento-cuerpo"), el("p", { class: "tenue" }, textoSinSeleccion(inf)));
+  else pintarSinSeleccion(inf);
   actualizarNavegacion();
+  publicarEstado();
 }
 
-/** Qué decir en el panel del fragmento cuando no hay nada elegido. */
-function textoSinSeleccion(inf) {
-  if (S.sospechosos.length) return "Pulsa un subrayado o un porcentaje del margen para ver por qué.";
-  const basePequena = inf.avisos.some((a) => a.startsWith("Base de referencia pequeña"));
-  if (basePequena) {
-    return "No hay ningún fragmento señalado, pero eso aún no significa nada: con la base de referencia casi vacía no hay con qué comparar. "
-      + "Alimenta la base en «Alimentar» o lanza el análisis completo.";
-  }
-  return "No hay ningún fragmento señalado en este texto.";
+function pintarSinSeleccion(inf) {
+  vaciar($("#fragmento-cuerpo"), S.avisoFragmento
+    ? el("p", { class: "aviso" }, S.avisoFragmento)
+    : el("p", { class: "tenue" }, textoSinSeleccion(inf, S.sospechosos.length > 0)));
+}
+
+function irACapitulo(i) {
+  S.capitulo = i;
+  pintarCapitulo(i);
+  window.scrollTo({ top: 0 });
+  publicarSeleccion();
 }
 
 function pintarResumen(inf) {
-  const r = inf.resumen_libro;
   const caja = $("#resumen-libro");
-  const libro = inf.capitulos.length > 1;
-  caja.hidden = !(libro || r.rasgos_frecuentes.length);
-  if (caja.hidden) return;
-  const partes = [el("h3", {}, libro ? "Resumen del libro" : "Resumen"), el("p", { class: "resumen-veredicto" }, r.veredicto_texto)];
-  if (libro && r.capitulos_sospechosos.length) {
-    partes.push(el("div", {}, el("h4", {}, "Capítulos más sospechosos"), el("ol", {}, r.capitulos_sospechosos.map((c) => el("li", {},
-      el("button", { type: "button", class: "enlace", onclick: () => { S.capitulo = c.indice; pintarCapitulo(c.indice); } }, c.titulo),
-      ` · ${c.porcentaje_texto}`)))));
-  }
-  if (r.rasgos_frecuentes.length) {
-    partes.push(el("div", {}, el("h4", {}, "Rasgos más frecuentes frente a la base"), el("ul", {}, r.rasgos_frecuentes.map((t) => el("li", {}, t)))));
-  }
-  vaciar(caja, partes);
-}
-
-function pintarVeredicto(inf) {
-  const v = inf.veredicto;
-  const partes = [];
-  if (v.porcentaje_texto) {
-    partes.push(el("p", { class: "cifra" }, v.porcentaje_texto, el("span", { class: "solo-lector" }, " de IA")));
-    partes.push(el("p", { class: "categoria" }, `de IA · ${v.categoria}`));
-  } else {
-    partes.push(el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
-  }
-  if (v.fuente_texto) partes.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
-  if (v.sin_veredicto_texto) partes.push(el("p", {}, v.sin_veredicto_texto));
-  if (v.segunda_opinion_texto) partes.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
-  if (v.discrepancia) partes.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
-  if (v.aviso) partes.push(el("p", { class: "aviso" }, v.aviso));
-  if (v.fiabilidad) partes.push(el("p", { class: "tenue" }, v.fiabilidad));
-  if (v.lectura_claude_texto) partes.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
-  const avisos = inf.avisos.filter((a) => a !== v.aviso && !(v.aviso || "").includes(a));
-  if (avisos.length) partes.push(el("ul", { class: "avisos" }, avisos.map((a) => el("li", {}, a))));
-  if (S.vista === "juez") {
-    partes.push(el("p", { class: "datos-juez" }, `${inf.fecha_texto} · ${inf.palabras_texto} palabras · análisis ${inf.nivel === "rapido" ? "rápido" : "completo"}`));
-  }
-  vaciar($("#veredicto-cuerpo"), partes);
+  const partes = nodosResumen(inf, irACapitulo);
+  caja.hidden = !partes;
+  if (partes) vaciar(caja, partes);
 }
 
 function pintarIndice(inf) {
@@ -299,7 +238,7 @@ function pintarIndice(inf) {
     el("li", {}, el("button", {
       type: "button", class: c.intensidad ? `cap-i${c.intensidad}` : null,
       "aria-current": i === S.capitulo ? "true" : null,
-      onclick: () => { S.capitulo = i; pintarCapitulo(i); pintarIndiceActual(); window.scrollTo({ top: 0 }); },
+      onclick: () => irACapitulo(i),
     }, el("span", {}, c.titulo), el("span", { class: "pct" }, c.porcentaje_texto)))));
 }
 
@@ -401,11 +340,13 @@ function seleccionar(tipo, id, desplazar = true) {
   const obj = tipo === "m" ? inf.marcas[id] : inf.grupos[id];
   if (!obj) return;
   S.seleccion = { tipo, id };
+  S.avisoFragmento = null;
   S.puntero = S.sospechosos.findIndex((s) => s.tipo === tipo && s.id === id);
   if (obj.capitulo !== S.capitulo) pintarCapitulo(obj.capitulo);
   marcarActiva();
   pintarFragmento(inf, tipo, obj);
   actualizarNavegacion();
+  publicarSeleccion();
   if (desplazar) {
     const objetivo = tipo === "m" ? document.querySelector(`mark[data-marca="${id}"]`) : document.querySelector(`.margen[data-grupo="${id}"]`);
     if (objetivo) objetivo.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -420,159 +361,27 @@ function marcarActiva() {
   else document.querySelectorAll(`.margen[data-grupo="${S.seleccion.id}"]`).forEach((n) => n.setAttribute("aria-pressed", "true"));
 }
 
-function cita(texto, a, b, maximo = 420) {
-  const t = texto.slice(a, b);
-  return t.length > maximo ? `${t.slice(0, maximo).trimEnd()}…` : t;
-}
-
-function seccion(titulo, lineas, clase = null) {
-  const lista = lineas.filter(Boolean);
-  if (!lista.length) return null;
-  return [el("h4", {}, titulo), ...lista.map((l) => el("p", { class: clase }, l))];
-}
+/** Lo que el humanizador hace en esta ventana; la de resultados lo pide por el canal (ver «Ventana de resultados»). */
+const accionesHumanizador = () => ({
+  claude: Boolean(S.servidor.claude),
+  pedir: pedirAlternativas,
+  aplicar: aplicarAlternativa,
+});
 
 function pintarFragmento(inf, tipo, obj) {
-  const corrector = S.vista === "corrector";
-  const partes = [];
-  if (tipo === "g") {
-    partes.push(el("p", { class: "tenue" }, "Grupo de párrafos medido por el detector propio."));
-    partes.push(seccion("Detector propio", [obj.texto], "cifra-linea"));
-    partes.push(seccion("Cifras", obj.evidencias_texto, "cifra-linea"));
-  } else {
-    const etiquetas = [];
-    if (obj.solo_claude) etiquetas.push(el("span", { class: "etiqueta-marca" }, "Solo Claude: ni Pangram ni el detector lo respaldan"));
-    if (obj.tipo === "evidencia") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Cifras sin hallazgo de Claude"));
-    if (obj.opinion_del_modelo && obj.tipo === "hallazgo") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Opinión del modelo"));
-    partes.push(etiquetas.length ? el("p", {}, etiquetas) : null);
-    partes.push(el("blockquote", {}, cita(inf.texto, obj.inicio, obj.fin)));
-    // Orden fijo: predicción, cifras del comparador y, después, la explicación de Claude.
-    partes.push(seccion("Detector propio", obj.predicciones_texto, "cifra-linea"));
-    partes.push(seccion("Cifras", obj.evidencias_texto, "cifra-linea"));
-    if (obj.pangram_texto) partes.push(seccion("Pangram", [`Puntuación de este tramo: ${obj.pangram_texto}`], "cifra-linea"));
-    if (obj.rasgos.length) partes.push(seccion("Rasgos", [obj.rasgos.join(" · ")]));
-    if (obj.explicacion) partes.push(seccion("Por qué (Claude)", [obj.explicacion]));
-    if (corrector && obj.sugerencia) partes.push(seccion("Pista", [obj.sugerencia]));
-  }
-  const puedeHumanizar = corrector && ((tipo === "m" && obj.tipo === "hallazgo") || (tipo === "g" && obj.intensidad >= 2));
-  if (puedeHumanizar) {
-    partes.push(crearBloqueHumanizador(obj));
-  }
-  vaciar($("#fragmento-cuerpo"), partes.flat());
+  vaciar($("#fragmento-cuerpo"), nodosFragmento(inf, tipo, obj, S.vista, (o) => crearBloqueHumanizador(o, accionesHumanizador())));
 }
 
-function crearBloqueHumanizador(obj) {
-  const contenedor = el("div", { class: "humanizador" });
-  if (!S.servidor.claude) {
-    contenedor.append(
-      el("button", { type: "button", class: "boton secundario pequeno", disabled: true, "aria-disabled": "true" }, "Proponer alternativas"),
-      el("p", { class: "tenue" }, "Falta la clave de Anthropic: el humanizador necesita a Claude.")
-    );
-    return contenedor;
-  }
-  const estado = el("p", { class: "tenue", "aria-live": "polite" });
-  const lista = el("div", { class: "lista-alternativas" });
-  const boton = el("button", {
-    type: "button",
-    class: "boton secundario pequeno",
-    onclick: () => pedirAlternativas(obj, boton, estado, lista, contenedor),
-  }, "Proponer alternativas");
-  contenedor.append(boton, estado, lista);
-  return contenedor;
-}
+const capituloEditado = () => S.sucio || S.ediciones.corrector[S.capitulo] !== undefined;
 
-async function pedirAlternativas(obj, boton, estado, lista, contenedor) {
-  if (S.aplicando) return;
-  if (S.sucio || S.ediciones.corrector[S.capitulo] !== undefined) {
-    estado.textContent = "Has editado este capítulo a mano: pulsa «Reanalizar» antes de pedir alternativas.";
-    return;
-  }
+/** Pide alternativas para el fragmento. Devuelve null si mientras tanto ha cambiado el análisis. */
+async function pedirAlternativas(obj) {
+  if (S.aplicando) return null;
+  if (capituloEditado()) throw avisoError("Has editado este capítulo a mano: pulsa «Reanalizar» antes de pedir alternativas.");
   const inf = informe();
-  if (!inf) return;
-  boton.disabled = true;
-  estado.textContent = "Buscando alternativas que suenen a ti…";
-  vaciar(lista);
-  try {
-    const res = await api("/api/humanizar", json({
-      texto: inf.texto,
-      inicio: obj.inicio,
-      fin: obj.fin,
-      modo: "corrector",
-    }));
-    if (informe() !== inf) return;
-    estado.textContent = "";
-    const nodos = [];
-    if (res.aviso) nodos.push(el("p", { class: "aviso" }, res.aviso));
-    for (const alt of res.alternativas || []) {
-      nodos.push(crearTarjetaAlternativa(obj, alt, lista, estado, contenedor));
-    }
-    vaciar(lista, nodos);
-  } catch (e) {
-    if (informe() !== inf) return;
-    estado.textContent = "";
-    vaciar(lista, el("p", { class: "error" }, e.message));
-  } finally {
-    boton.disabled = false;
-  }
-}
-
-function crearTarjetaAlternativa(obj, alt, lista, estado, contenedor) {
-  const tarjeta = el("div", { class: "tarjeta-alternativa" });
-  const parrafoTexto = el("p", { class: "alt-texto" }, alt.texto);
-  const cifras = el("p", { class: "cifra-linea alt-cifras" }, alt.resumen_cifras);
-  const zonaEditor = el("div", { class: "alt-zona-editor", hidden: true });
-  const acciones = el("div", { class: "fila-controles alt-acciones" },
-    el("button", {
-      type: "button",
-      class: "boton pequeno",
-      onclick: () => aplicarAlternativa(obj.inicio, obj.fin, alt.texto, estado, contenedor),
-    }, "Aplicar"),
-    el("button", {
-      type: "button",
-      class: "boton secundario pequeno",
-      onclick: () => abrirEditorAlternativa(obj, alt.texto, zonaEditor, acciones, estado, contenedor),
-    }, "Editar y aplicar"),
-    el("button", {
-      type: "button",
-      class: "boton secundario pequeno",
-      onclick: () => {
-        tarjeta.remove();
-        if (!lista.querySelector(".tarjeta-alternativa")) {
-          estado.textContent = "Alternativas descartadas.";
-        }
-      },
-    }, "Descartar"),
-  );
-  tarjeta.append(parrafoTexto, cifras, acciones, zonaEditor);
-  return tarjeta;
-}
-
-function abrirEditorAlternativa(obj, textoInicial, zonaEditor, acciones, estado, contenedor) {
-  const area = el("textarea", { class: "alt-editor", rows: "4", "aria-label": "Editar alternativa" });
-  area.value = textoInicial;
-  const botones = el("div", { class: "fila-controles" },
-    el("button", {
-      type: "button",
-      class: "boton pequeno",
-      onclick: () => {
-        const editado = area.value.trim();
-        if (!editado) return;
-        aplicarAlternativa(obj.inicio, obj.fin, editado, estado, contenedor);
-      },
-    }, "Aplicar edición"),
-    el("button", {
-      type: "button",
-      class: "boton secundario pequeno",
-      onclick: () => {
-        vaciar(zonaEditor);
-        zonaEditor.hidden = true;
-        acciones.hidden = false;
-      },
-    }, "Cancelar"),
-  );
-  vaciar(zonaEditor, area, botones);
-  zonaEditor.hidden = false;
-  acciones.hidden = true;
-  area.focus();
+  if (!inf) return null;
+  const res = await api("/api/humanizar", json({ texto: inf.texto, inicio: obj.inicio, fin: obj.fin, modo: "corrector" }));
+  return informe() === inf ? res : null;
 }
 
 function encontrarBloqueParaReanalizar(inf, inicio, fin) {
@@ -660,22 +469,14 @@ function actualizarCapitulos(inf) {
   }
 }
 
-function bloquearHumanizador(contenedor, bloqueado) {
-  if (!contenedor) return;
-  contenedor.querySelectorAll("button, textarea").forEach((n) => { n.disabled = bloqueado; });
-}
-
-async function aplicarAlternativa(inicio, fin, textoNuevo, estado, contenedor) {
+/** Sustituye [inicio, fin) por `textoNuevo` y reanaliza ese tramo. El aviso de «editado a mano» llega como error. */
+async function aplicarAlternativa(inicio, fin, textoNuevo) {
   if (S.aplicando) return;
   const inf = informe();
   if (!inf) return;
-  if (S.sucio || S.ediciones.corrector[S.capitulo] !== undefined) {
-    if (estado) estado.textContent = "Has editado este capítulo a mano: pulsa «Reanalizar» antes de aplicar alternativas.";
-    return;
-  }
+  if (capituloEditado()) throw avisoError("Has editado este capítulo a mano: pulsa «Reanalizar» antes de aplicar alternativas.");
 
   S.aplicando = true;
-  bloquearHumanizador(contenedor, true);
 
   // Instantánea previa (incluye ediciones de otros capítulos).
   S.pilaDeshacer.push({
@@ -714,8 +515,7 @@ async function aplicarAlternativa(inicio, fin, textoNuevo, estado, contenedor) {
   inf.marcas.forEach((m, i) => { m.id = i; m.capitulo = capituloDePosicion(inf, m.inicio); });
   inf.grupos.forEach((g, i) => { g.id = i; g.capitulo = capituloDePosicion(inf, g.inicio); });
   actualizarCapitulos(inf);
-
-  if (estado) estado.textContent = "Reanalizando este tramo…";
+  informeCambiado(inf); // las posiciones ya no valen para la ventana de resultados
 
   try {
     const bloqueTexto = inf.texto.slice(bloqueIni, bloqueFinDespues);
@@ -745,17 +545,17 @@ async function aplicarAlternativa(inicio, fin, textoNuevo, estado, contenedor) {
     inf.grupos.forEach((g, i) => { g.id = i; g.capitulo = capituloDePosicion(inf, g.inicio); });
 
     actualizarCapitulos(inf);
+    informeCambiado(inf);
     const grupoActual = inf.grupos.find((g) => solapa(g.inicio, g.fin, inicio, inicio + textoNuevo.length));
     S.seleccion = grupoActual ? { tipo: "g", id: grupoActual.id } : null;
     pintarResultado();
   } catch (e) {
     if (informe() !== inf) return;
     S.seleccion = null;
+    S.avisoFragmento = `Cambio aplicado, pero no se pudo reanalizar el tramo: ${e.message}`;
     pintarResultado();
-    vaciar($("#fragmento-cuerpo"), el("p", { class: "aviso" }, `Cambio aplicado, pero no se pudo reanalizar el tramo: ${e.message}`));
   } finally {
     S.aplicando = false;
-    bloquearHumanizador(contenedor, false);
   }
 }
 
@@ -793,59 +593,10 @@ function mover(paso) {
   $("#fragmento").focus({ preventScroll: true });
 }
 
-function prueba(inf, m) {
-  return el("li", { class: "prueba" },
-    el("blockquote", {}, `«${cita(inf.texto, m.inicio, m.fin, 600)}»`),
-    m.predicciones_texto.map((t) => el("p", { class: "cifra-linea" }, t)),
-    m.evidencias_texto.map((t) => el("p", { class: "cifra-linea" }, t)),
-    m.rasgos.length ? el("p", {}, el("strong", {}, "Rasgos: "), m.rasgos.join(" · ")) : null,
-    m.opinion_del_modelo ? el("p", { class: "tenue" }, "Opinión del modelo: no encaja en ningún rasgo de la lista.") : null,
-    m.explicacion ? el("p", {}, m.explicacion) : null,
-    m.pangram_texto ? el("p", { class: "tenue" }, `Pangram en este tramo: ${m.pangram_texto}`) : null,
-    el("p", {}, el("button", { type: "button", class: "enlace", onclick: () => seleccionar("m", m.id) }, "Ver en el texto")));
-}
-
-function porCapitulo(inf, lista, pintar) {
-  if (inf.capitulos.length < 2) return [el("ol", {}, lista.map(pintar))];
-  const salida = [];
-  inf.capitulos.forEach((c, i) => {
-    const aqui = lista.filter((x) => x.capitulo === i);
-    if (aqui.length) salida.push(el("h4", {}, c.titulo), el("ol", {}, aqui.map(pintar)));
-  });
-  return salida;
-}
-
 function pintarPruebas(inf, juez) {
   const caja = $("#pruebas");
   caja.hidden = !juez;
-  if (!juez) return;
-  const hallazgos = inf.marcas.filter((m) => m.tipo === "hallazgo");
-  const confirmadas = hallazgos.filter((m) => !m.solo_claude);
-  const indicios = hallazgos.filter((m) => m.solo_claude);
-  const partes = [];
-  if (inf.capitulos.length > 1) {
-    partes.push(el("h3", {}, "Capítulos"), el("div", { class: "tabla-envoltorio" }, el("table", { class: "tabla" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Capítulo"), el("th", { scope: "col", class: "num" }, "IA"), el("th", { scope: "col", class: "num" }, "Hallazgos"))),
-      el("tbody", {}, inf.capitulos.map((c) => el("tr", {}, el("td", {}, c.titulo), el("td", { class: "num" }, c.porcentaje_texto), el("td", { class: "num" }, String(c.hallazgos))))))));
-  }
-  partes.push(el("h3", {}, "Pruebas"));
-  if (confirmadas.length) partes.push(...porCapitulo(inf, confirmadas, (m) => prueba(inf, m)));
-  else if (!hallazgos.length && inf.grupos.some((g) => g.intensidad >= 2)) {
-    const grupos = inf.grupos.filter((g) => g.intensidad >= 2);
-    partes.push(el("p", { class: "tenue" }, "Sin lectura de Claude: estos son los grupos de párrafos que el detector propio marca."));
-    partes.push(...porCapitulo(inf, grupos, (g) => el("li", { class: "prueba" },
-      el("blockquote", {}, `«${cita(inf.texto, g.inicio, g.fin, 300)}»`),
-      el("p", { class: "cifra-linea" }, g.texto),
-      g.evidencias_texto.map((t) => el("p", { class: "cifra-linea" }, t)),
-      el("p", {}, el("button", { type: "button", class: "enlace", onclick: () => seleccionar("g", g.id) }, "Ver en el texto")))));
-  } else partes.push(el("p", { class: "tenue" }, "Ninguna prueba confirmada en este análisis."));
-  if (indicios.length) {
-    partes.push(el("h3", {}, "Indicios no confirmados por Pangram"),
-      el("p", { class: "tenue" }, "Claude los señala, pero ni Pangram ni el detector propio dan a ese tramo una puntuación de 0,5 o más."),
-      ...porCapitulo(inf, indicios, (m) => prueba(inf, m)));
-  }
-  partes.push(el("p", { class: "nota-limites" }, "Ningún detector es infalible. Este informe es un indicio, no una prueba concluyente."));
-  vaciar(caja, partes);
+  if (juez) vaciar(caja, nodosPruebas(inf, seleccionar));
 }
 
 function pintarSueltas(inf) {
@@ -898,6 +649,7 @@ function textoNuevo() {
   S.informes[S.vista] = null;
   S.tareas[S.vista] = null;
   S.seleccion = null;
+  S.avisoFragmento = null;
   S.ediciones[S.vista] = {};
   if (S.vista === "corrector") S.pilaDeshacer = [];
   S.sucio = false;
@@ -910,34 +662,164 @@ function textoNuevo() {
 async function exportarPdf() {
   const inf = informe();
   if (!inf || S.vista !== "juez") return;
-  const boton = $("#boton-pdf");
-  const error = $("#error-pdf");
-  error.hidden = true;
-  error.textContent = "";
-  const textoOriginal = boton.textContent;
-  boton.disabled = true;
-  boton.textContent = "Generando PDF…";
-  try {
-    const respuesta = await fetch("/api/informe.pdf", json({ informe: inf }));
-    if (!respuesta.ok) {
-      let datos = null;
-      try { datos = await respuesta.json(); } catch (_) { /* sin cuerpo JSON */ }
-      throw new Error((datos && datos.error) || "No se ha podido generar el PDF.");
-    }
-    const blob = await respuesta.blob();
-    const url = URL.createObjectURL(blob);
-    const enlace = el("a", { href: url, download: "informe-detectame.pdf" });
-    document.body.append(enlace);
-    enlace.click();
-    enlace.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch (e) {
-    error.textContent = e.message || "No se ha podido generar el PDF.";
-    error.hidden = false;
-  } finally {
-    boton.disabled = false;
-    boton.textContent = textoOriginal;
+  await descargarPdf(inf, $("#boton-pdf"), $("#error-pdf"));
+}
+
+// --- Ventana de resultados ---------------------------------------------------------------
+// «Detectame · Resultados» (resultados.html) enseña veredicto, resumen, fragmento y lista. Esta ventana
+// le manda por un BroadcastChannel el informe ya preparado y atiende sus clics; el humanizador de allí
+// también corre aquí (pedirAlternativas / aplicarAlternativa), para que el texto solo cambie en un sitio.
+
+const R = {
+  id: idDeVentana(), // distingue esta ventana principal de otras abiertas sobre el mismo programa
+  canal: null,
+  abierta: false, // hay una ventana de resultados escuchando: se ocultan aquí la columna y los bloques de abajo
+  ventana: null, // la que abre window.open en el navegador
+  vista: "corrector", // último análisis a la vista (por si se está en Alimentar o Configuración)
+  pregunta: null, // cuándo se preguntó «¿sigues ahí?» sin respuesta todavía
+};
+
+function idDeVentana() {
+  let id = null;
+  try { id = sessionStorage.getItem("detectame.ventana"); } catch (_) { /* sin almacenamiento */ }
+  if (!id) {
+    id = Math.random().toString(36).slice(2, 10);
+    try { sessionStorage.setItem("detectame.ventana", id); } catch (_) { /* sin almacenamiento */ }
   }
+  return id;
+}
+
+// Cada versión del informe lleva un número: lo que pide la otra ventana con un número viejo ya no vale.
+let contadorGeneracion = 0;
+const generaciones = new WeakMap();
+function generacionDe(inf) {
+  if (!inf) return 0;
+  if (!generaciones.has(inf)) generaciones.set(inf, ++contadorGeneracion);
+  return generaciones.get(inf);
+}
+function informeCambiado(inf) { if (inf) generaciones.delete(inf); }
+
+function enviar(mensaje) {
+  if (R.canal) R.canal.postMessage({ ...mensaje, de: R.id });
+}
+
+function publicarEstado() {
+  if (!R.canal) return;
+  const vista = S.vista === "corrector" || S.vista === "juez" ? S.vista : R.vista;
+  const inf = S.informes[vista];
+  const actual = vista === S.vista;
+  enviar({
+    tipo: "estado", vista, informe: inf, generacion: generacionDe(inf),
+    enCurso: Boolean(S.tareas[vista] && !inf),
+    seleccion: actual ? S.seleccion : null, capitulo: actual ? S.capitulo : 0,
+    aviso: actual ? S.avisoFragmento : null,
+    claude: Boolean(S.servidor.claude),
+  });
+}
+
+function publicarSeleccion() {
+  if (!R.canal || !informe()) return;
+  enviar({
+    tipo: "seleccion", vista: S.vista, generacion: generacionDe(informe()),
+    seleccion: S.seleccion, capitulo: S.capitulo, aviso: S.avisoFragmento,
+  });
+}
+
+function marcarResultados(abierta) {
+  R.abierta = abierta;
+  document.body.classList.toggle("con-resultados", abierta);
+}
+// La ventana nativa avisa así cuando se cierra la de resultados (por si la página no llega a despedirse).
+window.detectameResultadosCerrada = () => marcarResultados(false);
+
+/** True dentro de la ventana propia de Detectame (WebView2); allí no se usa window.open. */
+const enVentanaPropia = () => Boolean(window.chrome && window.chrome.webview);
+
+/** La API que pywebview inyecta al cargar la página; se espera un poco por si aún no ha llegado. */
+function apiVentana() {
+  const lista = () => window.pywebview && window.pywebview.api && typeof window.pywebview.api.abrir_resultados === "function";
+  if (lista()) return Promise.resolve(window.pywebview.api);
+  return new Promise((ok) => {
+    const espera = setTimeout(() => ok(null), 5000);
+    window.addEventListener("pywebviewready", () => { clearTimeout(espera); ok(lista() ? window.pywebview.api : null); }, { once: true });
+  });
+}
+
+/** Abre la ventana de resultados, o la trae al frente si ya está abierta. */
+async function abrirResultados() {
+  if (enVentanaPropia()) {
+    const pv = await apiVentana();
+    if (!pv) return false;
+    try { return Boolean(await pv.abrir_resultados(R.id)); } catch (_) { return false; }
+  }
+  // En el navegador, window.open va sin esperas delante para que no lo bloquee el filtro de ventanas emergentes.
+  if (R.ventana && !R.ventana.closed) { R.ventana.focus(); return true; }
+  const ventana = window.open(`/resultados?de=${encodeURIComponent(R.id)}`, "detectame-resultados", "width=560,height=860");
+  if (!ventana) return false;
+  R.ventana = ventana;
+  return true;
+}
+
+/** Lleva la ventana principal al análisis del que habla la de resultados. */
+function alAnalisisDe(m) {
+  if (m.vista !== "corrector" && m.vista !== "juez") return false;
+  if (S.vista !== m.vista) mostrarVista(m.vista);
+  return Boolean(informe()) && m.generacion === generacionDe(informe());
+}
+
+async function responder(m) {
+  const contestar = (datos) => enviar({ tipo: "respuesta", n: m.n, ...datos });
+  const cambiado = "El análisis ha cambiado: vuelve a elegir el fragmento.";
+  try {
+    if (m.vista !== "corrector" || S.vista !== "corrector") throw avisoError("Las alternativas solo están en el corrector.");
+    const inf = informe();
+    if (!inf || m.generacion !== generacionDe(inf)) throw avisoError(cambiado);
+    const obj = objetoDe(inf, m.seleccion);
+    if (!obj) throw avisoError(cambiado);
+    const datos = m.tipo === "pedir-alternativas" ? await pedirAlternativas(obj) : await aplicarAlternativa(obj.inicio, obj.fin, m.texto);
+    contestar({ ok: true, datos: datos === undefined ? null : datos });
+  } catch (e) {
+    contestar({ ok: false, error: e.message, aviso: Boolean(e.aviso) });
+  }
+}
+
+/** Por si la de resultados se cierra sin despedirse (pasa al cerrar la pestaña o la ventana de golpe):
+ * cada pocos segundos se le pregunta si sigue ahí; si no contesta, aquí vuelve la columna de resultados. */
+function vigilarResultados() {
+  setInterval(() => {
+    if (!R.abierta) return;
+    if ((R.ventana && R.ventana.closed) || (R.pregunta && Date.now() - R.pregunta > 6000)) {
+      R.pregunta = null;
+      marcarResultados(false);
+      return;
+    }
+    if (!R.pregunta) { R.pregunta = Date.now(); enviar({ tipo: "sigues" }); }
+  }, 3000);
+}
+
+function atenderMensaje(m) {
+  if (!m || typeof m !== "object") return;
+  if (m.tipo === "hola" && (m.de === R.id || !m.de)) { R.pregunta = null; marcarResultados(true); publicarEstado(); return; }
+  if (m.de !== R.id) return;
+  if (m.tipo === "sigo") { R.pregunta = null; if (!R.abierta) marcarResultados(true); return; }
+  switch (m.tipo) {
+    case "adios": R.pregunta = null; marcarResultados(false); break;
+    case "seleccionar": if (alAnalisisDe(m)) seleccionar(m.seleccion.tipo, m.seleccion.id); break;
+    case "capitulo": if (alAnalisisDe(m)) irACapitulo(m.indice); break;
+    case "mover": if (alAnalisisDe(m)) mover(m.paso); break;
+    case "pedir-alternativas":
+    case "aplicar-alternativa": responder(m); break;
+    default: break;
+  }
+}
+
+function abrirCanal() {
+  if (!("BroadcastChannel" in window)) return;
+  R.canal = new BroadcastChannel(NOMBRE_CANAL);
+  R.canal.onmessage = (e) => atenderMensaje(e.data);
+  enviar({ tipo: "principal-lista" });
+  window.addEventListener("pagehide", () => enviar({ tipo: "principal-cerrada" }));
+  vigilarResultados();
 }
 
 // --- Alimentar ---------------------------------------------------------------------------
@@ -1207,6 +1089,7 @@ async function refrescarEstadoServidor() {
   $("#aviso-demo").hidden = !S.servidor.demo;
   actualizarEstadoClaude();
   pintarAvisoClavesExternas();
+  publicarEstado(); // el humanizador de la ventana de resultados depende de la clave de Anthropic
 }
 
 async function cargarConfiguracion() {
@@ -1278,6 +1161,7 @@ async function salirAplicacion() {
   if (!window.confirm("¿Cerrar Detectame?")) return;
   for (const modo of ["corrector", "juez"]) clearInterval(S.sondeos[modo]);
   try { await api("/api/salir", { method: "POST" }); } catch (_) { /* el servidor puede haberse apagado ya */ }
+  enviar({ tipo: "principal-cerrada", salir: true });
   $("#vista-analisis").hidden = true;
   $("#vista-alimentar").hidden = true;
   $("#vista-configuracion").hidden = true;
@@ -1311,6 +1195,7 @@ function enlazar() {
   $("#boton-deshacer").addEventListener("click", deshacerCambio);
   $("#boton-nuevo").addEventListener("click", textoNuevo);
   $("#boton-pdf").addEventListener("click", exportarPdf);
+  $("#boton-ver-resultados").addEventListener("click", abrirResultados);
   $("#boton-anterior").addEventListener("click", () => mover(-1));
   $("#boton-siguiente").addEventListener("click", () => mover(1));
 
@@ -1360,6 +1245,7 @@ function enlazar() {
 
 async function arrancar() {
   enlazar();
+  abrirCanal();
   rellenarCapas();
   await refrescarEstadoServidor();
   for (const modo of ["corrector", "juez"]) {

@@ -28,7 +28,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-tema]) {
     --fondo: #191714;
     --superficie: #221f1b;
     --borde: #3d3830;
@@ -50,6 +50,78 @@
     --cifras: #6fc6cf;
     --activa: #7fb0ff;
   }
+}
+
+/* Temas elegidos en Configuración → Apariencia (tema.js). Sin elección, siguen a Windows. */
+:root[data-tema="claro"] { color-scheme: light; }
+:root[data-tema="oscuro"] {
+  color-scheme: dark;
+    --fondo: #191714;
+    --superficie: #221f1b;
+    --borde: #3d3830;
+    --texto: #ece6dc;
+    --tenue: #b3aa9b;
+    --acento: #e0a372;
+    --acento-texto: #1b1611;
+    --foco: #7fb0ff;
+    --aviso-fondo: #3a2f17;
+    --aviso-borde: #b98a2c;
+    --error: #ff9b8f;
+    --discrepancia-fondo: #45231f;
+    --i1-fondo: #3a3020;
+    --i1-trazo: #e2b85a;
+    --i2-fondo: #5a3a1c;
+    --i2-trazo: #f39a52;
+    --i3-fondo: #6e2a22;
+    --i3-trazo: #ff8f7f;
+    --cifras: #6fc6cf;
+    --activa: #7fb0ff;
+}
+:root[data-tema="papel"] {
+  color-scheme: light;
+  --fondo: #f1e7d0;
+  --superficie: #f8f0dc;
+  --borde: #d6c6a2;
+  --texto: #3b2f1e;
+  --tenue: #6b5b42;
+  --acento: #8a4b16;
+  --acento-texto: #fff8ea;
+  --foco: #2d5f9a;
+  --aviso-fondo: #f3e2b5;
+  --aviso-borde: #b98a2c;
+  --error: #9b2a1c;
+  --discrepancia-fondo: #f0d6c8;
+  --i1-fondo: #f2e3b6;
+  --i1-trazo: #8c6200;
+  --i2-fondo: #edcf9e;
+  --i2-trazo: #a24c0b;
+  --i3-fondo: #e8b39b;
+  --i3-trazo: #9b2a1c;
+  --cifras: #245f66;
+  --activa: #2d5f9a;
+}
+:root[data-tema="contraste"] {
+  color-scheme: dark;
+  --fondo: #000000;
+  --superficie: #0b0b0b;
+  --borde: #ffffff;
+  --texto: #ffffff;
+  --tenue: #e6e6e6;
+  --acento: #ffd400;
+  --acento-texto: #000000;
+  --foco: #00e5ff;
+  --aviso-fondo: #2b2400;
+  --aviso-borde: #ffd400;
+  --error: #ff6b6b;
+  --discrepancia-fondo: #3a0000;
+  --i1-fondo: #2b2400;
+  --i1-trazo: #ffd400;
+  --i2-fondo: #3a1c00;
+  --i2-trazo: #ff9e3d;
+  --i3-fondo: #3a0000;
+  --i3-trazo: #ff6b6b;
+  --cifras: #7ef0ff;
+  --activa: #00e5ff;
 }
 
 * { box-sizing: border-box; }
@@ -220,6 +292,37 @@ mark.m.activa { outline: 2px solid var(--activa); outline-offset: 1px; }
 .cifras-sueltas summary { cursor: pointer; font-weight: 600; }
 .enlace { font: inherit; color: var(--acento); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 
+/* Con la ventana de resultados abierta, aquí solo quedan el índice y el texto. */
+.con-resultados .lateral, .con-resultados #resumen-libro, .con-resultados #pruebas, .con-resultados #cifras-sueltas { display: none; }
+.con-resultados .rejilla { grid-template-columns: minmax(0, 1fr); }
+.con-resultados .rejilla:has(.indice:not([hidden])) { grid-template-columns: 13rem minmax(0, 1fr); }
+.con-resultados .resultado, .con-resultados .resultado:has(.indice:not([hidden])) { max-width: 68rem; }
+
+/* --- Ventana de resultados ------------------------------------------------------------- */
+.pagina-resultados main { padding: 1rem 1rem 2rem; max-width: 46rem; }
+.pagina-resultados .cabecera { gap: 1rem; padding: .5rem 1rem; }
+.pagina-resultados .marca-app { font-size: 1.1rem; }
+.vista-resultados { color: var(--tenue); font-size: .9rem; }
+.pagina-resultados .resumen-libro { display: block; }
+.fragmento .cabecera-caja { display: flex; align-items: center; gap: .4rem; margin-bottom: .6rem; }
+.fragmento .cabecera-caja h3 { margin: 0; flex: 1; }
+.lista-sospechosos { margin: 0; padding-left: 2.2rem; }
+.lista-sospechosos li { margin: 0 0 .15rem; }
+.lista-sospechosos button {
+  display: block; width: 100%; text-align: left; font: inherit; color: var(--texto);
+  background: none; border: 0; border-left: 3px solid transparent; border-radius: 0 3px 3px 0;
+  padding: .3rem .45rem; cursor: pointer;
+}
+.lista-sospechosos button:hover { background: var(--fondo); }
+.lista-sospechosos button[aria-current="true"] { border-left-color: var(--activa); background: var(--fondo); }
+.lista-sospechosos .cita-corta { display: block; font: italic .95rem/1.45 var(--serif); }
+.lista-sospechosos .motivo { display: block; font-size: .82rem; color: var(--tenue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lista-sospechosos .i3 .motivo { color: var(--i3-trazo); }
+.lista-sospechosos .i2 .motivo { color: var(--i2-trazo); }
+.caja-lista { max-height: 45vh; overflow-y: auto; }
+.lista-capitulo { margin: .8rem 0 .2rem; font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--tenue); }
+.pagina-resultados .pruebas { margin-top: 0; }
+
 /* --- Alimentar ------------------------------------------------------------------------- */
 .intro { max-width: 52rem; margin-top: -.3rem; }
 .rejilla-alimentar { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1.5rem; align-items: start; }
@@ -277,7 +380,8 @@ mark.m.activa { outline: 2px solid var(--activa); outline-offset: 1px; }
 
 /* --- Estrecho -------------------------------------------------------------------------- */
 @media (max-width: 1100px) {
-  .rejilla, .rejilla:has(.indice:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  .rejilla, .rejilla:has(.indice:not([hidden])),
+  .con-resultados .rejilla:has(.indice:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
   .lateral, .indice { position: static; max-height: none; }
   .rejilla-alimentar { grid-template-columns: minmax(0, 1fr); }
 }
@@ -287,3 +391,13 @@ mark.m.activa { outline: 2px solid var(--activa); outline-offset: 1px; }
   .texto { padding: 1rem 1rem 1rem 3.8rem; }
   .margen { left: -3.5rem; width: 3rem; }
 }
+
+/* Configuración → Apariencia */
+.temas { border: 0; padding: 0; margin: .5rem 0 0; display: grid; gap: .45rem; }
+.tema-opcion { display: flex; align-items: center; gap: .55rem; cursor: pointer; }
+.muestra { display: inline-block; width: 2.2rem; height: 1.2rem; border-radius: 4px; border: 1px solid var(--borde); }
+.muestra-sistema { background: linear-gradient(90deg, #f7f4ee 50%, #191714 50%); }
+.muestra-claro { background: linear-gradient(90deg, #f7f4ee 70%, #7a3b12 70%); }
+.muestra-oscuro { background: linear-gradient(90deg, #191714 70%, #e0a372 70%); }
+.muestra-papel { background: linear-gradient(90deg, #f1e7d0 70%, #8a4b16 70%); }
+.muestra-contraste { background: linear-gradient(90deg, #000 70%, #ffd400 70%); }
