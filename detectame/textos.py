@@ -119,27 +119,88 @@ def _etiqueta(elemento: ET.Element) -> str:
     return elemento.tag.rsplit("}", 1)[-1]
 
 
+def _normalizar_ruta_zip(ruta: str) -> str:
+    limpia = posixpath.normpath(ruta.strip().replace("\\", "/")).lstrip("/")
+    return "" if limpia == "." else limpia
+
+
+def _buscar_en_zip(nombres: dict[str, str], minusculas: dict[str, str], ruta: str) -> str | None:
+    for candidata in (ruta, unquote(ruta)):
+        norm = _normalizar_ruta_zip(candidata)
+        if norm in nombres:
+            return nombres[norm]
+        if norm.lower() in minusculas:
+            return minusculas[norm.lower()]
+    return None
+
+
+def _decodificar_html(datos: bytes) -> str:
+    try:
+        return datos.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return datos.decode("latin-1")
+
+
+def _es_item_html(item: ET.Element) -> bool:
+    tipo = (item.get("media-type") or "").lower()
+    if "html" in tipo:
+        return True
+    if not tipo:
+        href = (item.get("href") or "").split("#", 1)[0].lower()
+        return href.endswith((".xhtml", ".html", ".htm"))
+    return False
+
+
 def _leer_epub(datos: bytes) -> str:
     try:
         with zipfile.ZipFile(io.BytesIO(datos)) as z:
-            contenedor = ET.fromstring(z.read("META-INF/container.xml"))
-            ruta_opf = next(e.get("full-path") for e in contenedor.iter() if _etiqueta(e) == "rootfile")
-            opf = ET.fromstring(z.read(ruta_opf))
-            carpeta = posixpath.dirname(ruta_opf)
-            manifiesto = {e.get("id"): e for e in opf.iter() if _etiqueta(e) == "item"}
+            nombres = {_normalizar_ruta_zip(n): n for n in z.namelist()}
+            minusculas = {k.lower(): v for k, v in nombres.items()}
+            cont_nombre = _buscar_en_zip(nombres, minusculas, "META-INF/container.xml")
+            ruta_opf_raw: str | None = None
+            if cont_nombre is not None:
+                contenedor = ET.fromstring(z.read(cont_nombre))
+                ruta_opf_raw = next(
+                    (e.get("full-path") for e in contenedor.iter() if _etiqueta(e) == "rootfile" and e.get("full-path")),
+                    None,
+                )
+            opf_nombre = _buscar_en_zip(nombres, minusculas, ruta_opf_raw) if ruta_opf_raw else None
+            if opf_nombre is None:
+                opf_nombre = next((n for n in z.namelist() if n.lower().endswith(".opf")), None)
+            if opf_nombre is None:
+                raise KeyError("OPF no encontrado")
+
+            opf = ET.fromstring(z.read(opf_nombre))
+            carpeta = posixpath.dirname(_normalizar_ruta_zip(opf_nombre))
+            items_manifiesto = [e for e in opf.iter() if _etiqueta(e) == "item"]
+            manifiesto = {e.get("id"): e for e in items_manifiesto if e.get("id")}
+            itemrefs = [e for e in opf.iter() if _etiqueta(e) == "itemref"]
+            secuencia = [manifiesto.get(ref.get("idref")) for ref in itemrefs] if itemrefs else items_manifiesto
+
             parrafos: list[str] = []
-            for ref in (e for e in opf.iter() if _etiqueta(e) == "itemref"):
-                item = manifiesto.get(ref.get("idref"))
+            leidos = 0
+            faltantes = 0
+            for item in secuencia:
                 if item is None or "nav" in (item.get("properties") or "").split():
                     continue
-                if "html" not in (item.get("media-type") or ""):
+                if not _es_item_html(item):
                     continue
-                ruta = posixpath.normpath(posixpath.join(carpeta, unquote(item.get("href", "").split("#")[0])))
+                href = (item.get("href") or "").split("#", 1)[0].strip()
+                if not href:
+                    continue
+                objetivo = posixpath.join(carpeta, href.replace("\\", "/"))
+                entrada = _buscar_en_zip(nombres, minusculas, objetivo)
+                if entrada is None:
+                    faltantes += 1
+                    continue
                 extractor = _ExtractorXhtml()
-                extractor.feed(z.read(ruta).decode("utf-8", errors="replace"))
+                extractor.feed(_decodificar_html(z.read(entrada)))
                 extractor.close()
                 extractor._cerrar()
                 parrafos.extend(extractor.parrafos)
+                leidos += 1
+            if leidos == 0 and faltantes > 0:
+                raise KeyError("Ningún capítulo legible")
     except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, ValueError, OSError) as error:
         raise ValueError("No he podido leer el EPUB: el archivo está dañado o no es un EPUB válido.") from error
     return "\n\n".join(parrafos)

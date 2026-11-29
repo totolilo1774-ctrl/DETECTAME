@@ -282,11 +282,19 @@ def test_pdf_acepta_informe_dataclass_y_dict():
 
 
 def test_pdf_rapido_con_grupos_y_cifras_sueltas_y_discrepancia():
-    texto_orig = "Primer párrafo bastante uniforme con frases de quince palabras exactas. Segundo tramo parecido."
-    t = Tramo(0, len(texto_orig), texto_orig)
-    ev = _evidencia(t, "Ningún párrafo humano de tu base tiene las frases tan uniformes en longitud.")
+    p1 = "Primer párrafo bastante uniforme con frases de quince palabras exactas."
+    p2 = "Segundo párrafo con vocabulario pobre fuera del grupo marcado."
+    texto_orig = f"{p1}\n\n{p2}"
+    t1 = Tramo(0, len(p1), p1)
+    t2 = Tramo(texto_orig.index(p2), len(texto_orig), p2)
+    ev1 = _evidencia(t1, "Ningún párrafo humano de tu base tiene las frases tan uniformes en longitud.")
+    ev2 = _evidencia(
+        t2,
+        "Solo el 0,5 % de los párrafos humanos de tu base tiene un vocabulario tan pobre.",
+        clave="riqueza_lexica",
+    )
     pred = Prediccion(
-        tramo=t,
+        tramo=t1,
         probabilidad_ia=0.88,
         contribuciones=[Contribucion("variacion_frases", "la uniformidad de las frases", 100.0)],
         texto="88 % IA. El 100 % del peso viene de la uniformidad de las frases.",
@@ -299,7 +307,7 @@ def test_pdf_rapido_con_grupos_y_cifras_sueltas_y_discrepancia():
         segunda_opinion=0.15,
         texto=texto_orig,
         hallazgos=[],
-        evidencias=[ev],
+        evidencias=[ev1, ev2],
         ventanas=[],
         predicciones=[pred],
         nivel="rapido",
@@ -309,6 +317,9 @@ def test_pdf_rapido_con_grupos_y_cifras_sueltas_y_discrepancia():
     assert "88 % IA. El 100 % del peso viene de la uniformidad de las frases." in texto
     assert "Cifras fuera de lo normal sin hallazgo de Claude" in texto
     assert "análisis rápido" in texto
+    # ev1 ya salió dentro del grupo marcado: no debe repetirse en la sección de cifras sueltas
+    assert texto.count("tan uniformes en longitud") == 1
+    assert "un vocabulario tan pobre" in texto.split("Cifras fuera de lo normal sin hallazgo de Claude", 1)[1]
 
 
 def test_pdf_emojis_y_caracteres_de_control():
@@ -445,3 +456,123 @@ def test_pdf_validacion_dict_invalido_lanza_value_error():
     for malo in invalidos:
         with pytest.raises(ValueError):
             generar_pdf(malo)
+
+
+def test_pdf_pangram_en_tramo_en_porcentaje():
+    inf = informe_ejemplo(porcentaje=0.82, fuente="pangram")
+    texto = extraer_texto_pdf(generar_pdf(inf))
+    assert "Pangram en este tramo: 82 %" in texto
+    assert "Pangram en este tramo: 0,82" not in texto
+
+    # Dict sintético sin hallazgos/evidencias ni ventanas con pangram_texto decimal
+    sintetico = {
+        "texto": "Frase de prueba breve.",
+        "veredicto": {"fuente": "pangram", "porcentaje_ia": 0.82, "categoria": "probablemente IA"},
+        "marcas": [
+            {
+                "tipo": "hallazgo",
+                "inicio": 0,
+                "fin": 22,
+                "intensidad": 3,
+                "solo_claude": False,
+                "explicacion": "Prueba sintética.",
+                "pangram_texto": "0,82",
+            }
+        ],
+    }
+    texto_sin = extraer_texto_pdf(generar_pdf(sintetico))
+    assert "Pangram en este tramo: 82 %" in texto_sin
+    assert "Pangram en este tramo: 0,82" not in texto_sin
+
+
+def test_pdf_pangram_bloques_usa_formato_num():
+    inf = informe_ejemplo(
+        porcentaje=0.86,
+        fuente="propio",
+        segunda_opinion=0.74,
+        pangram_parcial=True,
+        pangram_bloques=(12_000, 15_000),
+    )
+    texto = extraer_texto_pdf(generar_pdf(inf))
+    assert "Pangram: 74 % de IA (sobre 12.000 de 15.000 bloques)" in texto
+
+
+def test_pdf_rapido_sin_evidencias_fuera_de_grupos_omite_seccion_sueltas():
+    texto_orig = "Primer párrafo bastante uniforme con frases de quince palabras exactas."
+    t = Tramo(0, len(texto_orig), texto_orig)
+    ev = _evidencia(t, "Ningún párrafo humano de tu base tiene las frases tan uniformes en longitud.")
+    pred = Prediccion(
+        tramo=t,
+        probabilidad_ia=0.88,
+        contribuciones=[Contribucion("variacion_frases", "la uniformidad de las frases", 100.0)],
+        texto="88 % IA. El 100 % del peso viene de la uniformidad de las frases.",
+    )
+    inf = informe_ejemplo(
+        porcentaje=0.88,
+        fuente="propio",
+        lectura_claude="",
+        texto=texto_orig,
+        hallazgos=[],
+        evidencias=[ev],
+        ventanas=[],
+        predicciones=[pred],
+        nivel="rapido",
+    )
+    texto = extraer_texto_pdf(generar_pdf(inf))
+    assert texto.count("tan uniformes en longitud") == 1
+    assert "Cifras fuera de lo normal sin hallazgo de Claude" not in texto
+
+
+def test_pdf_reconstruye_desde_crudos_e_ignora_textos_manipulados():
+    rasgos = cargar_rasgos()
+    inf = informe_ejemplo(
+        porcentaje=0.82,
+        fuente="propio",
+        segunda_opinion=0.74,
+        pangram_parcial=True,
+        pangram_bloques=(4, 10),
+    )
+    d = vista_informe(inf, rasgos)
+    # Simular manipulación desde el navegador de todos los textos pre-formateados
+    d["palabras_texto"] = "999.999"
+    d["veredicto"]["porcentaje_texto"] = "1 %"
+    d["veredicto"]["segunda_opinion_texto"] = "Pangram: 0 % MANIPULADO"
+    d["veredicto"]["fuente_texto"] = "FUENTE FALSA"
+    d["capitulos"][0]["porcentaje_texto"] = "2 %"
+    d["marcas"][0]["evidencias_texto"] = ["CIFRA INVENTADA 99 %"]
+    d["marcas"][0]["predicciones_texto"] = ["PREDICCION INVENTADA"]
+    d["marcas"][0]["pangram_texto"] = "0,01"
+
+    texto = extraer_texto_pdf(generar_pdf(d, rasgos=rasgos))
+    assert "82 %" in texto
+    assert "Pangram: 74 % de IA (sobre 4 de 10 bloques)" in texto
+    assert "Solo el 0,8 %" in texto
+    assert "Pangram en este tramo: 82 %" in texto
+    for falso in ("999.999", "MANIPULADO", "FUENTE FALSA", "CIFRA INVENTADA", "PREDICCION INVENTADA"):
+        assert falso not in texto
+
+
+def test_pdf_tope_de_marcas_lanza_value_error():
+    import pytest
+    from detectame.informe_pdf import MAX_MARCAS_PDF, validar_informe_dict
+
+    base = {
+        "texto": "Texto breve.",
+        "veredicto": {"fuente": "pangram", "porcentaje_ia": 0.5, "categoria": "mixto"},
+    }
+    for campo in ("marcas", "hallazgos", "evidencias"):
+        exceso = {**base, campo: [{} for _ in range(MAX_MARCAS_PDF + 1)]}
+        with pytest.raises(ValueError, match="máximo"):
+            validar_informe_dict(exceso)
+
+
+def test_pdf_titulo_base_personalizado():
+    inf = informe_ejemplo()
+    texto = extraer_texto_pdf(
+        generar_pdf(
+            inf,
+            palabras_por_capa={"clasicos": 1000},
+            titulo_base="Base de referencia actual (al exportar)",
+        )
+    )
+    assert "Base de referencia actual (al exportar)" in texto

@@ -47,7 +47,7 @@ def test_solo_claude_si_pangram_bajo():
     inf = informe([hallazgo(0, 24, intensidad=3)], ventanas=[VentanaPangram(0, 54, 0.3, "x", "High")])
     m = vista_informe(inf, RASGOS)["marcas"][0]
     assert m["tipo"] == "hallazgo" and m["solo_claude"] and m["intensidad"] == 1 and m["estilo"] == "discontinuo"
-    assert m["pangram_texto"] == "0,30"
+    assert m["pangram_texto"] == "30 %"
 
 
 def test_intensidad_es_el_maximo_con_la_ventana():
@@ -97,6 +97,8 @@ def test_veredicto_con_textos_hechos():
     v = vista_informe(informe(v=veredicto(fuente="propio", porcentaje_ia=0.82, segunda_opinion=0.4, pangram_parcial=True, pangram_bloques=(4, 6))), RASGOS)["veredicto"]
     assert v["porcentaje_texto"] == "82 %" and v["fuente_texto"] == "detector propio"
     assert v["segunda_opinion_texto"] == "Pangram: 40 % de IA (sobre 4 de 6 bloques)"
+    v2 = vista_informe(informe(v=veredicto(fuente="propio", porcentaje_ia=0.82, segunda_opinion=0.4, pangram_parcial=True, pangram_bloques=(12_000, 15_000))), RASGOS)["veredicto"]
+    assert v2["segunda_opinion_texto"] == "Pangram: 40 % de IA (sobre 12.000 de 15.000 bloques)"
 
 
 def test_sin_veredicto_explica():

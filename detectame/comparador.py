@@ -46,7 +46,7 @@ _METRICAS_TEXTO = {
     ),
     "inicios_repetidos": (
         "Frases que empiezan igual que la anterior",
-        "empieza tan pocas frases igual que la anterior",
+        "repite tan pocos inicios de frase",
         "empieza tantas frases igual que la anterior",
         "pct",
     ),

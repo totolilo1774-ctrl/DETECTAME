@@ -91,10 +91,12 @@ rasgos:
       - '\b(?:en\s+(?:definitiva|resumen|conclusión|síntesis|suma|pocas\s+palabras)|para\s+(?:concluir|resumir))\b'
 
   - id: en_un_mundo_donde
-    nombre: Aperturas genéricas de «en un mundo cada vez más»
+    # El id se conserva por compatibilidad con bases ya creadas; no captura «en un mundo donde».
+    nombre: Aperturas genéricas de época
     descripcion: >
-      Entradas genéricas que sitúan el tema en la época: "en un mundo cada
-      vez más conectado", "en el mundo actual", "en la era digital".
+      Entradas genéricas que sitúan el tema en la actualidad sin concretar:
+      «en un mundo cada vez más conectado», «en el mundo actual», «en la
+      sociedad actual» o «en la era digital».
     patrones:
       - '\ben\s+un\s+mundo\s+(?:cada\s+vez\s+más|en\s+constante)\b'
       - '\ben\s+(?:el\s+mundo|la\s+sociedad|el\s+panorama|el\s+contexto)\s+actual(?:es)?\b'

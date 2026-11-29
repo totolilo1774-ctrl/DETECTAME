@@ -12,7 +12,7 @@ from detectame.analisis import Informe, Presupuesto
 from detectame.formato import num, pct
 from detectame.metricas import Rasgo
 from detectame.textos import Tramo
-from detectame.veredicto import SIN_VEREDICTO
+from detectame.veredicto import AVISO_RESPALDO, SIN_VEREDICTO
 
 UMBRAL_SOPORTE = 0.5
 FUENTES = {"propio": "detector propio", "pangram": "Pangram", "respaldo": "respaldo"}
@@ -54,18 +54,26 @@ def _sin_repetir(textos: list[str]) -> list[str]:
 
 
 def _veredicto(v: dict) -> dict:
-    v["porcentaje_texto"] = _porcentaje(v["porcentaje_ia"])
-    v["fuente_texto"] = FUENTES[v["fuente"]]
+    v = dict(v)
+    fuente = str(v.get("fuente") or "respaldo")
+    v["fuente"] = fuente
+    v["porcentaje_texto"] = _porcentaje(v.get("porcentaje_ia"))
+    v["fuente_texto"] = FUENTES.get(fuente, fuente)
     v["segunda_opinion_texto"] = None
-    if v["segunda_opinion"] is not None:
+    if v.get("segunda_opinion") is not None:
         texto = f"Pangram: {pct(100 * v['segunda_opinion'])} de IA"
-        if v["pangram_parcial"] and v["pangram_bloques"]:
+        if v.get("pangram_parcial") and v.get("pangram_bloques"):
             n, m = v["pangram_bloques"]
-            texto += f" (sobre {n} de {m} bloques)"
+            texto += f" (sobre {num(n)} de {num(m)} bloques)"
         v["segunda_opinion_texto"] = texto
-    v["sin_veredicto_texto"] = SIN_VEREDICTO_TEXTO if v["categoria"] == SIN_VEREDICTO else None
-    lectura = v["lectura_claude"]
+    categoria = str(v.get("categoria") or "")
+    v["categoria"] = categoria
+    v["sin_veredicto_texto"] = SIN_VEREDICTO_TEXTO if categoria == SIN_VEREDICTO else None
+    lectura = str(v.get("lectura_claude") or "")
+    v["lectura_claude"] = lectura
     v["lectura_claude_texto"] = LECTURAS_CLAUDE.get(lectura, f"Claude, por su parte, lo ve {lectura}.") if lectura else None
+    if fuente == "respaldo" and not v.get("aviso") and categoria != SIN_VEREDICTO:
+        v["aviso"] = AVISO_RESPALDO
     return v
 
 
@@ -118,7 +126,7 @@ def _marcas(inf: Informe, nombres: dict[str, str]) -> list[dict]:
             "rasgos": [nombres.get(r, r) for r in h.rasgos],
             "opinion_del_modelo": h.opinion_del_modelo,
             "explicacion": h.explicacion, "sugerencia": h.sugerencia,
-            "pangram_texto": None if pv is None else num(pv, 2),
+            "pangram_texto": _porcentaje(pv),
         })
     sueltas: dict[tuple[int, int], list[str]] = {}
     for e in inf.evidencias:
@@ -133,7 +141,7 @@ def _marcas(inf: Informe, nombres: dict[str, str]) -> list[dict]:
             "solo_claude": False, "estilo": "punteado",
             "predicciones_texto": textos_pred, "evidencias_texto": _sin_repetir(textos),
             "rasgos": [], "opinion_del_modelo": False, "explicacion": None, "sugerencia": None,
-            "pangram_texto": None if pv is None else num(pv, 2),
+            "pangram_texto": _porcentaje(pv),
         })
     marcas.sort(key=lambda m: (m["inicio"], -m["fin"]))
     for i, m in enumerate(marcas):

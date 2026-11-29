@@ -36,7 +36,7 @@ SEMILLA = 0
 NOMBRES_METRICAS = {
     "variacion_frases": ("la variedad de las frases", "la uniformidad de las frases"),
     "riqueza_lexica": ("la riqueza de vocabulario", "la pobreza de vocabulario"),
-    "inicios_repetidos": ("la abundancia de inicios repetidos", "la escasez de inicios repetidos"),
+    "inicios_repetidos": ("la abundancia de inicios repetidos", "la variedad al empezar las frases"),
     "longitud_media_frase": ("las frases largas", "las frases cortas"),
 }
 SIN_MEDIR = "sin medir"

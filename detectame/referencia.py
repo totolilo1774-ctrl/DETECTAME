@@ -6,14 +6,16 @@ más autor, título y ruta del archivo.
 
 import bisect
 import hashlib
+import io
+import posixpath
 import re
 import sqlite3
 import xml.etree.ElementTree as ET
 import zipfile
-import io
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from urllib.parse import unquote
 
 from detectame.metricas import METRICAS, buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.textos import contar_palabras, leer_archivo
@@ -211,7 +213,7 @@ class BaseReferencia:
         self._cache.clear()
 
     def recalcular(self) -> list[str]:
-        """Recalcula cifras y rasgos de cada libro desde su archivo; avisa de los que no están."""
+        """Recalcula cifras y rasgos de cada libro desde su archivo; avisa de los que fallen y continúa."""
         avisos = []
         for libro in self.libros():
             ruta = Path(libro.ruta)
@@ -220,18 +222,24 @@ class BaseReferencia:
                 continue
             try:
                 texto = leer_archivo(ruta.name, ruta.read_bytes())
-            except ValueError as e:
-                avisos.append(f'No puedo leer el archivo de "{libro.titulo}": {e}')
+            except Exception as e:
+                motivo = str(e) or type(e).__name__
+                avisos.append(f'No puedo leer el archivo de "{libro.titulo}": {motivo}')
                 continue
-            with self._con:
-                self._con.execute("DELETE FROM parrafos WHERE libro_id = ?", (libro.id,))
-                self._con.execute("DELETE FROM rasgos WHERE libro_id = ?", (libro.id,))
-                self._con.execute("DELETE FROM parrafos_rasgos WHERE libro_id = ?", (libro.id,))
-                self._con.execute(
-                    "UPDATE libros SET palabras = ?, huella = ? WHERE id = ?",
-                    (contar_palabras(texto), _huella(texto), libro.id),
-                )
-                self._guardar_cifras(libro.id, texto)
+            try:
+                with self._con:
+                    self._con.execute("DELETE FROM parrafos WHERE libro_id = ?", (libro.id,))
+                    self._con.execute("DELETE FROM rasgos WHERE libro_id = ?", (libro.id,))
+                    self._con.execute("DELETE FROM parrafos_rasgos WHERE libro_id = ?", (libro.id,))
+                    self._con.execute(
+                        "UPDATE libros SET palabras = ?, huella = ? WHERE id = ?",
+                        (contar_palabras(texto), _huella(texto), libro.id),
+                    )
+                    self._guardar_cifras(libro.id, texto)
+            except Exception as e:
+                motivo = str(e) or type(e).__name__
+                avisos.append(f'No he podido recalcular "{libro.titulo}": {motivo}')
+                continue
         with self._con:
             self._con.execute(
                 "INSERT OR REPLACE INTO meta (clave, valor) VALUES ('min_palabras', ?)",
@@ -355,10 +363,15 @@ def _local(etiqueta: str) -> str:
 def _desde_epub(datos: bytes) -> tuple[str | None, str | None, int | None]:
     try:
         with zipfile.ZipFile(io.BytesIO(datos)) as z:
-            contenedor = ET.fromstring(z.read("META-INF/container.xml"))
-            opf_ruta = next(e.get("full-path") for e in contenedor.iter() if _local(e.tag) == "rootfile")
-            opf = ET.fromstring(z.read(opf_ruta))
-    except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError):
+            nombres = {posixpath.normpath(n.replace("\\", "/")).lstrip("/"): n for n in z.namelist()}
+            contenedor = ET.fromstring(z.read(nombres["META-INF/container.xml"]))
+            opf_raw = next(e.get("full-path") for e in contenedor.iter() if _local(e.tag) == "rootfile" and e.get("full-path"))
+            opf_norm = posixpath.normpath(unquote(opf_raw.strip()).replace("\\", "/")).lstrip("/")
+            opf_nombre = nombres.get(opf_norm) or nombres.get(posixpath.normpath(opf_raw.strip().replace("\\", "/")).lstrip("/"))
+            if opf_nombre is None:
+                return None, None, None
+            opf = ET.fromstring(z.read(opf_nombre))
+    except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, OSError):
         return None, None, None
     campos: dict[str, str] = {}
     for e in opf.iter():

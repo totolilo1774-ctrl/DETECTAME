@@ -35,7 +35,7 @@ from detectame.config import SinClaveAnthropic, cargar_ajustes, guardar_claves, 
 from detectame.detector import Detector, Medicion, entrenar, puede_entrenar
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
-from detectame.informe_pdf import generar_pdf, validar_informe_dict
+from detectame.informe_pdf import MAX_MARCAS_PDF, TITULO_BASE_ACTUAL, generar_pdf, validar_informe_dict
 from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.referencia import (
     CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
@@ -440,6 +440,7 @@ def crear_app(
                 d = replace(d_actual, base=base, detector=estado.detector)
                 informe = analizar(texto, modo, d, nivel=nivel, progreso=progreso)
                 vista = vista_informe(informe, d_actual.rasgos)
+                vista["palabras_por_capa"] = {capa: base.palabras((capa,)) for capa in CAPAS}
             with estado.cerrojo:
                 tarea.informe, tarea.estado = vista, "hecho"
         except Exception as e:  # cualquier fallo llega a la página como mensaje, no como traza
@@ -485,16 +486,21 @@ def crear_app(
             raise _Error(str(e))
 
         def ejecutar() -> bytes:
+            por_capa = p.informe.get("palabras_por_capa")
+            if por_capa is not None:
+                return generar_pdf(p.informe, por_capa, estado.deps.rasgos)
             with abrir_base() as base:
-                por_capa = {capa: base.palabras((capa,)) for capa in CAPAS}
-            return generar_pdf(p.informe, por_capa, estado.deps.rasgos)
+                actual = {capa: base.palabras((capa,)) for capa in CAPAS}
+            return generar_pdf(p.informe, actual, estado.deps.rasgos, titulo_base=TITULO_BASE_ACTUAL)
 
         try:
             pdf = await run_in_threadpool(ejecutar)
+        except _Error:
+            raise
         except ValueError as e:
             raise _Error(str(e))
         except Exception:
-            raise _Error("No se ha podido generar el PDF.")
+            raise _Error("No se ha podido generar el PDF.", 500)
         return Response(
             pdf,
             media_type="application/pdf",

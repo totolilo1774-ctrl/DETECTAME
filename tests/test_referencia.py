@@ -287,3 +287,48 @@ def test_traducida_es_capa_humana_con_regla_de_anio(base, libro_txt):
 def test_epub_con_fecha_imposible(fecha):
     p = proponer_metadatos("miau.epub", epub_con_fecha(fecha))
     assert p.anio is None and p.aviso == "Fecha del EPUB no válida; pon el año de la obra."
+
+
+def test_recalcular_continua_ante_error_raro_y_hace_rollback_del_fallido(base, libro_txt, libro_con_rasgos, monkeypatch):
+    import detectame.referencia as ref
+
+    l1 = base.alimentar(libro_txt, "Galdós", "Miau", 1888, "clasicos")
+    l2 = base.alimentar(libro_con_rasgos, "X", "Segundo", 1990, "moderna")
+    antes_l1 = base._con.execute("SELECT COUNT(*) FROM parrafos WHERE libro_id = ?", (l1.id,)).fetchone()[0]
+    antes_l2 = contar_en_tabla(base, "no_solo_sino")
+    assert antes_l1 > 0 and antes_l2 > 0
+
+    # Vaciar parrafos_rasgos del segundo para comprobar que se recalcula aunque el primero lance error raro
+    with base._con:
+        base._con.execute("DELETE FROM parrafos_rasgos WHERE libro_id = ?", (l2.id,))
+
+    leer_real = ref.leer_archivo
+
+    def leer_con_fallo(nombre, datos):
+        if nombre == libro_txt.name:
+            raise PermissionError("acceso denegado al archivo")
+        return leer_real(nombre, datos)
+
+    monkeypatch.setattr(ref, "leer_archivo", leer_con_fallo)
+    avisos = base.recalcular()
+    assert any("Miau" in a for a in avisos)
+    assert base._con.execute("SELECT COUNT(*) FROM parrafos WHERE libro_id = ?", (l1.id,)).fetchone()[0] == antes_l1
+    assert contar_en_tabla(base, "no_solo_sino") == antes_l2
+
+    # Si falla a mitad de guardar las cifras del primero, hace rollback solo del primero y recalcula el segundo
+    monkeypatch.setattr(ref, "leer_archivo", leer_real)
+    with base._con:
+        base._con.execute("DELETE FROM parrafos_rasgos WHERE libro_id = ?", (l2.id,))
+
+    guardar_real = base._guardar_cifras
+
+    def guardar_con_fallo(libro_id, texto):
+        if libro_id == l1.id:
+            raise RuntimeError("fallo inesperado en cálculo")
+        return guardar_real(libro_id, texto)
+
+    monkeypatch.setattr(base, "_guardar_cifras", guardar_con_fallo)
+    avisos2 = base.recalcular()
+    assert any("Miau" in a for a in avisos2)
+    assert base._con.execute("SELECT COUNT(*) FROM parrafos WHERE libro_id = ?", (l1.id,)).fetchone()[0] == antes_l1
+    assert contar_en_tabla(base, "no_solo_sino") == antes_l2

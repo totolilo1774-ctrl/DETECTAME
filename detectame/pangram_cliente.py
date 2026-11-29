@@ -1,5 +1,6 @@
 """Envoltorio del SDK de Pangram: segunda opinión opcional sobre un texto."""
 
+import bisect
 import re
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -44,14 +45,142 @@ def _normalizar(original: str) -> tuple[str, list[int]]:
 
 
 _TOKEN = re.compile(r"\w+|[^\w\s]")
+_UMBRAL_SM = 200
+
+
+def _unicos(toks: list[str], ini: int, fin: int, k: int) -> dict[object, int]:
+    if fin - ini < k:
+        return {}
+    vistos: dict[object, int] = {}
+    if k == 1:
+        for i in range(ini, fin):
+            clave = toks[i]
+            vistos[clave] = -1 if clave in vistos else i
+    else:
+        for i in range(ini, fin - k + 1):
+            clave = tuple(toks[i : i + k])
+            vistos[clave] = -1 if clave in vistos else i
+    return {c: i for c, i in vistos.items() if i >= 0}
+
+
+def _lis(pares: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Subsecuencia creciente más larga en `j` para pares `(i, j)` ordenados por `i`."""
+    if not pares:
+        return []
+    colas: list[int] = []
+    indices: list[int] = []
+    previo = [-1] * len(pares)
+    for idx, (_, j) in enumerate(pares):
+        pos = bisect.bisect_left(colas, j)
+        if pos == len(colas):
+            colas.append(j)
+            indices.append(idx)
+        else:
+            colas[pos] = j
+            indices[pos] = idx
+        if pos > 0:
+            previo[idx] = indices[pos - 1]
+    res: list[tuple[int, int]] = []
+    k = indices[-1]
+    while k != -1:
+        res.append(pares[k])
+        k = previo[k]
+    res.reverse()
+    return res
+
+
+def _alinear_rango(
+    toks_a: list[str],
+    toks_b: list[str],
+    a0: int,
+    a1: int,
+    b0: int,
+    b1: int,
+    salida: list[tuple[int, int, int]],
+) -> None:
+    p = 0
+    while a0 + p < a1 and b0 + p < b1 and toks_a[a0 + p] == toks_b[b0 + p]:
+        p += 1
+    if p:
+        salida.append((a0, b0, p))
+        a0 += p
+        b0 += p
+
+    s = 0
+    while a0 < a1 - s and b0 < b1 - s and toks_a[a1 - 1 - s] == toks_b[b1 - 1 - s]:
+        s += 1
+    sufijo = (a1 - s, b1 - s, s) if s else None
+    a1 -= s
+    b1 -= s
+
+    if a0 < a1 and b0 < b1:
+        if (a1 - a0 <= _UMBRAL_SM and b1 - b0 <= _UMBRAL_SM) or min(a1 - a0, b1 - b0) <= 8:
+            for x, y, tam in SequenceMatcher(None, toks_a[a0:a1], toks_b[b0:b1], autojunk=False).get_matching_blocks():
+                if tam:
+                    salida.append((a0 + x, b0 + y, tam))
+        else:
+            anclas: list[tuple[int, int]] = []
+            k_usado = 1
+            for k in (1, 5, 3, 8):
+                ua = _unicos(toks_a, a0, a1, k)
+                if not ua:
+                    continue
+                ub = _unicos(toks_b, b0, b1, k)
+                pares = [(i, ub[clave]) for clave, i in ua.items() if clave in ub]
+                if pares:
+                    anclas = _lis(pares)
+                    k_usado = k
+                    break
+            if not anclas:
+                for x, y, tam in SequenceMatcher(None, toks_a[a0:a1], toks_b[b0:b1], autojunk=False).get_matching_blocks():
+                    if tam:
+                        salida.append((a0 + x, b0 + y, tam))
+            else:
+                bloques_ancla: list[tuple[int, int, int]] = []
+                cur_a, cur_b = a0, b0
+                for i, j in anclas:
+                    if i < cur_a or j < cur_b:
+                        if bloques_ancla:
+                            bi, bj, bt = bloques_ancla[-1]
+                            if i - bi == j - bj and i + k_usado > bi + bt:
+                                nt = i + k_usado - bi
+                                bloques_ancla[-1] = (bi, bj, nt)
+                                cur_a, cur_b = bi + nt, bj + nt
+                        continue
+                    ia, jb = i, j
+                    while ia > cur_a and jb > cur_b and toks_a[ia - 1] == toks_b[jb - 1]:
+                        ia -= 1
+                        jb -= 1
+                    ea, eb = i + k_usado, j + k_usado
+                    while ea < a1 and eb < b1 and toks_a[ea] == toks_b[eb]:
+                        ea += 1
+                        eb += 1
+                    bloques_ancla.append((ia, jb, ea - ia))
+                    cur_a, cur_b = ea, eb
+
+                pa, pb = a0, b0
+                for bi, bj, bt in bloques_ancla:
+                    if bi > pa and bj > pb:
+                        _alinear_rango(toks_a, toks_b, pa, bi, pb, bj, salida)
+                    salida.append((bi, bj, bt))
+                    pa, pb = bi + bt, bj + bt
+                if a1 > pa and b1 > pb:
+                    _alinear_rango(toks_a, toks_b, pa, a1, pb, b1, salida)
+
+    if sufijo:
+        salida.append(sufijo)
 
 
 def _alinear(a: str, b: str) -> list[tuple[int, int, int]]:
-    """Bloques coincidentes (i, j, tamaño) en caracteres, alineando por palabras y signos con SequenceMatcher."""
+    """Bloques coincidentes (i, j, tamaño) en caracteres, alineando por anclas únicas y SequenceMatcher en los huecos."""
     ta = [(m.group(), m.start()) for m in _TOKEN.finditer(a)]
     tb = [(m.group(), m.start()) for m in _TOKEN.finditer(b)]
+    toks_a = [t for t, _ in ta]
+    toks_b = [t for t, _ in tb]
+    pares_tok: list[tuple[int, int, int]] = []
+    _alinear_rango(toks_a, toks_b, 0, len(toks_a), 0, len(toks_b), pares_tok)
     bloques = []
-    for x, y, tam in SequenceMatcher(None, [t for t, _ in ta], [t for t, _ in tb], autojunk=False).get_matching_blocks():
+    for x, y, tam in pares_tok:
         for k in range(tam):
             texto, i = ta[x + k]
             bloques.append((i, tb[y + k][1], len(texto)))

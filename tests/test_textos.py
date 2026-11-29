@@ -141,6 +141,70 @@ def test_epub_noteref_en_linea_no_parte_el_parrafo():
     assert leer_archivo("l.epub", buf.getvalue()) == "x y"
 
 
+def test_epub_ediciones_poco_habituales():
+    import io
+    import zipfile
+
+    # 1. Rutas con ./ y barras invertidas, href URL-encoded, media-type text/html y capítulo ausente junto a uno válido
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(
+            "META-INF/container.xml",
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="./OEBPS\\mi libro.opf"/></rootfiles></container>',
+        )
+        z.writestr(
+            "OEBPS/mi libro.opf",
+            '<package xmlns="http://www.idpf.org/2007/opf">'
+            '<manifest>'
+            '<item id="c1" href="textos/cap%201.html" media-type="text/html"/>'
+            '<item id="faltante" href="textos/no_esta.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="c2" href="textos\\cap2.xhtml" media-type="application/xhtml+xml"/>'
+            '</manifest>'
+            '<spine><itemref idref="c1"/><itemref idref="faltante"/><itemref idref="c2"/></spine>'
+            '</package>',
+        )
+        z.writestr("OEBPS/textos/cap 1.html", "<html><body><p>Capítulo uno.</p></body></html>")
+        z.writestr("OEBPS/textos/cap2.xhtml", "<html><body><p>Capítulo dos.</p></body></html>")
+    texto = leer_archivo("raro.epub", buf.getvalue())
+    assert texto == "Capítulo uno.\n\nCapítulo dos."
+
+    # 2. EPUB sin spine explícito: lee los HTML del manifest
+    buf2 = io.BytesIO()
+    with zipfile.ZipFile(buf2, "w") as z:
+        z.writestr(
+            "META-INF/container.xml",
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="content.opf"/></rootfiles></container>',
+        )
+        z.writestr(
+            "content.opf",
+            '<package xmlns="http://www.idpf.org/2007/opf">'
+            '<manifest><item id="a" href="solo.html" media-type="text/html"/></manifest>'
+            '</package>',
+        )
+        z.writestr("solo.html", "<html><body><p>Sin espina dorsal.</p></body></html>")
+    assert leer_archivo("sin_spine.epub", buf2.getvalue()) == "Sin espina dorsal."
+
+    # 3. Si faltan TODOS los capítulos del spine, sigue lanzando ValueError
+    buf3 = io.BytesIO()
+    with zipfile.ZipFile(buf3, "w") as z:
+        z.writestr(
+            "META-INF/container.xml",
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="content.opf"/></rootfiles></container>',
+        )
+        z.writestr(
+            "content.opf",
+            '<package xmlns="http://www.idpf.org/2007/opf">'
+            '<manifest><item id="a" href="perdido.xhtml" media-type="application/xhtml+xml"/></manifest>'
+            '<spine><itemref idref="a"/></spine>'
+            '</package>',
+        )
+    with pytest.raises(ValueError, match="No he podido leer el EPUB"):
+        leer_archivo("vacio.epub", buf3.getvalue())
+
+
 # --- Capítulos ---------------------------------------------------------------
 
 from detectame.textos import detectar_capitulos  # noqa: E402

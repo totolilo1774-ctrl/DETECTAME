@@ -253,6 +253,77 @@ def test_ruta_pdf_tipos_invalidos_422_sin_detalles_internos(cliente):
             assert prohibido not in mensaje
 
 
+def test_ruta_pdf_usa_foto_fija_de_base_del_analisis(rutas, txt_ejemplo):
+    from pypdf import PdfReader
+    from detectame.formato import num
+
+    cliente = TestClient(app_prueba(deps(pangram=PangramDemo(), detector=DetectorFalso(0.84)), rutas))
+    alimentar(cliente, txt_ejemplo, nombre="uno.txt", titulo="Uno")
+    palabras_iniciales = cliente.get("/api/libros").json()["palabras_por_capa"]["clasicos"]
+
+    estado = esperar(cliente, analizar(cliente, modo="juez").json()["tarea"])
+    inf = estado["informe"]
+    assert inf["palabras_por_capa"]["clasicos"] == palabras_iniciales
+
+    # Alimentar otro libro después del análisis: la base actual cambia, pero el informe conserva la foto fija
+    alimentar(cliente, texto_de_prueba(2).encode("utf-8"), nombre="dos.txt", titulo="Dos")
+    palabras_despues = cliente.get("/api/libros").json()["palabras_por_capa"]["clasicos"]
+    assert palabras_despues > palabras_iniciales
+
+    r = cliente.post("/api/informe.pdf", json={"informe": inf})
+    assert r.status_code == 200
+    texto = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(r.content)).pages)
+    assert "Base de referencia utilizada" in texto
+    assert "Base de referencia actual (al exportar)" not in texto
+    assert num(palabras_iniciales) in texto
+    assert num(palabras_despues) not in texto
+
+
+def test_ruta_pdf_sin_palabras_por_capa_titula_base_actual(rutas, txt_ejemplo):
+    from pypdf import PdfReader
+    from detectame.formato import num
+
+    cliente = TestClient(app_prueba(deps(), rutas))
+    alimentar(cliente, txt_ejemplo)
+    palabras_actuales = cliente.get("/api/libros").json()["palabras_por_capa"]["clasicos"]
+    inf = {
+        "texto": "Un texto breve de prueba.",
+        "veredicto": {"fuente": "pangram", "porcentaje_ia": 0.5, "categoria": "mixto"},
+    }
+    r = cliente.post("/api/informe.pdf", json={"informe": inf})
+    assert r.status_code == 200
+    texto = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(r.content)).pages)
+    assert "Base de referencia actual (al exportar)" in texto
+    assert num(palabras_actuales) in texto
+
+
+def test_ruta_pdf_fallo_inesperado_devuelve_500(cliente, monkeypatch):
+    def explotar(*args, **kwargs):
+        raise RuntimeError("fallo interno de fpdf")
+
+    monkeypatch.setattr(web, "generar_pdf", explotar)
+    inf = {
+        "texto": "Un texto breve de prueba.",
+        "veredicto": {"fuente": "pangram", "porcentaje_ia": 0.5, "categoria": "mixto"},
+    }
+    r = cliente.post("/api/informe.pdf", json={"informe": inf})
+    assert r.status_code == 500
+    assert "PDF" in r.json()["error"]
+    assert "RuntimeError" not in r.json()["error"] and "fpdf" not in r.json()["error"]
+
+
+def test_ruta_pdf_tope_de_marcas_devuelve_422(cliente):
+    from detectame.informe_pdf import MAX_MARCAS_PDF
+
+    inf = {
+        "texto": "Un texto breve.",
+        "veredicto": {"fuente": "pangram", "porcentaje_ia": 0.5, "categoria": "mixto"},
+        "marcas": [{"inicio": 0, "fin": 2} for _ in range(MAX_MARCAS_PDF + 1)],
+    }
+    r = cliente.post("/api/informe.pdf", json={"informe": inf})
+    assert r.status_code == 422 and "máximo" in r.json()["error"]
+
+
 # --- Alimentar -------------------------------------------------------------------------
 
 def alimentar(cliente, contenido, nombre="a.txt", **campos):

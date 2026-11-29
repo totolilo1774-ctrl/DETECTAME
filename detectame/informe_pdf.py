@@ -5,8 +5,9 @@ comillas latinas «», rayas —, tildes, ñ y símbolos (€, →, ·).
 """
 
 import math
+import re
 from collections.abc import Mapping
-from pathlib import Path
+from types import SimpleNamespace
 
 from fpdf import FPDF
 
@@ -15,21 +16,25 @@ from detectame.formato import num, pct
 from detectame.metricas import Rasgo, cargar_rasgos
 from detectame.referencia import CAPAS, CAPAS_ORIGINALES
 from detectame.rutas import ruta_paquete
-from detectame.textos import contar_palabras
-from detectame.veredicto import AVISO_RESPALDO, SIN_VEREDICTO
+from detectame.textos import Tramo, contar_palabras
 from detectame.vista import (
-    FUENTES as FUENTES_VEREDICTO,
-    LECTURAS_CLAUDE,
     SIN_CIFRA,
-    SIN_VEREDICTO_TEXTO,
-    UMBRAL_SOPORTE,
+    _capitulo,
+    _grupos,
+    _marcas,
+    _porcentaje,
+    _sin_repetir,
+    _veredicto,
     fecha_texto,
-    intensidad,
     vista_informe,
 )
 
 CARPETA_FUENTES = ruta_paquete("fuentes")
 FAMILIA = "DejaVu"
+MAX_MARCAS_PDF = 5000
+TITULO_BASE_UTILIZADA = "Base de referencia utilizada"
+TITULO_BASE_ACTUAL = "Base de referencia actual (al exportar)"
+_DECIMAL_UNITARIO = re.compile(r"^[01](?:[.,]\d+)?$")
 
 NOMBRES_CAPA = {
     "clasicos": "clásicos",
@@ -104,6 +109,34 @@ def _tramo_dict(valor: object, campo: str) -> dict:
     return valor
 
 
+_CAMPOS_ACOTADOS = ("marcas", "hallazgos", "evidencias", "grupos", "capitulos", "avisos")
+
+
+def _comprobar_tope(lista: list, campo: str) -> None:
+    if len(lista) > MAX_MARCAS_PDF:
+        raise ValueError(
+            f"El informe tiene demasiados elementos en «{campo}»: el máximo son {num(MAX_MARCAS_PDF)}."
+        )
+
+
+def _normalizar_pangram_texto(valor: object) -> str | None:
+    if valor is None:
+        return None
+    if _es_numero_finito(valor):
+        v = float(valor)
+        return pct(100 * v) if 0.0 <= v <= 1.0 else num(v, 2)
+    if not isinstance(valor, str):
+        raise ValueError("El campo «marcas.pangram_texto» del informe debe ser una cadena de texto.")
+    limpio = valor.strip()
+    if not limpio:
+        return None
+    if _DECIMAL_UNITARIO.match(limpio):
+        v = float(limpio.replace(",", "."))
+        if 0.0 <= v <= 1.0:
+            return pct(100 * v)
+    return limpio
+
+
 def validar_informe_dict(d: Mapping, *, exigir_texto: bool = False) -> None:
     """Valida los tipos clave de un diccionario de informe y lanza `ValueError` en español si falla."""
     if not isinstance(d, Mapping):
@@ -135,75 +168,38 @@ def validar_informe_dict(d: Mapping, *, exigir_texto: bool = False) -> None:
         ):
             raise ValueError("El campo «pangram_bloques» debe contener exactamente dos números enteros.")
 
-    _lista_textos(d.get("avisos"), "avisos")
+    avisos = _lista_textos(d.get("avisos"), "avisos")
+    _comprobar_tope(avisos, "avisos")
     for campo in ("marcas", "capitulos", "grupos", "hallazgos", "evidencias", "ventanas", "predicciones"):
-        _lista_dicts(d.get(campo), campo)
+        lista = _lista_dicts(d.get(campo), campo)
+        if campo in _CAMPOS_ACOTADOS:
+            _comprobar_tope(lista, campo)
 
     capas = d.get("palabras_por_capa")
     if capas is not None:
-        if not isinstance(capas, Mapping) or not all(isinstance(k, str) and _es_entero(v) for k, v in capas.items()):
+        if not isinstance(capas, Mapping) or not all(
+            isinstance(k, str) and _es_entero(v) and v >= 0 for k, v in capas.items()
+        ):
             raise ValueError("El campo «palabras_por_capa» del informe no tiene el formato esperado.")
 
 
-def _solapa(a: int, b: int, c: int, d: int) -> bool:
-    return a < d and c < b
-
-
-def _sin_repetir(textos: list[str]) -> list[str]:
-    return list(dict.fromkeys(t for t in textos if t))
-
-
-def _capitulo_de(capitulos: list[dict], posicion: int) -> int:
-    for i, c in enumerate(capitulos):
-        tramo = c.get("tramo") or {}
-        if tramo.get("inicio", 0) <= posicion < tramo.get("fin", 0):
-            return i
-    for i, c in enumerate(capitulos):
-        if (c.get("tramo") or {}).get("inicio", 0) > posicion:
-            return i
-    return max(len(capitulos) - 1, 0)
-
-
 def _normalizar_veredicto(raw: Mapping) -> dict:
-    v = dict(raw)
-    fuente = str(v.get("fuente") or "respaldo")
-    porcentaje_ia = _a_numero_finito(v["porcentaje_ia"], "porcentaje_ia") if v.get("porcentaje_ia") is not None else None
-    porcentaje_texto = v.get("porcentaje_texto")
-    if porcentaje_texto is None and porcentaje_ia is not None:
-        porcentaje_texto = pct(100 * porcentaje_ia)
-    categoria = str(v.get("categoria") or "")
-    segunda = _a_numero_finito(v["segunda_opinion"], "segunda_opinion") if v.get("segunda_opinion") is not None else None
-    segunda_texto = v.get("segunda_opinion_texto")
-    if segunda_texto is None and segunda is not None:
-        segunda_texto = f"Pangram: {pct(100 * segunda)} de IA"
-        bloques = v.get("pangram_bloques")
-        if v.get("pangram_parcial") and bloques is not None:
-            segunda_texto += f" (sobre {bloques[0]} de {bloques[1]} bloques)"
-    sin_veredicto = v.get("sin_veredicto_texto")
-    if sin_veredicto is None and categoria == SIN_VEREDICTO:
-        sin_veredicto = SIN_VEREDICTO_TEXTO
-    lectura = str(v.get("lectura_claude") or "")
-    lectura_texto = v.get("lectura_claude_texto")
-    if lectura_texto is None and lectura:
-        lectura_texto = LECTURAS_CLAUDE.get(lectura, f"Claude, por su parte, lo ve {lectura}.")
-    aviso = v.get("aviso")
-    if fuente == "respaldo" and not aviso and categoria != SIN_VEREDICTO:
-        aviso = AVISO_RESPALDO
-    return {
-        "fuente": fuente,
-        "fuente_texto": str(v.get("fuente_texto") or FUENTES_VEREDICTO.get(fuente, fuente)),
+    porcentaje_ia = _a_numero_finito(raw["porcentaje_ia"], "porcentaje_ia") if raw.get("porcentaje_ia") is not None else None
+    segunda = _a_numero_finito(raw["segunda_opinion"], "segunda_opinion") if raw.get("segunda_opinion") is not None else None
+    bloques = raw.get("pangram_bloques")
+    crudo = {
+        "fuente": str(raw.get("fuente") or "respaldo"),
         "porcentaje_ia": porcentaje_ia,
-        "porcentaje_texto": None if porcentaje_texto is None else str(porcentaje_texto),
-        "categoria": categoria,
-        "aviso": None if aviso is None else str(aviso),
-        "discrepancia": None if v.get("discrepancia") is None else str(v["discrepancia"]),
-        "lectura_claude": lectura,
-        "lectura_claude_texto": None if lectura_texto is None else str(lectura_texto),
+        "categoria": str(raw.get("categoria") or ""),
+        "aviso": None if raw.get("aviso") is None else str(raw["aviso"]),
+        "discrepancia": None if raw.get("discrepancia") is None else str(raw["discrepancia"]),
+        "lectura_claude": str(raw.get("lectura_claude") or ""),
         "segunda_opinion": segunda,
-        "segunda_opinion_texto": None if segunda_texto is None else str(segunda_texto),
-        "fiabilidad": None if v.get("fiabilidad") is None else str(v["fiabilidad"]),
-        "sin_veredicto_texto": None if sin_veredicto is None else str(sin_veredicto),
+        "fiabilidad": None if raw.get("fiabilidad") is None else str(raw["fiabilidad"]),
+        "pangram_parcial": bool(raw.get("pangram_parcial")),
+        "pangram_bloques": (bloques[0], bloques[1]) if bloques is not None else None,
     }
+    return _veredicto(crudo)
 
 
 def _normalizar_capitulos(raw: list[dict] | None, largo_texto: int) -> list[dict]:
@@ -213,147 +209,75 @@ def _normalizar_capitulos(raw: list[dict] | None, largo_texto: int) -> list[dict
         inicio = _a_entero(tramo.get("inicio", 0), "capitulos.tramo.inicio")
         fin = _a_entero(tramo.get("fin", largo_texto), "capitulos.tramo.fin")
         p = _a_numero_finito(c["porcentaje_ia"], "capitulos.porcentaje_ia") if c.get("porcentaje_ia") is not None else None
-        pct_txt = c.get("porcentaje_texto")
-        if not pct_txt:
-            pct_txt = pct(100 * p) if p is not None else SIN_CIFRA
         hallazgos = _a_entero(c.get("hallazgos", 0) if c.get("hallazgos") is not None else 0, "capitulos.hallazgos")
         salida.append({
             "tramo": {"inicio": inicio, "fin": fin, "texto": str(tramo.get("texto", ""))},
             "titulo": str(c.get("titulo") or ""),
             "porcentaje_ia": p,
-            "porcentaje_texto": str(pct_txt),
+            "porcentaje_texto": _porcentaje(p) or SIN_CIFRA,
             "hallazgos": hallazgos,
         })
     return salida
 
 
-def _marcas_desde_crudo(d: Mapping, capitulos: list[dict], nombres: dict[str, str]) -> list[dict]:
-    ventanas = d.get("ventanas") or []
-    predicciones = d.get("predicciones") or []
-    hallazgos = d.get("hallazgos") or []
-    evidencias = d.get("evidencias") or []
+def _a_tramo(valor: object, campo: str) -> Tramo:
+    t = _tramo_dict(valor, campo)
+    return Tramo(
+        _a_entero(t.get("inicio", 0), f"{campo}.inicio"),
+        _a_entero(t.get("fin", 0), f"{campo}.fin"),
+        str(t.get("texto") or ""),
+    )
 
-    ventanas_norm = [
-        (
-            _a_entero(v.get("inicio", 0), "ventanas.inicio"),
-            _a_entero(v.get("fin", 0), "ventanas.fin"),
-            _a_numero_finito(v.get("puntuacion", 0.0), "ventanas.puntuacion"),
+
+def _a_evidencia_obj(e: dict) -> SimpleNamespace:
+    return SimpleNamespace(
+        tramo=_a_tramo(e.get("tramo"), "evidencias.tramo"),
+        clave=str(e.get("clave") or ""),
+        texto=str(e.get("texto") or ""),
+    )
+
+
+def _construir_crudo(d: Mapping, capitulos: list[dict]) -> SimpleNamespace:
+    ventanas = [
+        SimpleNamespace(
+            inicio=_a_entero(v.get("inicio", 0), "ventanas.inicio"),
+            fin=_a_entero(v.get("fin", 0), "ventanas.fin"),
+            puntuacion=_a_numero_finito(v.get("puntuacion", 0.0), "ventanas.puntuacion"),
         )
-        for v in ventanas
+        for v in (d.get("ventanas") or [])
     ]
-    preds_norm = []
-    for p in predicciones:
-        pt = _tramo_dict(p.get("tramo"), "predicciones.tramo")
-        preds_norm.append((
-            _a_entero(pt.get("inicio", 0), "predicciones.tramo.inicio"),
-            _a_entero(pt.get("fin", 0), "predicciones.tramo.fin"),
-            _a_numero_finito(p.get("probabilidad_ia", 0.0), "predicciones.probabilidad_ia"),
-            str(p.get("texto") or ""),
-        ))
-
-    def respaldo(a: int, b: int) -> tuple[float | None, float | None, list[str]]:
-        vs = [punt for vi, vf, punt in ventanas_norm if _solapa(a, b, vi, vf)]
-        ps = [(prob, txt) for pi, pf, prob, txt in preds_norm if _solapa(a, b, pi, pf)]
-        pv = max(vs) if vs else None
-        pp = max((prob for prob, _ in ps), default=None)
-        return pv, pp, _sin_repetir([txt for _, txt in ps])
-
-    marcas = []
-    usadas: set[tuple[int, int, str]] = set()
-    for h in hallazgos:
-        tramo = _tramo_dict(h.get("tramo"), "hallazgos.tramo")
-        a = _a_entero(tramo.get("inicio", 0), "hallazgos.tramo.inicio")
-        b = _a_entero(tramo.get("fin", 0), "hallazgos.tramo.fin")
-        pv, pp, textos_pred = respaldo(a, b)
-        apoyos = [x for x in (pv, pp) if x is not None]
-        soporte = max(apoyos) if apoyos else None
-        solo = soporte is None or soporte < UMBRAL_SOPORTE
-        evs_h = _lista_dicts(h.get("evidencias"), "hallazgos.evidencias")
-        for e in evs_h:
-            et = _tramo_dict(e.get("tramo"), "evidencias.tramo")
-            usadas.add((
-                _a_entero(et.get("inicio", 0), "evidencias.tramo.inicio"),
-                _a_entero(et.get("fin", 0), "evidencias.tramo.fin"),
-                str(e.get("clave", "")),
-            ))
-        inten = _a_entero(h.get("intensidad", 1), "hallazgos.intensidad")
-        rasgos_h = _lista_textos(h.get("rasgos"), "hallazgos.rasgos")
-        marcas.append({
-            "tipo": "hallazgo",
-            "inicio": a,
-            "fin": b,
-            "cita": tramo.get("texto"),
-            "intensidad": 1 if solo else max(inten, intensidad(soporte)),
-            "solo_claude": solo,
-            "predicciones_texto": textos_pred,
-            "evidencias_texto": _sin_repetir([str(e.get("texto") or "") for e in evs_h]),
-            "rasgos": [nombres.get(r, r) for r in rasgos_h],
-            "opinion_del_modelo": bool(h.get("opinion_del_modelo")),
-            "explicacion": h.get("explicacion"),
-            "pangram_texto": None if pv is None else num(pv, 2),
-        })
-
-    sueltas: dict[tuple[int, int], list[str]] = {}
-    for e in evidencias:
-        et = _tramo_dict(e.get("tramo"), "evidencias.tramo")
-        clave = (
-            _a_entero(et.get("inicio", 0), "evidencias.tramo.inicio"),
-            _a_entero(et.get("fin", 0), "evidencias.tramo.fin"),
-            str(e.get("clave", "")),
+    predicciones = [
+        SimpleNamespace(
+            tramo=_a_tramo(p.get("tramo"), "predicciones.tramo"),
+            probabilidad_ia=_a_numero_finito(p.get("probabilidad_ia", 0.0), "predicciones.probabilidad_ia"),
+            texto=str(p.get("texto") or ""),
         )
-        if clave not in usadas:
-            sueltas.setdefault((clave[0], clave[1]), []).append(str(e.get("texto") or ""))
-    for (a, b), textos in sueltas.items():
-        pv, pp, textos_pred = respaldo(a, b)
-        apoyos = [x for x in (pv, pp) if x is not None]
-        marcas.append({
-            "tipo": "evidencia",
-            "inicio": a,
-            "fin": b,
-            "cita": None,
-            "intensidad": intensidad(max(apoyos)) if apoyos else 1,
-            "solo_claude": False,
-            "predicciones_texto": textos_pred,
-            "evidencias_texto": _sin_repetir(textos),
-            "rasgos": [],
-            "opinion_del_modelo": False,
-            "explicacion": None,
-            "pangram_texto": None if pv is None else num(pv, 2),
-        })
-    marcas.sort(key=lambda m: (m["inicio"], -m["fin"]))
-    for m in marcas:
-        m["capitulo"] = _capitulo_de(capitulos, m["inicio"])
-    return marcas
-
-
-def _grupos_desde_crudo(d: Mapping, capitulos: list[dict]) -> list[dict]:
-    evidencias = d.get("evidencias") or []
-    evs_norm = []
-    for e in evidencias:
-        et = _tramo_dict(e.get("tramo"), "evidencias.tramo")
-        evs_norm.append((
-            _a_entero(et.get("inicio", 0), "evidencias.tramo.inicio"),
-            _a_entero(et.get("fin", 0), "evidencias.tramo.fin"),
-            str(e.get("texto") or ""),
-        ))
-    grupos = []
-    for p in d.get("predicciones") or []:
-        tramo = _tramo_dict(p.get("tramo"), "predicciones.tramo")
-        a = _a_entero(tramo.get("inicio", 0), "predicciones.tramo.inicio")
-        b = _a_entero(tramo.get("fin", 0), "predicciones.tramo.fin")
-        prob = _a_numero_finito(p.get("probabilidad_ia", 0.0), "predicciones.probabilidad_ia")
-        grupos.append({
-            "inicio": a,
-            "fin": b,
-            "cita": tramo.get("texto"),
-            "probabilidad": prob,
-            "porcentaje_texto": pct(100 * prob),
-            "intensidad": intensidad(prob) if prob >= UMBRAL_SOPORTE else 0,
-            "texto": str(p.get("texto") or ""),
-            "evidencias_texto": _sin_repetir([txt for ei, ef, txt in evs_norm if _solapa(a, b, ei, ef)]),
-            "capitulo": _capitulo_de(capitulos, a),
-        })
-    return grupos
+        for p in (d.get("predicciones") or [])
+    ]
+    evidencias = [_a_evidencia_obj(e) for e in (d.get("evidencias") or [])]
+    hallazgos = [
+        SimpleNamespace(
+            tramo=_a_tramo(h.get("tramo"), "hallazgos.tramo"),
+            intensidad=_a_entero(h.get("intensidad", 1), "hallazgos.intensidad"),
+            evidencias=[_a_evidencia_obj(e) for e in _lista_dicts(h.get("evidencias"), "hallazgos.evidencias")],
+            rasgos=_lista_textos(h.get("rasgos"), "hallazgos.rasgos"),
+            opinion_del_modelo=bool(h.get("opinion_del_modelo")),
+            explicacion=h.get("explicacion"),
+            sugerencia=h.get("sugerencia"),
+        )
+        for h in (d.get("hallazgos") or [])
+    ]
+    caps_obj = [
+        SimpleNamespace(tramo=Tramo(c["tramo"]["inicio"], c["tramo"]["fin"], c["tramo"]["texto"]))
+        for c in capitulos
+    ]
+    return SimpleNamespace(
+        ventanas=ventanas,
+        predicciones=predicciones,
+        evidencias=evidencias,
+        hallazgos=hallazgos,
+        capitulos=caps_obj,
+    )
 
 
 def _normalizar_informe(informe: Informe | Mapping, rasgos: list[Rasgo] | None) -> dict:
@@ -371,25 +295,32 @@ def _normalizar_informe(informe: Informe | Mapping, rasgos: list[Rasgo] | None) 
     palabras = d.get("palabras")
     if palabras is None:
         palabras = contar_palabras(texto)
-    palabras_texto = str(d.get("palabras_texto") or num(palabras))
+    palabras_texto = num(palabras)
     nivel = str(d.get("nivel") or "completo")
-    fecha_txt = d.get("fecha_texto")
-    if not fecha_txt and d.get("fecha"):
+    if d.get("fecha"):
         try:
             fecha_txt = fecha_texto(str(d["fecha"]))
         except ValueError:
             fecha_txt = str(d["fecha"])
+    else:
+        fecha_txt = str(d.get("fecha_texto") or "")
     veredicto = _normalizar_veredicto(d["veredicto"])
     capitulos = _normalizar_capitulos(d.get("capitulos"), len(texto))
+    crudo = _construir_crudo(d, capitulos)
 
-    if d.get("marcas") is not None:
+    tiene_crudos_marcas = d.get("hallazgos") is not None or d.get("evidencias") is not None
+    if tiene_crudos_marcas or d.get("marcas") is None:
+        lista_rasgos = rasgos if rasgos is not None else cargar_rasgos()
+        marcas = _marcas(crudo, {r.id: r.nombre for r in lista_rasgos})
+        _comprobar_tope(marcas, "marcas")
+    else:
         max_cap = max(len(capitulos) - 1, 0)
         marcas = []
         for m in d["marcas"]:
             inicio = _a_entero(m.get("inicio", 0), "marcas.inicio")
             fin = _a_entero(m.get("fin", inicio), "marcas.fin")
             inten = _a_entero(m.get("intensidad", 1), "marcas.intensidad")
-            cap_idx = _a_entero(m["capitulo"], "marcas.capitulo") if m.get("capitulo") is not None else _capitulo_de(capitulos, inicio)
+            cap_idx = _a_entero(m["capitulo"], "marcas.capitulo") if m.get("capitulo") is not None else _capitulo(crudo, inicio)
             marcas.append({
                 "tipo": str(m.get("tipo") or "hallazgo"),
                 "inicio": inicio,
@@ -402,21 +333,21 @@ def _normalizar_informe(informe: Informe | Mapping, rasgos: list[Rasgo] | None) 
                 "rasgos": [x for x in _lista_textos(m.get("rasgos"), "marcas.rasgos") if x],
                 "opinion_del_modelo": bool(m.get("opinion_del_modelo")),
                 "explicacion": m.get("explicacion"),
-                "pangram_texto": m.get("pangram_texto"),
+                "pangram_texto": _normalizar_pangram_texto(m.get("pangram_texto")),
                 "capitulo": min(max(cap_idx, 0), max_cap),
             })
-    else:
-        lista_rasgos = rasgos if rasgos is not None else cargar_rasgos()
-        marcas = _marcas_desde_crudo(d, capitulos, {r.id: r.nombre for r in lista_rasgos})
 
-    if d.get("grupos") is not None:
+    if d.get("predicciones") is not None or d.get("grupos") is None:
+        grupos = _grupos(crudo)
+        _comprobar_tope(grupos, "grupos")
+    else:
         max_cap = max(len(capitulos) - 1, 0)
         grupos = []
         for g in d["grupos"]:
             inicio = _a_entero(g.get("inicio", 0), "grupos.inicio")
             fin = _a_entero(g.get("fin", inicio), "grupos.fin")
             inten = _a_entero(g.get("intensidad", 0), "grupos.intensidad")
-            cap_idx = _a_entero(g["capitulo"], "grupos.capitulo") if g.get("capitulo") is not None else _capitulo_de(capitulos, inicio)
+            cap_idx = _a_entero(g["capitulo"], "grupos.capitulo") if g.get("capitulo") is not None else _capitulo(crudo, inicio)
             grupos.append({
                 "inicio": inicio,
                 "fin": fin,
@@ -426,8 +357,6 @@ def _normalizar_informe(informe: Informe | Mapping, rasgos: list[Rasgo] | None) 
                 "evidencias_texto": [x for x in _lista_textos(g.get("evidencias_texto"), "grupos.evidencias_texto") if x],
                 "capitulo": min(max(cap_idx, 0), max_cap),
             })
-    else:
-        grupos = _grupos_desde_crudo(d, capitulos)
 
     aviso_veredicto = veredicto.get("aviso") or ""
     avisos = _sin_repetir([
@@ -439,7 +368,7 @@ def _normalizar_informe(informe: Informe | Mapping, rasgos: list[Rasgo] | None) 
         "palabras": palabras,
         "palabras_texto": palabras_texto,
         "nivel": nivel,
-        "fecha_texto": str(fecha_txt or ""),
+        "fecha_texto": fecha_txt,
         "veredicto": veredicto,
         "capitulos": capitulos,
         "marcas": marcas,
@@ -648,8 +577,12 @@ def _pintar_veredicto(pdf: _DocumentoPDF, inf: dict) -> None:
         pdf.caja(aviso, fondo=_AVISO_FONDO, borde=_AVISO_BORDE)
 
 
-def _pintar_base_referencia(pdf: _DocumentoPDF, palabras_por_capa: Mapping[str, int]) -> None:
-    pdf.titulo_seccion("Base de referencia utilizada")
+def _pintar_base_referencia(
+    pdf: _DocumentoPDF,
+    palabras_por_capa: Mapping[str, int],
+    titulo: str = TITULO_BASE_UTILIZADA,
+) -> None:
+    pdf.titulo_seccion(titulo)
     orden = [c for c in CAPAS if c in palabras_por_capa] + [c for c in palabras_por_capa if c not in CAPAS]
     if not orden:
         pdf.parrafo("Sin datos de palabras por capa.", tamano=9.2, color=_TENUE)
@@ -813,6 +746,12 @@ def _pintar_pruebas_e_indicios(pdf: _DocumentoPDF, inf: dict) -> None:
     elif not hallazgos and grupos_marcados:
         pdf.parrafo(NOTA_GRUPOS_RAPIDO, tamano=9.0, alto=4.7, color=_TENUE, espacio_despues=2.0)
         _pintar_agrupado(pdf, inf, grupos_marcados, _pintar_item_grupo)
+        ev_en_grupos = {t for g in grupos_marcados for t in g["evidencias_texto"]}
+        sueltas = [
+            {**m, "evidencias_texto": restantes}
+            for m in sueltas
+            if (restantes := [t for t in m["evidencias_texto"] if t not in ev_en_grupos])
+        ]
     else:
         pdf.parrafo(NOTA_SIN_PRUEBAS, tamano=9.2, alto=4.8, color=_TENUE, espacio_despues=2.0)
 
@@ -836,6 +775,8 @@ def generar_pdf(
     informe: Informe | dict,
     palabras_por_capa: Mapping[str, int] | None = None,
     rasgos: list[Rasgo] | None = None,
+    *,
+    titulo_base: str | None = None,
 ) -> bytes:
     """Genera el informe PDF del modo juez como bytes."""
     inf = _normalizar_informe(informe, rasgos)
@@ -846,7 +787,7 @@ def generar_pdf(
     _pintar_cabecera(pdf, inf)
     _pintar_veredicto(pdf, inf)
     if capas is not None:
-        _pintar_base_referencia(pdf, capas)
+        _pintar_base_referencia(pdf, capas, titulo=titulo_base or TITULO_BASE_UTILIZADA)
     if len(inf["capitulos"]) > 1:
         _pintar_tabla_capitulos(pdf, inf["capitulos"])
     _pintar_pruebas_e_indicios(pdf, inf)
