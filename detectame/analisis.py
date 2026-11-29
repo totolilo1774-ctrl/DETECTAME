@@ -274,6 +274,60 @@ def _sin_repetir(avisos: list[str]) -> list[str]:
     return list(dict.fromkeys(a for a in avisos if a))
 
 
+# --- Reanálisis de un capítulo --------------------------------------------------------------
+
+AVISO_VEREDICTO_ANTERIOR = (
+    "Has reanalizado un capítulo: el veredicto global es del análisis anterior. Reanaliza el texto entero para actualizarlo."
+)
+
+
+def empalmar_capitulo(anterior: Informe, capitulo: Tramo, nuevo: Informe) -> Informe:
+    """El informe `anterior` con el capítulo `capitulo` (posiciones en `anterior.texto`) sustituido
+    por el análisis `nuevo` de su texto nuevo. Lo de fuera del capítulo se conserva y se desplaza;
+    lo que cruzaba el borde del capítulo se pierde. El veredicto global se queda como estaba."""
+    a, b = capitulo.inicio, capitulo.fin
+    delta = len(nuevo.texto) - (b - a)
+    texto = anterior.texto[:a] + nuevo.texto + anterior.texto[b:]
+
+    def unir(viejas, nuevas, posicion, mover):
+        juntas = []
+        for c in viejas:
+            ini, fin = posicion(c)
+            d = 0 if fin <= a else delta if ini >= b else None  # None: toca el capítulo
+            if d is not None:
+                juntas.append(mover(c, d))
+        juntas += [mover(c, a) for c in nuevas]
+        return sorted(juntas, key=posicion)
+
+    def de_tramo(x) -> tuple[int, int]:
+        return x.tramo.inicio, x.tramo.fin
+
+    def con_tramo(x, d: int):
+        return replace(x, tramo=_mover(x.tramo, d))
+
+    def hallazgo(h: HallazgoVerificado, d: int) -> HallazgoVerificado:
+        return replace(h, tramo=_mover(h.tramo, d), evidencias=[con_tramo(e, d) for e in h.evidencias])
+
+    def ventana(v: VentanaPangram, d: int) -> VentanaPangram:
+        return replace(v, inicio=v.inicio + d, fin=v.fin + d)
+
+    hallazgos = unir(anterior.hallazgos, nuevo.hallazgos, de_tramo, hallazgo)
+    predicciones = unir(anterior.predicciones, nuevo.predicciones, de_tramo, con_tramo)
+    return replace(
+        anterior,
+        texto=texto,
+        palabras=contar_palabras(texto),
+        ventanas=unir(anterior.ventanas, nuevo.ventanas, lambda v: (v.inicio, v.fin), ventana),
+        hallazgos=hallazgos,
+        evidencias=unir(anterior.evidencias, nuevo.evidencias, de_tramo, con_tramo),
+        metricas=unir(anterior.metricas, nuevo.metricas, de_tramo, con_tramo),
+        predicciones=predicciones,
+        avisos=_sin_repetir(anterior.avisos + nuevo.avisos + [AVISO_VEREDICTO_ANTERIOR]),
+        fecha=nuevo.fecha,
+        capitulos=_capitulos(texto, predicciones, hallazgos),
+    )
+
+
 # --- Punto de entrada ----------------------------------------------------------------------
 
 

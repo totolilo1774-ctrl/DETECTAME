@@ -63,6 +63,9 @@ const S = {
   sucio: false, // el capítulo pintado tiene cambios aún sin guardar en `ediciones`
   pintado: null, // {modo, capitulo} que hay ahora mismo en #texto
   pendiente: null, // {texto, nivel} a la espera de confirmar
+  deshacer: { corrector: [], juez: [] }, // pila de {capitulo, previo}: el texto exacto del capítulo antes de cada cambio aplicado
+  humanizar: null, // {tarea, marca, resultado, descartadas: Set} — las alternativas a la vista
+  pendienteCapitulo: null, // {texto, nivel, capitulo} a la espera de confirmar
 };
 
 const clave_tarea = (modo) => `detectame.tarea.${modo}`;
@@ -134,6 +137,7 @@ function mostrarError(mensaje) {
     $("#texto-entrada").value = componerTexto();
     S.informes[S.vista] = null;
     S.ediciones[S.vista] = {};
+    S.deshacer[S.vista] = [];
     pintarAnalisis();
   }
 }
@@ -158,6 +162,8 @@ async function lanzar(texto, nivel) {
     S.tareas[modo] = r.tarea;
     S.informes[modo] = null;
     S.ediciones[modo] = {};
+    S.deshacer[modo] = [];
+    S.humanizar = null;
     if (S.pintado && S.pintado.modo === modo) S.sucio = false;
     guardar(clave_tarea(modo), r.tarea);
     $("#texto-entrada").value = texto;
@@ -240,6 +246,7 @@ function pintarResultado() {
   if (S.capitulo >= inf.capitulos.length) S.capitulo = 0;
   $("#hueco-pdf").hidden = !juez;
   $("#editado").hidden = !hayEdiciones();
+  $("#confirmar-capitulo").hidden = true;
   pintarResumen(inf);
   pintarVeredicto(inf);
   pintarIndice(inf);
@@ -349,6 +356,7 @@ function pintarCapitulo(i) {
       el("div", { class: "parrafo" }, el("p", { class: "cuerpo" }, editado.slice(pa, pb)))));
     prepararContenedor();
     pintarIndiceActual();
+    actualizarHerramientas();
     return;
   }
   const marcas = inf.marcas.filter((m) => solapa(a, b, m.inicio, m.fin));
@@ -371,6 +379,7 @@ function pintarCapitulo(i) {
   vaciar($("#texto"), nodos);
   prepararContenedor();
   pintarIndiceActual();
+  actualizarHerramientas();
   if (S.seleccion) marcarActiva();
 }
 
@@ -459,13 +468,216 @@ function pintarFragmento(inf, tipo, obj) {
     if (obj.explicacion) partes.push(seccion("Por qué (Claude)", [obj.explicacion]));
     if (corrector && obj.sugerencia) partes.push(seccion("Pista", [obj.sugerencia]));
   }
-  if (corrector && tipo === "m" && obj.tipo === "hallazgo") {
-    // HUECO DEL HUMANIZADOR (spec §7.8): aquí irá «Proponer alternativas» (/api/humanizar, tarea posterior).
-    partes.push(el("div", { class: "hueco-humanizador", dataset: { pendiente: "humanizar" } },
-      el("button", { type: "button", class: "boton secundario pequeno", disabled: true, "aria-disabled": "true", title: "Llega en una próxima versión" }, "Proponer alternativas"),
-      el("p", { class: "tenue" }, "Las alternativas que suenan a ti llegan en una próxima versión.")));
-  }
+  if (corrector && tipo === "m" && obj.tipo === "hallazgo") partes.push(cajaHumanizador(inf, obj));
   vaciar($("#fragmento-cuerpo"), partes.flat());
+}
+
+// --- Humanizador (spec §7.8): propone alternativas; el autor elige y nada se aplica solo ----------
+
+/** Texto del capítulo tal como se analizó. */
+function textoCapitulo(inf, i) {
+  const t = inf.capitulos[i].tramo;
+  return inf.texto.slice(t.inicio, t.fin);
+}
+
+/** Texto del capítulo tal como está ahora (editado o no). */
+function capituloActual(inf, i) {
+  if (S.sucio && S.pintado && S.pintado.modo === S.vista && S.pintado.capitulo === i) capturarEdicion();
+  const editado = S.ediciones[S.vista][i];
+  return editado !== undefined ? editado : textoCapitulo(inf, i);
+}
+
+function cajaHumanizador(inf, m) {
+  const caja = el("div", { class: "humanizador", id: "humanizador" });
+  const boton = (activo, titulo) => el("button", {
+    type: "button", class: "boton secundario pequeno", disabled: !activo, "aria-disabled": activo ? null : "true", title: titulo,
+  }, "Proponer alternativas");
+  const fragmento = inf.texto.slice(m.inicio, m.fin);
+  if (!S.servidor.claude) {
+    caja.append(boton(false, "Necesita la clave de Anthropic"),
+      el("p", { class: "tenue" }, "Falta la clave de Anthropic: las alternativas las escribe Claude. Ponla en el archivo .env y vuelve a abrir Detectame."));
+  } else if (!capituloActual(inf, m.capitulo).includes(fragmento)) {
+    caja.append(boton(false, "El fragmento ya no está como se analizó"),
+      el("p", { class: "tenue" }, "Has cambiado este fragmento: reanaliza el capítulo para pedir alternativas sobre el texto nuevo."));
+  } else if (S.humanizar && S.humanizar.marca === m.id && S.humanizar.tarea === S.tareas[S.vista]) {
+    pintarAlternativas(m, caja);
+  } else {
+    const b = boton(true, "Claude propone hasta 3 reescrituras que mejoran las cifras sin cambiar el sentido");
+    b.addEventListener("click", () => presupuestarHumanizar(m, caja));
+    caja.append(b, el("p", { class: "tenue" }, "Propone hasta 3 reescrituras con tu voz que bajan las cifras sin cambiar el sentido. Tú eliges; nada se aplica solo."));
+  }
+  return caja;
+}
+
+async function presupuestarHumanizar(m, caja) {
+  const cuerpo = { tarea: S.tareas[S.vista], inicio: m.inicio, fin: m.fin };
+  vaciar(caja, el("p", { class: "tenue" }, "Calculando el coste…"));
+  try {
+    const p = await api("/api/humanizar/presupuesto", json(cuerpo));
+    const seguir = el("button", { type: "button", class: "boton pequeno" }, "Proponer");
+    const cancelar = el("button", { type: "button", class: "boton secundario pequeno" }, "Cancelar");
+    seguir.addEventListener("click", () => humanizar(m, caja, cuerpo));
+    cancelar.addEventListener("click", () => caja.replaceWith(cajaHumanizador(informe(), m)));
+    vaciar(caja, el("p", {}, p.resumen, " ¿Seguimos?"), el("div", { class: "fila-controles" }, seguir, cancelar));
+    seguir.focus();
+  } catch (e) { errorHumanizar(m, caja, e.message); }
+}
+
+async function humanizar(m, caja, cuerpo) {
+  vaciar(caja, el("p", { class: "tenue", "aria-live": "polite" }, "Claude está escribiendo alternativas y un juez aparte las revisa. Tarda unos segundos…"));
+  try {
+    const resultado = await api("/api/humanizar", json(cuerpo));
+    S.humanizar = { tarea: cuerpo.tarea, marca: m.id, resultado, descartadas: new Set() };
+    if (caja.isConnected) pintarAlternativas(m, caja);
+  } catch (e) { errorHumanizar(m, caja, e.message); }
+}
+
+function errorHumanizar(m, caja, mensaje) {
+  const otra = el("button", { type: "button", class: "boton secundario pequeno" }, "Volver");
+  otra.addEventListener("click", () => caja.replaceWith(cajaHumanizador(informe(), m)));
+  vaciar(caja, el("p", { class: "error", role: "alert" }, mensaje), otra);
+}
+
+function pintarAlternativas(m, caja) {
+  const h = S.humanizar, r = h.resultado;
+  const partes = [el("h4", {}, "Alternativas")];
+  if (r.aviso) partes.push(el("p", { class: "aviso" }, r.aviso));
+  for (const nota of r.notas) partes.push(el("p", { class: "tenue nota" }, nota));
+  const vivas = r.alternativas.map((a, i) => [a, i]).filter(([, i]) => !h.descartadas.has(i));
+  for (const [a, i] of vivas) partes.push(tarjeta(m, caja, a, i));
+  if (r.alternativas.length && !vivas.length) partes.push(el("p", { class: "tenue" }, "Has descartado todas: el fragmento sigue como estaba."));
+  partes.push(el("p", { class: "tenue nota" }, r.descartadas_texto));
+  const otra = el("button", { type: "button", class: "boton secundario pequeno" }, "Pedir otras");
+  otra.addEventListener("click", () => { S.humanizar = null; presupuestarHumanizar(m, caja); });
+  partes.push(el("div", { class: "fila-controles" }, otra));
+  vaciar(caja, partes);
+}
+
+function tarjeta(m, caja, a, i) {
+  const nodo = el("div", { class: "alternativa", dataset: { alternativa: i } });
+  const boton = (texto, accion, clase = "boton secundario pequeno") => {
+    const b = el("button", { type: "button", class: clase }, texto);
+    b.addEventListener("click", accion);
+    return b;
+  };
+  const normal = () => vaciar(nodo,
+    el("p", { class: "alt-texto" }, a.texto),
+    el("p", { class: "cifra-linea" }, a.resumen_cifras),
+    a.motivo_juez ? el("p", { class: "tenue nota" }, `Revisión: ${a.motivo_juez}`) : null,
+    el("div", { class: "botones" },
+      boton("Aplicar", () => aplicarAlternativa(m, a.texto), "boton pequeno"),
+      boton("Editar y aplicar", editar),
+      boton("Descartar", () => { S.humanizar.descartadas.add(i); pintarAlternativas(m, caja); })));
+  const editar = () => {
+    const area = el("textarea", { "aria-label": "Alternativa editable", spellcheck: "true" });
+    area.value = a.texto;
+    vaciar(nodo, area, el("div", { class: "botones" },
+      boton("Aplicar", () => { if (area.value.trim()) aplicarAlternativa(m, area.value.trim()); }, "boton pequeno"),
+      boton("Cancelar", normal)));
+    area.focus();
+  };
+  normal();
+  return nodo;
+}
+
+/** Sustituye el fragmento en el capítulo (en `ediciones`) y apunta el texto anterior en la pila de deshacer. */
+function aplicarAlternativa(m, nuevoTexto) {
+  const inf = informe();
+  const i = m.capitulo;
+  const actual = capituloActual(inf, i);
+  const fragmento = inf.texto.slice(m.inicio, m.fin);
+  const sinTocar = S.ediciones[S.vista][i] === undefined;
+  const k = sinTocar ? m.inicio - inf.capitulos[i].tramo.inicio : actual.indexOf(fragmento);
+  if (k < 0) { alert("No encuentro el fragmento: lo has cambiado a mano. Reanaliza el capítulo y vuelve a pedir alternativas."); return; }
+  S.deshacer[S.vista].push({ capitulo: i, previo: actual });
+  S.ediciones[S.vista][i] = actual.slice(0, k) + nuevoTexto + actual.slice(k + fragmento.length);
+  S.humanizar = null;
+  pintarCapitulo(i);
+  $("#editado").hidden = false;
+  vaciar($("#fragmento-cuerpo"),
+    el("p", {}, "Alternativa aplicada. El capítulo queda editado: sus marcas vuelven al reanalizarlo."),
+    el("blockquote", {}, nuevoTexto),
+    el("div", { class: "fila-controles" },
+      el("button", { type: "button", class: "boton pequeno", onclick: () => prepararCapitulo() }, "Reanalizar este capítulo"),
+      el("button", { type: "button", class: "boton secundario pequeno", onclick: () => deshacer() }, "Deshacer")));
+}
+
+function deshacer() {
+  const pila = S.deshacer[S.vista];
+  if (!pila.length) return;
+  capturarEdicion();
+  const { capitulo, previo } = pila.pop();
+  const inf = informe();
+  if (previo === textoCapitulo(inf, capitulo)) delete S.ediciones[S.vista][capitulo];
+  else S.ediciones[S.vista][capitulo] = previo;
+  S.humanizar = null;
+  pintarCapitulo(capitulo);
+  $("#editado").hidden = !hayEdiciones();
+  $("#estado-capitulo").textContent = "Cambio deshecho: el capítulo vuelve a estar como antes.";
+  if (S.seleccion) seleccionar(S.seleccion.tipo, S.seleccion.id, false);
+}
+
+function actualizarHerramientas() {
+  const corrector = S.vista === "corrector" && Boolean(informe());
+  $("#boton-deshacer").hidden = !corrector || !S.deshacer[S.vista].length;
+  const editado = corrector && (S.ediciones[S.vista][S.capitulo] !== undefined || (S.sucio && S.pintado && S.pintado.capitulo === S.capitulo));
+  $("#boton-reanalizar-capitulo").hidden = !editado;
+}
+
+// --- Reanalizar solo un capítulo -------------------------------------------------------------
+
+async function prepararCapitulo() {
+  const inf = informe();
+  const i = S.capitulo;
+  const texto = capituloActual(inf, i);
+  $("#estado-capitulo").textContent = "";
+  if (inf.nivel !== "completo") return lanzarCapitulo(texto, inf.nivel, i);
+  try {
+    const p = await api("/api/presupuesto", json({ texto, nivel: "completo" }));
+    S.pendienteCapitulo = { texto, nivel: "completo", capitulo: i };
+    $("#confirmar-capitulo-texto").textContent = `Reanalizar este capítulo con el análisis completo: ${p.resumen}. ${p.aviso}`;
+    $("#confirmar-capitulo").hidden = false;
+    $("#boton-confirmar-capitulo").focus();
+  } catch (e) { $("#estado-capitulo").textContent = e.message; }
+}
+
+async function lanzarCapitulo(texto, nivel, i) {
+  const modo = S.vista;
+  const anterior = S.informes[modo];
+  const estado = $("#estado-capitulo");
+  $("#confirmar-capitulo").hidden = true;
+  $("#boton-reanalizar-capitulo").disabled = true;
+  estado.textContent = "Reanalizando el capítulo…";
+  try {
+    const { tarea } = await api("/api/reanalizar-capitulo", json({ tarea: S.tareas[modo], capitulo: i, texto, nivel }));
+    let t;
+    do {
+      await new Promise((listo) => setTimeout(listo, 500));
+      t = await api(`/api/tareas/${tarea}`);
+    } while (t.estado === "en_curso");
+    if (t.estado !== "hecho") throw new Error(t.error);
+    if (S.informes[modo] !== anterior) return; // entretanto se ha lanzado otro análisis
+    // Los demás capítulos editados se conservan; los posteriores corren si el capítulo nuevo tiene más o menos capítulos.
+    const d = t.informe.capitulos.length - anterior.capitulos.length;
+    const mover = (k) => (k < i ? k : k + d);
+    const ediciones = {};
+    for (const [k, v] of Object.entries(S.ediciones[modo])) if (Number(k) !== i) ediciones[mover(Number(k))] = v;
+    S.ediciones[modo] = ediciones;
+    S.deshacer[modo] = S.deshacer[modo].map((e) => (e.capitulo === i ? e : { ...e, capitulo: mover(e.capitulo) }));
+    S.informes[modo] = t.informe;
+    S.tareas[modo] = tarea;
+    guardar(clave_tarea(modo), tarea);
+    S.humanizar = null;
+    S.seleccion = null;
+    S.puntero = -1;
+    S.capitulo = i;
+    if (S.vista === modo) pintarResultado();
+    estado.textContent = "Capítulo reanalizado. El veredicto global sigue siendo el del análisis anterior.";
+  } catch (e) {
+    estado.textContent = `No se ha podido reanalizar el capítulo: ${e.message}`;
+  } finally {
+    $("#boton-reanalizar-capitulo").disabled = false;
+  }
 }
 
 function actualizarNavegacion() {
@@ -596,6 +808,8 @@ function textoNuevo() {
   S.tareas[S.vista] = null;
   S.seleccion = null;
   S.ediciones[S.vista] = {};
+  S.deshacer[S.vista] = [];
+  S.humanizar = null;
   S.sucio = false;
   guardar(clave_tarea(S.vista), null);
   pintarAnalisis();
@@ -842,6 +1056,13 @@ function enlazar() {
   $("#boton-pdf").addEventListener("click", exportarPdf);
   $("#boton-reanalizar").addEventListener("click", () => prepararAnalisis(componerTexto(), informe().nivel));
   $("#boton-nuevo").addEventListener("click", textoNuevo);
+  $("#boton-deshacer").addEventListener("click", deshacer);
+  $("#boton-reanalizar-capitulo").addEventListener("click", prepararCapitulo);
+  $("#boton-confirmar-capitulo").addEventListener("click", () => {
+    const p = S.pendienteCapitulo;
+    if (p) lanzarCapitulo(p.texto, p.nivel, p.capitulo);
+  });
+  $("#boton-cancelar-capitulo").addEventListener("click", () => { $("#confirmar-capitulo").hidden = true; S.pendienteCapitulo = null; });
   $("#boton-anterior").addEventListener("click", () => mover(-1));
   $("#boton-siguiente").addEventListener("click", () => mover(1));
 
@@ -856,7 +1077,7 @@ function enlazar() {
     const marca = e.target.closest && e.target.closest("mark.m");
     if (marca && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); seleccionar("m", Number(marca.dataset.marca), false); }
   });
-  texto.addEventListener("input", () => { S.sucio = true; $("#editado").hidden = false; });
+  texto.addEventListener("input", () => { S.sucio = true; $("#editado").hidden = false; actualizarHerramientas(); });
   document.addEventListener("keydown", (e) => {
     if (e.target.closest && e.target.closest("textarea, input, select, [contenteditable='true']")) return;
     if (e.key === "j") mover(1);

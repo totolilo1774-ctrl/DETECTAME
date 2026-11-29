@@ -57,12 +57,20 @@
       <div class="barra-herramientas">
         <button type="button" id="boton-reanalizar" class="boton">Reanalizar</button>
         <button type="button" id="boton-nuevo" class="boton secundario">Texto nuevo</button>
+        <button type="button" id="boton-reanalizar-capitulo" class="boton secundario" hidden>Reanalizar este capítulo</button>
+        <button type="button" id="boton-deshacer" class="boton secundario" hidden title="Vuelve a dejar el capítulo como estaba antes del último cambio aplicado">Deshacer</button>
         <span id="hueco-pdf"><button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button></span>
         <span class="separador"></span>
         <button type="button" id="boton-anterior" class="boton secundario" title="Anterior fragmento sospechoso">← Anterior sospechoso</button>
         <button type="button" id="boton-siguiente" class="boton secundario" title="Siguiente fragmento sospechoso">Siguiente sospechoso →</button>
       </div>
       <p id="editado" class="aviso" hidden>Has cambiado el texto. Pulsa «Reanalizar» para actualizar las marcas.</p>
+      <div id="confirmar-capitulo" class="confirmar" hidden>
+        <p id="confirmar-capitulo-texto"></p>
+        <button type="button" id="boton-confirmar-capitulo" class="boton">Confirmar y reanalizar</button>
+        <button type="button" id="boton-cancelar-capitulo" class="boton secundario">Cancelar</button>
+      </div>
+      <p id="estado-capitulo" class="tenue" aria-live="polite"></p>
 
       <section id="resumen-libro" class="caja resumen-libro" aria-label="Resumen" hidden></section>
       <div class="rejilla">

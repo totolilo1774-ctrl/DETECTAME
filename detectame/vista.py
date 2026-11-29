@@ -9,7 +9,9 @@ from datetime import datetime
 
 from detectame.analisis import Informe, Presupuesto
 from detectame.formato import num, pct
+from detectame.humanizador import ResultadoHumanizar
 from detectame.metricas import Rasgo
+from detectame.textos import Tramo
 from detectame.veredicto import SIN_VEREDICTO
 
 UMBRAL_SOPORTE = 0.5
@@ -223,4 +225,23 @@ def vista_presupuesto(p: Presupuesto, nivel: str = "completo") -> dict:
         if p.usa_pangram:
             partes.append("Pangram si hay saldo")
     d["resumen"] = " · ".join(partes)
+    return d
+
+
+_NOMBRES_DESCARTE = {"cifras": "por las cifras", "sentido": "por el sentido", "trampas": "por trampas"}
+
+
+def _descartadas_texto(descartadas: dict[str, int]) -> str:
+    """«Descartadas: 1 por las cifras y 2 por el sentido.» / «Ninguna descartada.»"""
+    partes = [f"{num(n)} {_NOMBRES_DESCARTE.get(m, m)}" for m, n in descartadas.items() if n]
+    if not partes:
+        return "Ninguna descartada."
+    lista = partes[0] if len(partes) == 1 else ", ".join(partes[:-1]) + " y " + partes[-1]
+    return f"Descartadas: {lista}."
+
+
+def vista_humanizar(r: ResultadoHumanizar, fragmento: Tramo) -> dict:
+    d = asdict(r)
+    d["descartadas_texto"] = _descartadas_texto(r.descartadas)
+    d["inicio"], d["fin"], d["original"] = fragmento.inicio, fragmento.fin, fragmento.texto
     return d

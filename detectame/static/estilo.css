@@ -195,8 +195,14 @@ mark.m.activa { outline: 2px solid var(--activa); outline-offset: 1px; }
 .fragmento p { margin: .2rem 0; }
 .fragmento .cifra-linea { font-variant-numeric: tabular-nums; }
 .etiqueta-marca { display: inline-block; font-size: .75rem; padding: .05rem .45rem; border: 1px solid var(--borde); border-radius: 999px; margin: 0 .3rem .4rem 0; color: var(--tenue); }
-.hueco-humanizador { margin-top: 1rem; padding-top: .7rem; border-top: 1px dashed var(--borde); }
-.hueco-humanizador p { font-size: .85rem; }
+.humanizador { margin-top: 1rem; padding-top: .7rem; border-top: 1px dashed var(--borde); }
+.humanizador > p, .humanizador .nota { font-size: .85rem; }
+.humanizador .fila-controles { margin-top: .4rem; }
+.alternativa { margin: .7rem 0; padding: .7rem .8rem; border: 1px solid var(--borde); border-radius: 6px; background: var(--fondo); }
+.alternativa .alt-texto { font-family: var(--serif); font-size: 1rem; line-height: 1.5; margin: 0 0 .4rem; }
+.alternativa textarea { width: 100%; min-height: 6rem; font-family: var(--serif); font-size: 1rem; line-height: 1.5; box-sizing: border-box; }
+.alternativa .cifra-linea { margin: .2rem 0; }
+.alternativa .botones { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
 
 /* Juez */
 .pruebas { max-width: none; margin-top: 1.5rem; }

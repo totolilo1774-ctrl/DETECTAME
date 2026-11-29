@@ -26,17 +26,21 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from detectame.analisis import Dependencias, TextoCorto, analizar, comprobar_longitud, presupuestar
+from detectame.analisis import (
+    PALABRAS_MINIMAS as PALABRAS_MINIMAS_ANALISIS, Dependencias, Informe, TextoCorto, analizar, comprobar_longitud, empalmar_capitulo, presupuestar,
+)
 from detectame.config import SinClaveAnthropic, cargar_ajustes
 from detectame.detector import Detector, Medicion, entrenar, puede_entrenar
 from detectame.formato import num
+from detectame.humanizador import SIN_CLAVE as SIN_CLAVE_HUMANIZAR, HumanizarFallido, presupuesto_humanizar
+from detectame.humanizador import proponer as proponer_alternativas
 from detectame.metricas import cargar_rasgos
 from detectame.referencia import (
     CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
 )
-from detectame.textos import leer_archivo, trocear
+from detectame.textos import Tramo, leer_archivo, trocear
 from detectame.informe_pdf import generar_pdf
-from detectame.vista import NOMBRES_CAPA, fecha_texto, vista_base, vista_informe, vista_presupuesto
+from detectame.vista import NOMBRES_CAPA, fecha_texto, vista_base, vista_humanizar, vista_informe, vista_presupuesto
 
 HOST = "127.0.0.1"
 PUERTO = 8765
@@ -51,6 +55,9 @@ LIMITE_ARCHIVO = 100 * 1024 * 1024  # por archivo subido
 LIMITE_PETICION = LIMITE_ARCHIVO + 1024 * 1024  # cuerpo entero: un archivo y sus campos
 LIMITE_CARACTERES = 5_000_000  # texto de un análisis
 TROZO = 1024 * 1024
+SOLO_CORRECTOR = "Las alternativas solo se proponen en el modo corrector: el juez describe, no reescribe."
+MAX_CARACTERES_FRAGMENTO = 2000
+SIN_INFORME = "No encuentro ese análisis: puede que el programa se haya reiniciado."
 SOLO_LOCAL = "Petición rechazada: Detectame solo atiende a su propia página, abierta en este ordenador."
 _METODOS_SEGUROS = {"GET", "HEAD", "OPTIONS"}
 
@@ -121,6 +128,7 @@ class Tarea:
     hecho: int = 0
     informe: dict | None = None
     error: str | None = None
+    analisis: Informe | None = None  # el informe sin formatear, para el humanizador y el reanálisis de un capítulo
 
     def a_dict(self) -> dict:
         d = {"estado": self.estado, "hecho": self.hecho, "total": self.total}
@@ -159,6 +167,19 @@ class PeticionPdf(BaseModel):
 class PeticionPresupuesto(BaseModel):
     texto: str
     nivel: str = "completo"
+
+
+class PeticionHumanizar(BaseModel):
+    tarea: str
+    inicio: int
+    fin: int
+
+
+class PeticionCapitulo(BaseModel):
+    tarea: str
+    capitulo: int
+    texto: str
+    nivel: str | None = None  # por defecto, el del análisis que se reanaliza
 
 
 def _medicion(m: Medicion | None) -> dict | None:
@@ -290,7 +311,9 @@ def crear_app(
         _comprobar_texto(p.texto)
         return vista_presupuesto(presupuestar(p.texto, deps.ajustes, nivel), nivel)
 
-    def _trabajar(id_tarea: str, texto: str, modo: str, nivel: str) -> None:
+    def _trabajar(id_tarea: str, texto: str, modo: str, nivel: str, empalme: tuple[Informe, Tramo] | None = None) -> None:
+        """Con `empalme` (informe anterior y tramo de un capítulo), `texto` es el capítulo nuevo y el
+        resultado es el informe anterior con ese capítulo sustituido."""
         tarea = estado.tareas[id_tarea]
 
         def progreso(hechos: int, total: int) -> None:
@@ -301,10 +324,12 @@ def crear_app(
             with abrir_base() as base:
                 d = replace(deps, base=base, detector=estado.detector)
                 informe = analizar(texto, modo, d, nivel=nivel, progreso=progreso)
+                if empalme is not None:
+                    informe = empalmar_capitulo(empalme[0], empalme[1], informe)
                 vista = vista_informe(informe, deps.rasgos)
                 vista["base_capas"] = vista_base({capa: base.palabras((capa,)) for capa in CAPAS})
             with estado.cerrojo:
-                tarea.informe, tarea.estado = vista, "hecho"
+                tarea.informe, tarea.analisis, tarea.estado = vista, informe, "hecho"
         except Exception as e:  # cualquier fallo llega a la página como mensaje, no como traza
             motivo = str(e) or type(e).__name__
             with estado.cerrojo:
@@ -331,7 +356,7 @@ def crear_app(
     def ver_tarea(id_tarea: str):
         tarea = estado.tareas.get(id_tarea)
         if tarea is None:
-            raise _Error("No encuentro ese análisis: puede que el programa se haya reiniciado.", 404)
+            raise _Error(SIN_INFORME, 404)
         with estado.cerrojo:
             return tarea.a_dict()
 
@@ -339,7 +364,7 @@ def crear_app(
     def informe_pdf(p: PeticionPdf):
         tarea = estado.tareas.get(p.tarea)
         if tarea is None:
-            raise _Error("No encuentro ese análisis: puede que el programa se haya reiniciado.", 404)
+            raise _Error(SIN_INFORME, 404)
         with estado.cerrojo:
             vista = tarea.informe
         if vista is None:
@@ -347,6 +372,74 @@ def crear_app(
         datos = generar_pdf(vista)
         nombre = f"detectame-informe-{vista['fecha'][:10]}.pdf"
         return Response(datos, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+    def _terminado(id_tarea: str) -> Informe:
+        tarea = estado.tareas.get(id_tarea)
+        if tarea is None:
+            raise _Error(SIN_INFORME, 404)
+        with estado.cerrojo:
+            informe = tarea.analisis
+        if informe is None:
+            raise _Error("Ese análisis todavía no ha terminado.", 409)
+        return informe
+
+    @app.post("/api/reanalizar-capitulo")
+    def reanalizar_capitulo(p: PeticionCapitulo):
+        anterior = _terminado(p.tarea)
+        if not 0 <= p.capitulo < len(anterior.capitulos):
+            raise _Error("Ese capítulo no está en el análisis.")
+        nivel = _nivel(p.nivel or anterior.nivel)
+        _comprobar_texto(p.texto)
+        try:
+            comprobar_longitud(p.texto)
+        except TextoCorto:
+            raise _Error(f"El capítulo es demasiado corto para reanalizarlo solo (mínimo {num(PALABRAS_MINIMAS_ANALISIS)} "
+                         "palabras): reanaliza el texto entero.")
+        if nivel == "completo" and deps.claude is None:
+            raise _Error(SIN_CLAVE)
+        id_tarea = uuid.uuid4().hex
+        estado.tareas[id_tarea] = Tarea(total=len(trocear(p.texto, deps.ajustes.palabras_bloque)))
+        empalme = (anterior, anterior.capitulos[p.capitulo].tramo)
+        threading.Thread(target=_trabajar, args=(id_tarea, p.texto, anterior.modo, nivel, empalme), daemon=True).start()
+        return {"tarea": id_tarea}
+
+    # --- Humanizador -----------------------------------------------------------
+
+    def _fragmento(p: PeticionHumanizar) -> tuple[Informe, Tramo]:
+        informe = _terminado(p.tarea)
+        if informe.modo != "corrector":
+            raise _Error(SOLO_CORRECTOR)
+        if deps.claude is None:
+            raise _Error(SIN_CLAVE_HUMANIZAR)
+        if not 0 <= p.inicio < p.fin <= len(informe.texto) or not informe.texto[p.inicio:p.fin].strip():
+            raise _Error("Ese fragmento no está en el texto analizado.")
+        if p.fin - p.inicio > MAX_CARACTERES_FRAGMENTO:
+            raise _Error(f"El fragmento es demasiado largo para reescribirlo: el máximo son {num(MAX_CARACTERES_FRAGMENTO)} caracteres.")
+        return informe, Tramo(p.inicio, p.fin, informe.texto[p.inicio:p.fin])
+
+    def _solapa(t: Tramo, a: int, b: int) -> bool:
+        return t.inicio < b and a < t.fin
+
+    @app.post("/api/humanizar/presupuesto")
+    def presupuesto_humanizador(p: PeticionHumanizar):
+        informe, fragmento = _fragmento(p)
+        a, b = max(0, fragmento.inicio - 1500), min(len(informe.texto), fragmento.fin + 1500)
+        return {"resumen": presupuesto_humanizar(fragmento.texto, informe.texto[a:b], deps.ajustes)}
+
+    @app.post("/api/humanizar")
+    def humanizar(p: PeticionHumanizar):
+        informe, fragmento = _fragmento(p)
+        a, b = fragmento.inicio, fragmento.fin
+        evidencias = [e for e in informe.evidencias if _solapa(e.tramo, a, b)]
+        motivos = [x.texto for x in informe.predicciones if _solapa(x.tramo, a, b)]
+        motivos += [h.explicacion for h in informe.hallazgos if _solapa(h.tramo, a, b) and h.explicacion]
+        try:
+            with abrir_base() as base:
+                d = replace(deps, base=base, detector=estado.detector)
+                resultado = proponer_alternativas(fragmento, informe.texto, evidencias, d, motivos=motivos)
+        except HumanizarFallido as e:
+            raise _Error(f"No he podido proponer alternativas: {e}.", 502)
+        return vista_humanizar(resultado, fragmento)
 
     # --- Alimentar ------------------------------------------------------------
 

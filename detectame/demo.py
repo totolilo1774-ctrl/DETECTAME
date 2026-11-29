@@ -5,6 +5,7 @@ son de prueba, pero tienen la forma exacta de las reales: Claude cita frases que
 texto, Pangram devuelve ventanas por párrafo y el detector explica con sus rasgos.
 """
 
+import itertools
 import json
 import statistics
 from datetime import datetime
@@ -45,6 +46,11 @@ class ClaudeDemo:
 
     def _create(self, **kwargs):
         contenido = kwargs["messages"][0]["content"]
+        if "<fragmento>" in contenido:
+            return _respuesta({"alternativas": alternativas_demo(_entre(contenido, "fragmento"))})
+        if "<original>" in contenido:
+            return _respuesta({"significado": True, "espanol_natural": True, "sin_palabras_rebuscadas": True,
+                               "mantiene_tono": True, "motivo": "Juez de demostración: no ha leído nada de verdad."})
         texto = _bloque_del_mensaje(contenido)
         juez = "Modo: juez" in contenido
         frases = [f for f in dividir_en_frases(texto) if contar_palabras(f.texto) >= 4]
@@ -86,7 +92,47 @@ class ClaudeDemo:
             "resumen": "Lectura de demostración: las explicaciones no vienen de Claude.",
             "hallazgos": hallazgos[:MAX_HALLAZGOS],
         }
-        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(cuerpo, ensure_ascii=False))])
+        return _respuesta(cuerpo)
+
+
+def _respuesta(cuerpo: dict):
+    return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(cuerpo, ensure_ascii=False))])
+
+
+def _entre(contenido: str, etiqueta: str) -> str:
+    return contenido.split(f"<{etiqueta}>\n", 1)[1].split(f"\n</{etiqueta}>", 1)[0]
+
+
+def _cortar(palabras: list[str], *cortes: int) -> str:
+    """Parte la frase delante de las palabras `cortes`: «A B y C D.» → «A B. Y C D.»."""
+    trozos, desde = [], 0
+    for k in sorted(cortes):
+        trozos.append(" ".join(palabras[desde:k]).rstrip(",;:"))
+        desde = k
+    trozos.append(" ".join(palabras[desde:]))
+    return ". ".join(t[:1].upper() + t[1:] for t in trozos)
+
+
+_CONJUNCIONES = {"y", "pero", "porque", "cuando", "mientras", "aunque", "así", "con", "sin", "como", "para"}
+
+
+def alternativas_demo(fragmento: str) -> list[str]:
+    """Reescrituras de mentira hechas solo con las palabras del fragmento: lo parten en frases de
+    longitudes distintas (delante de una conjunción o tras una coma), que es lo que premia el
+    detector de demostración."""
+    palabras = fragmento.split()
+    if len(palabras) < 6 or any(c in fragmento for c in "¿¡«“("):
+        return []
+    final = palabras[-1][-1] if palabras[-1][-1] in ".!?…" else "."
+    palabras[-1] = palabras[-1].rstrip(".")
+    cortes = [j for j in range(2, len(palabras) - 2)
+              if palabras[j].lower() in _CONJUNCIONES or palabras[j - 1].endswith((",", ";"))]
+    if not cortes:
+        return []
+    # Antes los cortes dobles: el detector de demostración mide el párrafo entero y uno solo no le basta.
+    opciones = list(itertools.combinations(cortes, 2)) + [tuple(cortes[:3])] + [(k,) for k in cortes]
+    salida = list(dict.fromkeys(_cortar(palabras, *c) for c in opciones))[:4]
+    return [a if a.endswith(final) else a + final for a in salida]
 
 
 class PangramDemo:

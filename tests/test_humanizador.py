@@ -8,6 +8,7 @@ from detectame import humanizador
 from detectame.analisis import Dependencias
 from detectame.comparador import Evidencia
 from detectame.config import Ajustes
+from detectame.demo import DetectorDemo
 from detectame.detector import Prediccion
 from detectame.humanizador import (
     ALTERNATIVAS_MOSTRADAS,
@@ -97,6 +98,10 @@ class DetectorMejora:
     def __init__(self, mejora):
         self.mejora = mejora
         self.medidos = []
+        self.medicion = DetectorDemo().medicion  # para que también sirva en un análisis completo
+
+    def necesita_reentreno(self, base) -> bool:
+        return False
 
     def predecir(self, metricas, coincidencias, rasgos):
         salida = []
