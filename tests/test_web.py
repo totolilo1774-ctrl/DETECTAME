@@ -404,7 +404,7 @@ def test_limites_reales():
 # --- Nombres de archivo para Windows -------------------------------------------------------
 
 @pytest.mark.parametrize("nombre, esperado", [
-    ("CON.txt", "_CON.txt"), ("nul", "_nul"), ("com1.epub", "_com1.epub"), ("LPT9", "_LPT9"),
+    ("CON.txt", "_CON.txt"), ("CON .txt", "_CON.txt"), ("nul", "_nul"), ("com1.epub", "_com1.epub"), ("LPT9", "_LPT9"),
     ("aux.tar.gz", "_aux.tar.gz"), ("libro. ", "libro"), ("libro .txt", "libro.txt"), ("consola.txt", "consola.txt"),
 ])
 def test_nombre_seguro_windows(tmp_path, nombre, esperado):
@@ -417,9 +417,91 @@ def test_nombre_seguro_largo(tmp_path):
         segundo = nombre_seguro(nombre, tmp_path)
         for ruta in (primero, segundo):
             assert len(ruta.name.encode("utf-8")) <= 255 and ruta.suffix == Path(nombre).suffix
+            assert len(str(ruta.resolve())) <= web.MAX_RUTA_WINDOWS
         assert primero != segundo and segundo.name.endswith(f" (2){Path(nombre).suffix}")
 
 
 def test_nombre_seguro_reserva_el_archivo(tmp_path):
     ruta = nombre_seguro("x.txt", tmp_path)
     assert ruta.exists() and nombre_seguro("x.txt", tmp_path).name == "x (2).txt"
+
+
+# --- Humanizador y reanálisis de bloque (spec §7.8) ----------------------------------------
+
+def test_humanizar_modo_juez_422(cliente):
+    texto = parrafos(3, 60)
+    r = cliente.post("/api/humanizar", json={"texto": texto, "inicio": 0, "fin": 50, "modo": "juez"})
+    assert r.status_code == 422 and "corrector" in r.json()["error"].lower()
+
+
+def test_humanizar_sin_clave_422(rutas):
+    cliente = TestClient(app_prueba(deps(claude=None), rutas))
+    texto = parrafos(3, 60)
+    r = cliente.post("/api/humanizar", json={"texto": texto, "inicio": 0, "fin": 50, "modo": "corrector"})
+    assert r.status_code == 422 and "Falta la clave de Anthropic" in r.json()["error"]
+
+
+def test_humanizar_rango_invalido_422(cliente):
+    texto = "Hola mundo.   \n\nAdiós mundo."
+    ini_esp = texto.index("   ")
+    for ini, fin in ((-1, 10), (10, 10), (20, 10), (0, len(texto) + 5), (ini_esp, ini_esp + 3)):
+        r = cliente.post("/api/humanizar", json={"texto": texto, "inicio": ini, "fin": fin, "modo": "corrector"})
+        assert r.status_code == 422
+
+
+def test_humanizar_corrector_devuelve_alternativas(rutas):
+    from detectame.demo import DetectorDemo
+
+    cliente = TestClient(app_prueba(deps(detector=DetectorDemo()), rutas))
+    frag = (
+        "El viento soplaba fuerte por la calle estrecha del pueblo viejo. "
+        "La lluvia mojaba todos los cristales cerrados de la casa grande. "
+        "El agua bajaba deprisa por la acera vacía hacia el borde oscuro."
+    )
+    texto = f"Antes había calma en la plaza.\n\n{frag}\n\nLuego salió el sol."
+    ini = texto.index(frag)
+    r = cliente.post("/api/humanizar", json={"texto": texto, "inicio": ini, "fin": ini + len(frag), "modo": "corrector"})
+    assert r.status_code == 200
+    datos = r.json()
+    assert "alternativas" in datos and "descartadas" in datos
+    assert len(datos["alternativas"]) >= 1
+    assert "% de IA" in datos["alternativas"][0]["resumen_cifras"]
+
+
+def test_reanalizar_bloque_funciona_con_parrafo_corto(rutas):
+    from detectame.demo import DetectorDemo
+
+    cliente = TestClient(app_prueba(deps(detector=DetectorDemo()), rutas))
+    bloque = "Llegó tarde. Nadie dijo una palabra mientras dejaba el abrigo mojado sobre la silla rota de madera."
+    r = cliente.post("/api/reanalizar_bloque", json={"texto": bloque, "modo": "corrector", "nivel": "rapido"})
+    assert r.status_code == 200
+    datos = r.json()
+    assert "marcas" in datos and "grupos" in datos
+    assert len(datos["grupos"]) == 1
+
+
+def test_humanizar_texto_demasiado_largo_413(cliente, monkeypatch):
+    monkeypatch.setattr(web, "LIMITE_CARACTERES", 100)
+    texto = parrafos(2, 40)
+    r = cliente.post("/api/humanizar", json={"texto": texto, "inicio": 0, "fin": 20, "modo": "corrector"})
+    assert r.status_code == 413 and "demasiado largo" in r.json()["error"]
+    r2 = cliente.post("/api/reanalizar_bloque", json={"texto": texto, "modo": "corrector", "nivel": "rapido"})
+    assert r2.status_code == 413 and "demasiado largo" in r2.json()["error"]
+
+
+def test_reanalizar_bloque_completo_y_modo_invalido(rutas):
+    from detectame.demo import DetectorDemo
+
+    cliente = TestClient(app_prueba(deps(detector=DetectorDemo()), rutas))
+    bloque = (
+        "En definitiva, el pueblo permanecía tranquilo aquella mañana de otoño. "
+        "Nadie dijo una palabra mientras dejaba el abrigo mojado sobre la silla rota."
+    )
+    r = cliente.post("/api/reanalizar_bloque", json={"texto": bloque, "modo": "corrector", "nivel": "completo"})
+    assert r.status_code == 200
+    datos = r.json()
+    assert datos["hallazgos"] and datos["marcas"] and datos["grupos"]
+
+    r_malo = cliente.post("/api/reanalizar_bloque", json={"texto": bloque, "modo": "otro", "nivel": "rapido"})
+    assert r_malo.status_code == 422 and "modo" in r_malo.json()["error"].lower()
+

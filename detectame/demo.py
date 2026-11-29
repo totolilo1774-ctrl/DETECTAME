@@ -6,6 +6,7 @@ texto, Pangram devuelve ventanas por párrafo y el detector explica con sus rasg
 """
 
 import json
+import re
 import statistics
 from datetime import datetime
 from types import SimpleNamespace
@@ -27,6 +28,61 @@ def _bloque_del_mensaje(contenido: str) -> str:
     return contenido.split("<texto_a_analizar>\n", 1)[1].split("\n</texto_a_analizar>", 1)[0]
 
 
+def _etiqueta_del_mensaje(contenido: str, etiqueta: str) -> str:
+    return contenido.split(f"<{etiqueta}>\n", 1)[1].split(f"\n</{etiqueta}>", 1)[0]
+
+
+def _cap(palabras: list[str]) -> str:
+    if not palabras:
+        return ""
+    primera = palabras[0]
+    primera = primera[0].upper() + primera[1:] if primera else primera
+    return " ".join([primera, *palabras[1:]])
+
+
+def _quitar_rasgos(texto: str, rasgos) -> str:
+    coinc = buscar_rasgos(texto, rasgos)
+    if not coinc:
+        return texto
+    partes, pos = [], 0
+    for c in coinc:
+        if c.tramo.inicio >= pos:
+            partes.append(texto[pos:c.tramo.inicio])
+            pos = c.tramo.fin
+    partes.append(texto[pos:])
+    return " ".join("".join(partes).split())
+
+
+def _alternativas_demo(fragmento: str, rasgos) -> list[str]:
+    """Genera 4 variantes naturales con ritmo variado (frases cortas y largas) y sin rasgos de IA."""
+    limpio = _quitar_rasgos(fragmento, rasgos) or fragmento
+    palabras = re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]+", limpio)
+    if len(palabras) < 5:
+        base = _cap(palabras) if palabras else "Así ocurrió"
+        return [f"Sí. {base}.", f"Fue así. {base}.", f"Cierto. {base}.", f"{base}. Tal cual."]
+
+    def unir_cortes(cortes: list[int]) -> str:
+        frases = []
+        ant = 0
+        for idx in cortes:
+            if ant < idx < len(palabras):
+                frases.append(_cap(palabras[ant:idx]) + ".")
+                ant = idx
+        if ant < len(palabras):
+            frases.append(_cap(palabras[ant:]) + ".")
+        return " ".join(frases)
+
+    n = len(palabras)
+    candidatas = [
+        unir_cortes([2]),
+        unir_cortes([1, n - 2]) if n >= 6 else unir_cortes([1]),
+        unir_cortes([3]),
+        unir_cortes([n - 2]),
+    ]
+    # Asegurar que ninguna quede con algún rasgo tras la recomposición.
+    return [_quitar_rasgos(c, rasgos) or c for c in candidatas]
+
+
 def _uniformidad(texto: str) -> float:
     """0 = frases de longitudes muy distintas; 1 = todas iguales."""
     longitudes = [contar_palabras(f.texto) for f in dividir_en_frases(texto)]
@@ -45,6 +101,25 @@ class ClaudeDemo:
 
     def _create(self, **kwargs):
         contenido = kwargs["messages"][0]["content"]
+        if "<texto_a_analizar>" not in contenido:
+            if "<original>" in contenido and "<alternativa>" in contenido:
+                cuerpo = {
+                    "significado": True,
+                    "espanol_natural": True,
+                    "sin_rebuscadas": True,
+                    "registro_y_humor": True,
+                }
+                return SimpleNamespace(
+                    stop_reason="end_turn",
+                    content=[SimpleNamespace(type="text", text=json.dumps(cuerpo, ensure_ascii=False))],
+                )
+            if "<fragmento>" in contenido:
+                fragmento = _etiqueta_del_mensaje(contenido, "fragmento")
+                cuerpo = {"alternativas": _alternativas_demo(fragmento, self._rasgos)}
+                return SimpleNamespace(
+                    stop_reason="end_turn",
+                    content=[SimpleNamespace(type="text", text=json.dumps(cuerpo, ensure_ascii=False))],
+                )
         texto = _bloque_del_mensaje(contenido)
         juez = "Modo: juez" in contenido
         frases = [f for f in dividir_en_frases(texto) if contar_palabras(f.texto) >= 4]

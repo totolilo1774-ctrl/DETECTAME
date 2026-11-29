@@ -27,15 +27,18 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from detectame.analisis import Dependencias, TextoCorto, analizar, comprobar_longitud, presupuestar
+from detectame.claude_lector import LecturaFallida, leer_con_claude, verificar
+from detectame.comparador import comparar
 from detectame.config import SinClaveAnthropic, cargar_ajustes
 from detectame.detector import Detector, Medicion, entrenar, puede_entrenar
 from detectame.formato import num
-from detectame.metricas import cargar_rasgos
+from detectame.humanizador import proponer as proponer_alternativas
+from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.referencia import (
     CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado, proponer_metadatos,
 )
-from detectame.textos import leer_archivo, trocear
-from detectame.vista import fecha_texto, vista_informe, vista_presupuesto
+from detectame.textos import Tramo, contar_palabras, leer_archivo, trocear
+from detectame.vista import fecha_texto, vista_bloque, vista_informe, vista_presupuesto
 
 HOST = "127.0.0.1"
 PUERTO = 8765
@@ -50,6 +53,7 @@ NOMBRES_CAPA = {
 _PROHIBIDOS = re.compile(r'[<>:"|?*\x00-\x1f]')
 _RESERVADOS = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 MAX_BYTES_NOMBRE = 255
+MAX_RUTA_WINDOWS = 240
 LIMITE_ARCHIVO = 100 * 1024 * 1024  # por archivo subido
 LIMITE_PETICION = LIMITE_ARCHIVO + 1024 * 1024  # cuerpo entero: un archivo y sus campos
 LIMITE_CARACTERES = 5_000_000  # texto de un análisis
@@ -103,10 +107,15 @@ def nombre_seguro(nombre: str | None, carpeta: Path) -> Path:
     ruta = Path(limpio)
     sufijo = ruta.suffix if len(ruta.suffix.encode("utf-8")) <= 32 and " " not in ruta.suffix else ""
     raiz = (limpio[: len(limpio) - len(sufijo)] if sufijo else limpio).rstrip(". ") or "libro"
+    prefijo_len = len(str(carpeta.resolve())) + 1  # carpeta + separador (límite MAX_PATH en Windows)
     n = 1
     while True:
         cola = (f" ({n})" if n > 1 else "") + sufijo
-        base = _recortar_bytes(raiz, MAX_BYTES_NOMBRE - len(cola.encode("utf-8"))).rstrip(". ") or "libro"
+        max_bytes = MAX_BYTES_NOMBRE - len(cola.encode("utf-8"))
+        max_chars = max(MAX_RUTA_WINDOWS - prefijo_len - len(cola), 1)
+        base = _recortar_bytes(raiz[:max_chars], max_bytes).rstrip(". ") or "libro"
+        if base.split(".", 1)[0].rstrip(". ").upper() in _RESERVADOS:
+            base = _recortar_bytes(("_" + base)[:max_chars], max_bytes).rstrip(". ") or "_libro"
         ruta = carpeta / f"{base}{cola}"
         try:
             with open(ruta, "xb"):
@@ -158,6 +167,19 @@ class PeticionAnalisis(BaseModel):
 class PeticionPresupuesto(BaseModel):
     texto: str
     nivel: str = "completo"
+
+
+class PeticionHumanizar(BaseModel):
+    texto: str
+    inicio: int
+    fin: int
+    modo: str = "corrector"
+
+
+class PeticionReanalizarBloque(BaseModel):
+    texto: str
+    modo: str = "corrector"
+    nivel: str = "rapido"
 
 
 def _medicion(m: Medicion | None) -> dict | None:
@@ -336,6 +358,78 @@ def crear_app(
     @app.post("/api/informe.pdf")
     def informe_pdf():
         raise _Error("La exportación a PDF llega en la próxima versión.", 501)
+
+    @app.post("/api/humanizar")
+    async def humanizar(p: PeticionHumanizar):
+        if p.modo != "corrector":
+            raise _Error("El humanizador solo está disponible en el modo corrector.")
+        if deps.claude is None:
+            raise _Error(SIN_CLAVE)
+        _comprobar_texto(p.texto)
+        if p.inicio < 0 or p.fin <= p.inicio or p.fin > len(p.texto) or not p.texto[p.inicio:p.fin].strip():
+            raise _Error("El fragmento seleccionado no es válido.")
+
+        def ejecutar() -> dict:
+            with abrir_base() as base:
+                d = replace(deps, base=base, detector=estado.detector)
+                bloques = trocear(p.texto, deps.ajustes.palabras_bloque)
+                solapados = [b for b in bloques if b.inicio < p.fin and p.inicio < b.fin]
+                evidencias_frag = []
+                for bloque in solapados:
+                    metricas = calcular_metricas(bloque.texto)
+                    coinc = buscar_rasgos(bloque.texto, deps.rasgos)
+                    evs, _ = comparar(metricas, coinc, deps.rasgos, contar_palabras(bloque.texto), base)
+                    for e in evs:
+                        e_desp = replace(
+                            e,
+                            tramo=Tramo(e.tramo.inicio + bloque.inicio, e.tramo.fin + bloque.inicio, e.tramo.texto),
+                        )
+                        if e_desp.tramo.inicio < p.fin and p.inicio < e_desp.tramo.fin:
+                            evidencias_frag.append(e_desp)
+                fragmento = Tramo(p.inicio, p.fin, p.texto[p.inicio:p.fin])
+                resultado = proponer_alternativas(fragmento, p.texto, evidencias_frag, d)
+                return asdict(resultado)
+
+        try:
+            return await run_in_threadpool(ejecutar)
+        except LecturaFallida as e:
+            raise _Error(f"No se han podido proponer alternativas: {e}.")
+        except Exception as e:
+            raise _Error(f"No se han podido proponer alternativas: {e or type(e).__name__}.")
+
+    @app.post("/api/reanalizar_bloque")
+    async def reanalizar_bloque(p: PeticionReanalizarBloque):
+        if p.modo not in MODOS:
+            raise _Error("Modo desconocido: elige «corrector» o «juez».")
+        nivel = _nivel(p.nivel)
+        _comprobar_texto(p.texto)
+        if not p.texto.strip():
+            return vista_bloque(p.texto, [], [], [], [], deps.rasgos)
+
+        def ejecutar() -> dict:
+            with abrir_base() as base:
+                metricas = calcular_metricas(p.texto)
+                coinc = buscar_rasgos(p.texto, deps.rasgos)
+                evidencias, _ = comparar(metricas, coinc, deps.rasgos, contar_palabras(p.texto), base)
+                predicciones = (
+                    estado.detector.predecir(metricas, coinc, deps.rasgos)
+                    if estado.detector is not None
+                    else []
+                )
+            hallazgos = []
+            if nivel == "completo" and deps.claude is not None:
+                try:
+                    lectura = leer_con_claude(
+                        p.texto, evidencias, [], p.modo, deps.rasgos, deps.claude, deps.ajustes.modelo
+                    )
+                    hallazgos = verificar(
+                        p.texto, lectura, {r.id for r in deps.rasgos}, evidencias, p.modo
+                    ).hallazgos
+                except Exception:
+                    hallazgos = []
+            return vista_bloque(p.texto, hallazgos, evidencias, predicciones, [], deps.rasgos)
+
+        return await run_in_threadpool(ejecutar)
 
     # --- Alimentar ------------------------------------------------------------
 

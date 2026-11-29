@@ -6,10 +6,12 @@ PDF (Tarea 13) digan lo mismo.
 
 from dataclasses import asdict
 from datetime import datetime
+from types import SimpleNamespace
 
 from detectame.analisis import Informe, Presupuesto
 from detectame.formato import num, pct
 from detectame.metricas import Rasgo
+from detectame.textos import Tramo
 from detectame.veredicto import SIN_VEREDICTO
 
 UMBRAL_SOPORTE = 0.5
@@ -190,3 +192,29 @@ def vista_presupuesto(p: Presupuesto, nivel: str = "completo") -> dict:
             partes.append("Pangram si hay saldo")
     d["resumen"] = " · ".join(partes)
     return d
+
+
+def vista_bloque(
+    texto: str,
+    hallazgos: list,
+    evidencias: list,
+    predicciones: list,
+    ventanas: list,
+    rasgos: list[Rasgo],
+) -> dict:
+    """Marcas y grupos con posiciones relativas a un bloque reanalizado."""
+    falso = SimpleNamespace(
+        texto=texto,
+        hallazgos=hallazgos,
+        evidencias=evidencias,
+        predicciones=predicciones,
+        ventanas=ventanas,
+        capitulos=[SimpleNamespace(tramo=Tramo(0, len(texto), texto))],
+    )
+    return {
+        "marcas": _marcas(falso, {r.id: r.nombre for r in rasgos}),
+        "grupos": _grupos(falso),
+        "evidencias": [asdict(e) for e in evidencias],
+        "predicciones": [asdict(p) for p in predicciones],
+        "hallazgos": [asdict(h) for h in hallazgos],
+    }
