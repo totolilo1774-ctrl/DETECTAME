@@ -47,6 +47,10 @@ datas = [
     (str(RAIZ / "detectame" / "rasgos.yaml"), "detectame"),
     (str(RAIZ / "detectame" / "datos"), "detectame/datos"),
     (str(RAIZ / "detectame" / "fuentes"), "detectame/fuentes"),
+    # Condiciones, privacidad y avisos de terceros: la app los enseña en Configuración (detectame/legal.py).
+    (str(RAIZ / "docs" / "legal" / "condiciones.md"), "detectame/textos_legales"),
+    (str(RAIZ / "docs" / "legal" / "privacidad.md"), "detectame/textos_legales"),
+    (str(RAIZ / "THIRD-PARTY-NOTICES.txt"), "detectame/textos_legales"),
 ]
 
 a = Analysis(
@@ -61,6 +65,9 @@ a = Analysis(
     excludes=["pytest", "tkinter", "matplotlib", "IPython"],
     noarchive=False,
     optimize=0,
+    # fpdf2 es LGPL 3.0: va en archivos .py sueltos (_internal/fpdf) para que el usuario pueda
+    # sustituirlo por otra versión, como explica THIRD-PARTY-NOTICES.txt (parte 2).
+    module_collection_mode={"fpdf": "py"},
 )
 
 pyz = PYZ(a.pure)

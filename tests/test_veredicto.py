@@ -2,7 +2,7 @@ from detectame.claude_lector import LecturaVerificada
 from detectame.detector import Medicion, Prediccion
 from detectame.pangram_cliente import ResultadoPangram
 from detectame.textos import Tramo
-from detectame.veredicto import componer_veredicto
+from detectame.veredicto import FIABILIDAD_SIN_MEDIR, componer_veredicto
 
 
 def pangram(f, pred=None):
@@ -81,7 +81,9 @@ def test_fiabilidad():
     assert v.fiabilidad == "Este detector confunde el 3 % de los párrafos humanos con IA."
     v = componer_veredicto([pred(0.5, 5)], None, lectura("x"), medicion(fp_h=None))
     assert v.fiabilidad == "Este detector todavía no tiene una medición de fiabilidad."
-    assert componer_veredicto([pred(0.5, 5)], None, lectura("x"), None).fiabilidad is None
+    # Sin detector entrenado no hay medición: se dice claramente en vez de callarlo.
+    assert componer_veredicto([pred(0.5, 5)], None, lectura("x"), None).fiabilidad == FIABILIDAD_SIN_MEDIR
+    assert "aún no está entrenado" in FIABILIDAD_SIN_MEDIR
 
 
 def test_fiabilidad_casi_cero_sin_articulo():

@@ -23,10 +23,11 @@ Para continuar:
 ## 3. Completar el asistente de instalación
 
 1. El asistente está en español y **no pide permisos de administrador**: instala el programa solo para tu usuario.
-2. Pulsa **Siguiente** para aceptar la carpeta de instalación por defecto (`%LOCALAPPDATA%\Programs\Detectame`).
-3. Marca la casilla **«Crear un acceso directo en el escritorio»** si quieres tener el icono a mano.
-4. Pulsa **Instalar** y espera unos segundos a que copie los archivos.
-5. Pulsa **Finalizar** (puedes dejar marcada la casilla para abrir Detectame al instante).
+2. Lee las **condiciones de uso**, marca **«Acepto el acuerdo»** y pulsa **Siguiente**. Puedes volver a leerlas cuando quieras en **Configuración → Condiciones y privacidad**.
+3. Pulsa **Siguiente** para aceptar la carpeta de instalación por defecto (`%LOCALAPPDATA%\Programs\Detectame`).
+4. Marca la casilla **«Crear un acceso directo en el escritorio»** si quieres tener el icono a mano.
+5. Pulsa **Instalar** y espera unos segundos a que copie los archivos.
+6. Pulsa **Finalizar** (puedes dejar marcada la casilla para abrir Detectame al instante).
 
 ## 4. Primer arranque y claves
 
@@ -35,7 +36,11 @@ Para continuar:
 3. La primera vez verás la pestaña **Configuración**. Pega tu clave de **Anthropic** (necesaria para el análisis completo, las explicaciones con palabras y las propuestas de reescritura) y, si tienes una, la clave opcional de **Pangram**. Pulsa **Guardar claves**.
 4. Al terminar cada análisis se abre al lado la ventana **Detectame · Resultados**, con el veredicto, la explicación del fragmento elegido y la lista de fragmentos señalados; si la cierras, vuelve con **Ver resultados**.
 5. La pestaña **Rasgos de IA** explica qué busca el programa en un texto, con ejemplos y cómo lo escribiría una persona; el PDF del Juez añade al final los rasgos que aparecen en ese informe.
-6. Cuando termines, cierra la ventana o pulsa **Salir** (arriba a la derecha).
+6. ¿Letra pequeña? En **Configuración → Apariencia → Tamaño del texto** elige entre 90 % y 150 %; se aplica a las dos ventanas y se recuerda. También puedes agrandar o achicar todo con **Ctrl y la rueda del ratón**. Debajo verás la versión instalada (por ejemplo «Detectame 1.3.0»): dila si pides ayuda.
+7. Cuando termines, cierra la ventana o pulsa **Salir** (arriba a la derecha). Si abres la dirección del programa a mano en el navegador, te pedirá abrirlo desde su icono: es una protección para que ninguna otra página ni programa pueda manejarlo.
+8. En **Configuración → Condiciones y privacidad** tienes las condiciones de uso, el aviso de privacidad (qué se envía a Anthropic y a Pangram, cuándo, y qué se queda en tu ordenador) y las licencias de los componentes de otros autores, que también están en el archivo `THIRD-PARTY-NOTICES.txt` de la carpeta de instalación.
+9. El modo **Juez** es para uso literario y editorial: no es una prueba concluyente ni sirve para decidir sanciones académicas. Su PDF dice cuántos párrafos humanos confunde tu detector con IA o, si aún no lo has entrenado, que esa fiabilidad está sin medir.
+10. Si algo falla, el archivo **detectame.log** de tu carpeta de datos (ver abajo) guarda qué pasó, sin tus claves ni el texto de tus libros.
 
 ## 5. Dónde se guardan tus datos
 
@@ -84,4 +89,4 @@ Para entrenar su detector, Detectame necesita, además de tus libros, textos esc
 
 1. Abre **Configuración de Windows → Aplicaciones → Aplicaciones instaladas** (o usa el acceso directo **Desinstalar Detectame** en el menú Inicio) y elige **Desinstalar**.
 2. Por seguridad, el desinstalador **no borra** la carpeta `%APPDATA%\Detectame`, para que nunca pierdas tu biblioteca ni tu base por accidente.
-3. Si realmente quieres borrar también tus libros, la base y las claves, abre `%APPDATA%` en el Explorador de archivos y elimina la carpeta `Detectame` a mano.
+3. Si realmente quieres borrar también tus libros, la base y las claves, abre `%APPDATA%` en el Explorador de archivos y elimina la carpeta `Detectame` a mano. La carpeta `pywebview`, en el mismo sitio, guarda los ajustes de la ventana (colores, tamaño de la letra) y también puedes borrarla.

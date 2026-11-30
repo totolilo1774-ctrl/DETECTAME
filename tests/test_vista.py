@@ -165,3 +165,53 @@ def test_entre_comillas_no_anida():
     assert entre_comillas("Tríos de adjetivos") == "«Tríos de adjetivos»"
     assert entre_comillas("Muletilla «hoy en día»") == "Muletilla «hoy en día»"
     assert all('"' not in r.nombre for r in RASGOS)
+
+
+# --- Recomponer las cifras tras aplicar una reescritura (las cuenta el servidor, no la página) ---
+
+LIBRO = "Capítulo 1\n\ncanción también pequeño camión\n\nCapítulo 2\n\ncasa mesa luna sol río"
+
+
+def _tramo_de(trozo):
+    a = LIBRO.index(trozo)
+    return a, a + len(trozo)
+
+
+def _datos_libro():
+    a1, b1 = _tramo_de("canción también pequeño camión")
+    a2, b2 = _tramo_de("casa mesa luna sol río")
+    c2 = LIBRO.index("Capítulo 2")
+    capitulos = [
+        {"inicio": 0, "fin": b1, "titulo": "Capítulo 1"},
+        {"inicio": c2, "fin": len(LIBRO), "titulo": "Capítulo 2"},
+    ]
+    grupos = [{"inicio": a1, "fin": b1, "probabilidad": 0.95}, {"inicio": a2, "fin": b2, "probabilidad": 0.3}]
+    return capitulos, grupos
+
+
+def test_recomponer_cuenta_palabras_con_tildes_como_el_servidor():
+    from detectame.vista import recomponer
+
+    capitulos, grupos = _datos_libro()
+    v = {"fuente": "propio", "porcentaje_ia": 0.9, "categoria": "probablemente IA", "fuente_texto": "detector propio"}
+    r = recomponer(LIBRO, capitulos, grupos, v)
+    # 4 palabras al 95 % y 5 al 30 %: 59 %. Contando «canción» como dos palabras saldría 70 % («probablemente IA»).
+    assert r["veredicto"] == {"porcentaje_ia": (0.95 * 4 + 0.3 * 5) / 9, "porcentaje_texto": "59 %", "categoria": "mixto"}
+    assert [(c["porcentaje_texto"], c["intensidad"]) for c in r["capitulos"]] == [("95 %", 3), ("30 %", 0)]
+    assert r["resumen_libro"]["veredicto_texto"] == "59 % de IA · mixto · detector propio"
+    assert r["resumen_libro"]["capitulos_sospechosos"] == [
+        {"indice": 0, "titulo": "Capítulo 1", "porcentaje_texto": "95 %"},
+        {"indice": 1, "titulo": "Capítulo 2", "porcentaje_texto": "30 %"},
+    ]
+
+
+def test_recomponer_sin_grupos_y_con_otra_fuente():
+    from detectame.vista import SIN_CIFRA, recomponer
+
+    capitulos, _ = _datos_libro()
+    v = {"fuente": "pangram", "porcentaje_ia": 0.82, "categoria": "probablemente IA", "fuente_texto": "Pangram"}
+    r = recomponer(LIBRO, capitulos, [], v)
+    assert r["veredicto"] is None  # el de Pangram no depende de los grupos: no se toca
+    assert all(c == {"porcentaje_ia": None, "porcentaje_texto": SIN_CIFRA, "intensidad": 0} for c in r["capitulos"])
+    assert r["resumen_libro"]["veredicto_texto"] == "82 % de IA · probablemente IA · Pangram"
+    assert r["resumen_libro"]["capitulos_sospechosos"] == []

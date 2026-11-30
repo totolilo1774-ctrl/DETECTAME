@@ -1,18 +1,18 @@
 """Del informe a lo que se ve: cifras ya redactadas en español y marcas sobre el texto.
 
 La página no formatea números ni decide intensidades: todo sale de aquí, para que la web y el
-PDF (Tarea 13) digan lo mismo.
+PDF (Tarea 13) digan lo mismo. También las cifras rehechas tras una reescritura (`recomponer`).
 """
 
 from dataclasses import asdict
 from datetime import datetime
 from types import SimpleNamespace
 
-from detectame.analisis import Informe, Presupuesto
+from detectame.analisis import Informe, Presupuesto, _media_ponderada
 from detectame.formato import num, pct
 from detectame.metricas import Rasgo
-from detectame.textos import Tramo
-from detectame.veredicto import AVISO_RESPALDO, SIN_VEREDICTO
+from detectame.textos import Tramo, contar_palabras
+from detectame.veredicto import AVISO_RESPALDO, SIN_VEREDICTO, _categoria
 
 UMBRAL_SOPORTE = 0.5
 FUENTES = {"propio": "detector propio", "pangram": "Pangram", "respaldo": "lectura de Claude"}
@@ -188,6 +188,51 @@ def vista_informe(inf: Informe, rasgos: list[Rasgo]) -> dict:
         p = cap.porcentaje_ia
         c["intensidad"] = intensidad(p) if p is not None and p >= UMBRAL_SOPORTE else 0
     return d
+
+
+def recomponer(texto: str, capitulos: list[dict], grupos: list[dict], veredicto: dict | None) -> dict:
+    """Cifras de capítulos y libro tras aplicar una reescritura, con las reglas del análisis:
+    cada grupo pesa por sus palabras (`contar_palabras`) y la categoría sale de `veredicto._categoria`.
+    `capitulos`: [{inicio, fin, titulo}]; `grupos`: [{inicio, fin, probabilidad}] del detector propio;
+    `veredicto`: el de la página. Devuelve `veredicto=None` si el veredicto no depende de los grupos."""
+    caps = []
+    for c in capitulos:
+        a, b = c["inicio"], c["fin"]
+        dentro = [
+            (g["probabilidad"], contar_palabras(texto[max(g["inicio"], a):min(g["fin"], b)]))
+            for g in grupos if _solapa(g["inicio"], g["fin"], a, b)
+        ]
+        p = _media_ponderada(dentro)
+        caps.append({
+            "porcentaje_ia": p,
+            "porcentaje_texto": _porcentaje(p) or SIN_CIFRA,
+            "intensidad": intensidad(p) if p is not None and p >= UMBRAL_SOPORTE else 0,
+        })
+
+    v = dict(veredicto or {})
+    nuevo = None
+    if v.get("fuente") == "propio" and grupos:
+        p = _media_ponderada([(g["probabilidad"], contar_palabras(texto[g["inicio"]:g["fin"]])) for g in grupos])
+        nuevo = {"porcentaje_ia": p, "porcentaje_texto": _porcentaje(p), "categoria": _categoria(p)}
+        v.update(nuevo)
+
+    cat = str(v.get("categoria") or "")
+    cifra = v.get("porcentaje_texto") or _porcentaje(v.get("porcentaje_ia"))
+    cabeza = [f"{cifra} de IA", cat] if cifra else [cat[:1].upper() + cat[1:]]
+    fuente_texto = v.get("fuente_texto")
+    con_cifra = [(i, c) for i, c in enumerate(caps) if c["porcentaje_ia"] is not None]
+    con_cifra.sort(key=lambda par: -par[1]["porcentaje_ia"])
+    return {
+        "capitulos": caps,
+        "veredicto": nuevo,
+        "resumen_libro": {
+            "veredicto_texto": " · ".join([*cabeza, fuente_texto] if fuente_texto else cabeza) if v else None,
+            "capitulos_sospechosos": [
+                {"indice": i, "titulo": capitulos[i].get("titulo", ""), "porcentaje_texto": c["porcentaje_texto"]}
+                for i, c in con_cifra[:TOP_RESUMEN]
+            ],
+        },
+    }
 
 
 def vista_presupuesto(p: Presupuesto, nivel: str = "completo") -> dict:

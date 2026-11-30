@@ -6,11 +6,11 @@ from detectame.analisis import Informe, ResumenCapitulo
 from detectame.claude_lector import HallazgoVerificado
 from detectame.comparador import Evidencia
 from detectame.detector import Contribucion, Prediccion
-from detectame.informe_pdf import generar_pdf
+from detectame.informe_pdf import AVISO_USO, NOTA_USO_RESPONSABLE, generar_pdf
 from detectame.metricas import cargar_rasgos
 from detectame.pangram_cliente import VentanaPangram
 from detectame.textos import Tramo
-from detectame.veredicto import AVISO_RESPALDO, Veredicto
+from detectame.veredicto import AVISO_RESPALDO, FIABILIDAD_SIN_MEDIR, Veredicto
 from detectame.vista import vista_informe
 
 
@@ -157,10 +157,10 @@ def test_pdf_propio_con_fiabilidad_y_segunda_opinion():
         pangram_parcial=True,
         pangram_bloques=(4, 10),
     )
-    texto = extraer_texto_pdf(generar_pdf(inf))
+    texto = " ".join(extraer_texto_pdf(generar_pdf(inf)).split())
     assert "86 %" in texto
     assert "detector propio" in texto
-    assert "confunde el 3 % de los párrafos humanos con IA" in texto
+    assert "Fiabilidad del detector propio. Este detector confunde el 3 % de los párrafos humanos con IA" in texto
     assert "Pangram: 74 % de IA (sobre 4 de 10 bloques)" in texto
 
 
@@ -647,3 +647,38 @@ def test_pdf_anexo_vacio_es_una_linea():
     anexo = _anexo_del_pdf(pdf)
     assert NOTA_ANEXO_VACIO in anexo
     assert "Por qué suena a IA" not in anexo
+
+
+# --- Honestidad del informe (aviso de uso y fiabilidad) -------------------------------------
+
+
+def _texto_pdf(datos: bytes) -> str:
+    return " ".join(extraer_texto_pdf(datos).split())
+
+
+def test_pdf_lleva_el_aviso_de_uso_en_la_primera_pagina():
+    lector = PdfReader(io.BytesIO(generar_pdf(informe_ejemplo())))
+    primera = " ".join((lector.pages[0].extract_text() or "").split())
+    assert AVISO_USO == "Para uso literario y editorial. No es una prueba concluyente ni sirve para decidir sanciones académicas."
+    assert AVISO_USO in primera
+    # Antes del veredicto: es lo primero que se lee.
+    assert primera.index(AVISO_USO) < primera.index("Veredicto")
+
+
+def test_pdf_lleva_el_pie_de_uso_responsable():
+    texto = _texto_pdf(generar_pdf(informe_ejemplo()))
+    assert NOTA_USO_RESPONSABLE in texto
+    assert "única base para acusar, sancionar" in texto
+
+
+def test_pdf_sin_detector_entrenado_dice_que_la_fiabilidad_esta_sin_medir():
+    # Un informe antiguo o de Pangram sin fiabilidad: el PDF no se calla.
+    texto = _texto_pdf(generar_pdf(informe_ejemplo(fiabilidad=None)))
+    assert f"Fiabilidad del detector propio. {FIABILIDAD_SIN_MEDIR}" in texto
+    assert "aún no está entrenado" in texto
+
+
+def test_pdf_fiabilidad_va_en_el_recuadro_del_veredicto():
+    inf = informe_ejemplo(fuente="propio", porcentaje=0.9, fiabilidad="Este detector confunde el 4 % de los párrafos humanos con IA.")
+    texto = _texto_pdf(generar_pdf(inf))
+    assert texto.index("Veredicto") < texto.index("confunde el 4 %") < texto.index("Pruebas")

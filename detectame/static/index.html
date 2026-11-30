@@ -25,6 +25,7 @@
   <!-- ===================== Análisis (corrector y juez) ===================== -->
   <section id="vista-analisis" aria-labelledby="titulo-analisis">
     <h2 id="titulo-analisis" class="solo-lector">Análisis</h2>
+    <p id="aviso-uso-juez" class="aviso aviso-uso" hidden>Para uso literario y editorial. No es una prueba concluyente ni sirve para decidir sanciones académicas.</p>
 
     <div id="entrada" class="entrada">
       <label for="texto-entrada" class="etiqueta">Texto</label>
@@ -265,7 +266,7 @@
           <span id="estado-anthropic" class="estado-clave sin-configurar">Sin configurar</span>
           <button type="button" id="quitar-anthropic" class="boton secundario pequeno" hidden>Quitar</button>
         </div>
-        <p class="tenue descripcion-clave">Necesaria para el análisis completo, las explicaciones con palabras y el humanizador. El análisis rápido funciona sin ella.</p>
+        <p class="tenue descripcion-clave">Necesaria para el análisis completo, las explicaciones con palabras y las propuestas de reescritura. El análisis rápido funciona sin ella. La clave es tuya: al crearla aceptas las condiciones de Anthropic, que es quien te factura el uso de Claude.</p>
         <input type="password" id="clave-anthropic" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave de Anthropic">
       </div>
 
@@ -287,7 +288,7 @@
 
     <section class="caja panel-apariencia" aria-labelledby="titulo-apariencia">
       <h3 id="titulo-apariencia">Apariencia</h3>
-      <p class="tenue">Los colores de las dos ventanas. El cambio se aplica al momento y se recuerda en este ordenador.</p>
+      <p class="tenue">Los colores y el tamaño de la letra de las dos ventanas. El cambio se aplica al momento y se recuerda en este ordenador.</p>
       <fieldset class="temas">
         <legend class="solo-lector">Colores</legend>
         <label class="tema-opcion"><input type="radio" name="tema" value="sistema"> <span class="muestra muestra-sistema" aria-hidden="true"></span> Como Windows <span class="tenue">(claro u oscuro según tu sistema)</span></label>
@@ -296,7 +297,29 @@
         <label class="tema-opcion"><input type="radio" name="tema" value="papel"> <span class="muestra muestra-papel" aria-hidden="true"></span> Papel <span class="tenue">(sepia, descansado para leer mucho rato)</span></label>
         <label class="tema-opcion"><input type="radio" name="tema" value="contraste"> <span class="muestra muestra-contraste" aria-hidden="true"></span> Alto contraste</label>
       </fieldset>
+      <fieldset class="temas tamanos">
+        <legend class="etiqueta">Tamaño del texto</legend>
+        <label class="tema-opcion"><input type="radio" name="tamano" value="90"> Pequeño <span class="tenue">(90 %)</span></label>
+        <label class="tema-opcion"><input type="radio" name="tamano" value="100"> Normal <span class="tenue">(100 %)</span></label>
+        <label class="tema-opcion"><input type="radio" name="tamano" value="115"> Grande <span class="tenue">(115 %)</span></label>
+        <label class="tema-opcion"><input type="radio" name="tamano" value="130"> Más grande <span class="tenue">(130 %)</span></label>
+        <label class="tema-opcion"><input type="radio" name="tamano" value="150"> Muy grande <span class="tenue">(150 %)</span></label>
+      </fieldset>
+      <p class="tenue">En la ventana de Detectame también puedes agrandar todo con Ctrl y la rueda del ratón.</p>
     </section>
+
+    <section class="caja panel-legal" aria-labelledby="titulo-legal">
+      <h3 id="titulo-legal">Condiciones y privacidad</h3>
+      <p class="tenue">Qué puedes hacer con Detectame, qué se envía a Anthropic y a Pangram, qué se guarda en este ordenador y las licencias de los componentes de otros autores.</p>
+      <div class="fila-controles" role="group" aria-label="Documentos">
+        <button type="button" class="boton secundario" data-legal="condiciones" aria-controls="documento-legal">Condiciones de uso</button>
+        <button type="button" class="boton secundario" data-legal="privacidad" aria-controls="documento-legal">Aviso de privacidad</button>
+        <button type="button" class="boton secundario" data-legal="terceros" aria-controls="documento-legal">Componentes de terceros</button>
+      </div>
+      <p id="error-legal" class="error" role="alert" hidden></p>
+      <article id="documento-legal" class="documento-legal" tabindex="-1" hidden></article>
+    </section>
+    <p id="version-app" class="tenue version-app"></p>
   </section>
 
   <section id="vista-cerrado" class="caja pantalla-cerrado" aria-live="polite" hidden>

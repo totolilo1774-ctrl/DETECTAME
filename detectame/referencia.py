@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from detectame.metricas import METRICAS, buscar_rasgos, calcular_metricas, cargar_rasgos
-from detectame.textos import contar_palabras, leer_archivo
+from detectame.textos import ArchivoDemasiadoGrande, ZipConTope, contar_palabras, leer_archivo
 
 CAPAS_HUMANAS = ("clasicos", "moderna", "propia", "traducida")
 # Las que fijan la referencia de titular (percentil, frecuencia, mediana): español original.
@@ -592,8 +592,9 @@ def _local(etiqueta: str) -> str:
 
 def _desde_epub(datos: bytes) -> tuple[str | None, str | None, int | None]:
     try:
-        with zipfile.ZipFile(io.BytesIO(datos)) as z:
-            nombres = {posixpath.normpath(n.replace("\\", "/")).lstrip("/"): n for n in z.namelist()}
+        with zipfile.ZipFile(io.BytesIO(datos)) as zz:
+            z = ZipConTope(zz, "EPUB")  # leer la ficha tampoco puede descomprimir sin límite
+            nombres = {posixpath.normpath(n.replace("\\", "/")).lstrip("/"): n for n in zz.namelist()}
             contenedor = ET.fromstring(z.read(nombres["META-INF/container.xml"]))
             opf_raw = next(e.get("full-path") for e in contenedor.iter() if _local(e.tag) == "rootfile" and e.get("full-path"))
             opf_norm = posixpath.normpath(unquote(opf_raw.strip()).replace("\\", "/")).lstrip("/")
@@ -601,7 +602,7 @@ def _desde_epub(datos: bytes) -> tuple[str | None, str | None, int | None]:
             if opf_nombre is None:
                 return None, None, None
             opf = ET.fromstring(z.read(opf_nombre))
-    except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, OSError):
+    except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, OSError, EOFError, ArchivoDemasiadoGrande):
         return None, None, None
     campos: dict[str, str] = {}
     for e in opf.iter():

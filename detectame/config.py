@@ -1,6 +1,7 @@
 """Carga y guardado de ajustes y claves desde el entorno, .env y config.env."""
 
 import os
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,12 +50,20 @@ def leer_env(ruta: Path) -> dict[str, str]:
     }
 
 
+def env_de_desarrollo() -> dict[str, str]:
+    """El `.env` de la carpeta actual, solo al trabajar con el código. El programa instalado no lo lee:
+    un `.env` en la carpeta desde la que se lanza podría cambiar la carpeta de datos o las claves."""
+    if getattr(sys, "frozen", False):
+        return {}
+    return leer_env(Path.cwd() / ".env")
+
+
 def leer_entorno(entorno: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Combina las fuentes de configuración con prioridad: entorno > ./.env > config.env."""
+    """Combina las fuentes de configuración con prioridad: entorno > ./.env (solo en desarrollo) > config.env."""
     if entorno is not None:
         return dict(entorno)
     combinado: dict[str, str] = {}
-    for fuente in (leer_env(ruta_config()), leer_env(Path.cwd() / ".env"), os.environ):
+    for fuente in (leer_env(ruta_config()), env_de_desarrollo(), os.environ):
         for clave, valor in fuente.items():
             if valor is not None and str(valor).strip():
                 combinado[clave] = str(valor)

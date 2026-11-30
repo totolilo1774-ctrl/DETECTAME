@@ -21,6 +21,12 @@ AVISO_RESPALDO = (
 
 SIN_VEREDICTO = "sin veredicto"
 
+FIABILIDAD_SIN_MEDIR = (
+    "Sin medir: el detector propio aún no está entrenado, así que no se sabe "
+    "cuántos párrafos escritos por personas confunde con IA."
+)
+FIABILIDAD_SIN_CIFRA = "Este detector todavía no tiene una medición de fiabilidad."
+
 
 @dataclass
 class Veredicto:
@@ -64,10 +70,10 @@ def _articulo(texto: str, articulo: str) -> str:
 
 def _fiabilidad(medicion: Medicion | None) -> str | None:
     if medicion is None:
-        return None
+        return FIABILIDAD_SIN_MEDIR
     fp = medicion.falsos_positivos_humanos
     if fp is None:
-        return "Este detector todavía no tiene una medición de fiabilidad."
+        return FIABILIDAD_SIN_CIFRA
     frase = f"Este detector confunde {_articulo(pct(100 * fp), 'el')} de los párrafos humanos con IA"
     fpp = medicion.falsos_positivos_propios
     if fpp is not None:

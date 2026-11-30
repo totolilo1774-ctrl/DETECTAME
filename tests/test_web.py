@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient as _TestClient
 
 from detectame import web
 from detectame.analisis import Dependencias
@@ -20,6 +20,13 @@ from tests.test_analisis import DetectorFalso, parrafos
 HOSTS_PRUEBA = {"testserver"}  # el Host por defecto de TestClient
 LOCAL = "http://127.0.0.1:8765"
 AJUSTES = Ajustes(clave_anthropic="x", clave_pangram=None, modelo="claude-opus-5-5", palabras_bloque=3000)
+
+
+def TestClient(app, base_url: str = "http://testserver", **opciones) -> _TestClient:
+    """Cliente de pruebas que, como la ventana de Detectame, lleva la contraseña de la sesión."""
+    cliente = _TestClient(app, base_url=base_url, **opciones)
+    cliente.headers[web.CABECERA_TOKEN] = app.state.token
+    return cliente
 
 
 def deps(**cambios):
@@ -120,7 +127,10 @@ def test_paginas_sin_innerhtml_y_mismo_canal():
 
 def test_estado(cliente):
     e = cliente.get("/api/estado").json()
-    assert e == {"demo": False, "claude": True, "pangram": False, "detector": False}
+    import detectame
+
+    assert e == {"demo": False, "claude": True, "pangram": False, "detector": False,
+                 "version": detectame.__version__, "version_texto": f"Detectame {detectame.__version__}"}
 
 
 def test_escucha_solo_en_local():
@@ -513,8 +523,11 @@ def test_rutas_por_defecto(tmp_path, monkeypatch):
 
 
 def test_salud(cliente):
+    import detectame
+
     r = cliente.get("/api/salud")
-    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert r.status_code == 200 and r.json() == {"ok": True, "version": detectame.__version__}
+    assert cliente.get("/api/estado").json()["version_texto"] == f"Detectame {detectame.__version__}"
 
 
 def test_api_configuracion_no_devuelve_claves(cliente):
@@ -628,6 +641,70 @@ def test_mismo_origen_y_lecturas_pasan(cliente):
     assert cliente.post("/api/recalcular", headers={"Origin": "http://testserver"}).status_code == 200
     assert cliente.post("/api/recalcular", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
     assert cliente.get("/api/estado", headers=MALO).status_code == 200  # sin CORS, el navegador no deja leerla
+
+
+# --- Seguridad: cabeceras y contraseña de la sesión ---------------------------------------
+
+def test_cabeceras_contra_el_clickjacking(cliente):
+    for ruta in ("/", "/resultados", "/api/estado", "/static/app.js", "/no-existe"):
+        r = cliente.get(ruta)
+        assert r.headers["X-Frame-Options"] == "DENY", ruta
+        csp = r.headers["Content-Security-Policy"]
+        for directiva in ("default-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'"):
+            assert directiva in csp, (ruta, directiva)
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+    # También en los rechazos del filtro (otro Host, sin contraseña).
+    assert cliente.get("/api/estado", headers={"Host": "malo.example"}).headers["X-Frame-Options"] == "DENY"
+
+
+def test_sin_contrasena_no_se_atiende_nada(rutas):
+    app = app_prueba(deps(), rutas)
+    sin = _TestClient(app)
+    for metodo, ruta in (("get", "/api/estado"), ("get", "/api/libros"), ("get", "/api/configuracion"),
+                         ("post", "/api/salir"), ("post", "/api/recalcular"), ("get", "/api/rasgos"),
+                         ("delete", "/api/libros/1"), ("get", "/api/tareas/x")):
+        r = getattr(sin, metodo)(ruta)
+        assert r.status_code == 401, ruta
+        assert "icono" in r.json()["error"]
+    r = sin.post("/api/configuracion", json={"anthropic": "sk-intruso"})
+    assert r.status_code == 401 and not rutas.config.exists()
+    r = sin.get("/api/estado", headers={web.CABECERA_TOKEN: "otra"})
+    assert r.status_code == 401
+    assert sin.get("/api/salud").status_code == 200  # el lanzador lo consulta sin contraseña
+    r = sin.get("/")
+    assert r.status_code == 401 and "icono" in r.text and "app.js" not in r.text
+
+
+def test_entrar_con_la_contrasena_deja_una_cookie_de_la_sesion(rutas):
+    app = app_prueba(deps(), rutas, token="secreto-de-prueba")
+    navegador = _TestClient(app, follow_redirects=False)
+    assert navegador.get("/entrar?t=equivocada").status_code == 401
+    r = navegador.get("/entrar?t=secreto-de-prueba")
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    cookie = r.headers["set-cookie"]
+    assert "HttpOnly" in cookie and "samesite=strict" in cookie.lower()
+    assert "secreto-de-prueba" in cookie
+    # Con la cookie (la que guarda el navegador o la ventana), la página y la API funcionan.
+    assert navegador.get("/").status_code == 200
+    assert navegador.get("/resultados").status_code == 200
+    assert navegador.get("/api/estado").status_code == 200
+    assert navegador.post("/api/recalcular").status_code == 200
+
+
+def test_cada_arranque_tiene_su_propia_contrasena(rutas):
+    a, b = app_prueba(deps(), rutas), app_prueba(deps(), rutas)
+    assert a.state.token and b.state.token and a.state.token != b.state.token
+    assert len(a.state.token) >= 32
+
+
+def test_peticion_troceada_sin_longitud_se_rechaza(cliente):
+    def trozos():
+        yield b'{"texto": "'
+        yield b"a" * 1000
+        yield b'", "modo": "juez"}'
+
+    r = cliente.post("/api/analizar", content=trozos(), headers={"Content-Type": "application/json"})
+    assert r.status_code == 411 and "tamaño" in r.json()["error"]
 
 
 # --- Límites de tamaño ---------------------------------------------------------------------
@@ -923,3 +1000,25 @@ def test_pagina_trae_las_cajas_de_ia(cliente):
         assert trozo in pagina
     js = cliente.get("/static/app.js").text
     assert "Todo está al día: no hacía falta recalcular." in js and "/api/ia/pegar" in js and "/api/ia/ejemplo" in js
+
+
+def test_recomponer_devuelve_las_cifras_del_servidor(cliente):
+    from tests.test_vista import LIBRO, _datos_libro
+
+    capitulos, grupos = _datos_libro()
+    v = {"fuente": "propio", "porcentaje_ia": 0.9, "categoria": "probablemente IA", "fuente_texto": "detector propio"}
+    r = cliente.post("/api/recomponer", json={"texto": LIBRO, "capitulos": capitulos, "grupos": grupos, "veredicto": v})
+    assert r.status_code == 200
+    assert r.json()["veredicto"]["porcentaje_texto"] == "59 %"
+    malo = dict(grupos[0], fin=len(LIBRO) + 5)
+    r = cliente.post("/api/recomponer", json={"texto": LIBRO, "capitulos": capitulos, "grupos": [malo], "veredicto": v})
+    assert r.status_code == 422
+
+
+def test_la_pagina_no_cuenta_palabras_ni_decide_categorias():
+    """Las cifras tras una reescritura las rehace el servidor (/api/recomponer): en la página no quedan
+    recuentos de palabras con barra-w o barra-S ni los umbrales de las categorías."""
+    js = (Path(web.ESTATICOS) / "app.js").read_text(encoding="utf-8")
+    assert "/api/recomponer" in js
+    assert not re.search(r"match\(/\\[wS]\+/g", js)
+    assert ">= 70" not in js and "<= 30" not in js and "pctEspanol" not in js

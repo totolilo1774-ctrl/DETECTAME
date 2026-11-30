@@ -293,3 +293,15 @@ def test_cifra_con_contexto_previo_de_la_evidencia():
     expl = "Ocurre una vez cada 50.000. Hay 50.000 amigos."
     [h] = verificar(texto, lectura([hallazgo("Primera", explicacion=expl)]), set(), [ev]).hallazgos
     assert h.explicacion == "Ocurre una vez cada 50.000."  # sin unidad vale por el contexto previo; «50.000 amigos» no
+
+
+def test_respuesta_mal_formada_no_arrastra_texto_del_libro():
+    """El error de pydantic lleva dentro el texto recibido (citas del libro): no debe llegar al registro."""
+    malo = '{"hallazgos": [{"cita": "FRASE SECRETA DEL MANUSCRITO", "rasgos": 7}], "resumen": 3}'
+    with pytest.raises(LecturaFallida) as info:
+        leer_con_claude("texto", [], [], "corrector", cargar_rasgos(), cliente_falso(texto=malo), "claude-opus-5-5")
+    assert "FRASE SECRETA" not in str(info.value)
+    assert info.value.__cause__ is None and info.value.__suppress_context__
+    with pytest.raises(LecturaFallida) as info:
+        leer_con_claude("texto", [], [], "corrector", cargar_rasgos(), cliente_falso(texto="no es json FRASE SECRETA"), "claude-opus-5-5")
+    assert "FRASE SECRETA" not in str(info.value)

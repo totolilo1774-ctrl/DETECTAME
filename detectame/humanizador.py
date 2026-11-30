@@ -317,7 +317,8 @@ def juzgar_sentido(original: str, alternativa: str, cliente, modelo: str) -> dic
     try:
         return _VeredictoJuez.model_validate_json(texto).model_dump()
     except (ValidationError, ValueError) as error:
-        raise LecturaFallida(f"la respuesta del juez de sentido no tiene el formato esperado: {error}") from error
+        # Sin el texto del error: el de pydantic incluye las frases del autor y acabaría en el registro.
+        raise LecturaFallida(f"la respuesta del juez de sentido no tiene el formato esperado ({type(error).__name__})") from None
 
 
 # --- Redactor de alternativas ------------------------------------------------------------
@@ -425,7 +426,7 @@ def _pedir_alternativas(
     try:
         propuestas = _PropuestasClaude.model_validate_json(texto)
     except (ValidationError, ValueError) as error:
-        raise LecturaFallida(f"la respuesta del humanizador no tiene el formato esperado: {error}") from error
+        raise LecturaFallida(f"la respuesta del humanizador no tiene el formato esperado ({type(error).__name__})") from None
     return [a.strip() for a in propuestas.alternativas[:ALTERNATIVAS_PEDIDAS]]
 
 

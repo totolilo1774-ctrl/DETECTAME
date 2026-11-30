@@ -48,6 +48,7 @@ function mostrarVista(vista, recordar = true) {
   $("#vista-rasgos").hidden = vista !== "rasgos";
   $("#vista-alimentar").hidden = vista !== "alimentar";
   $("#vista-configuracion").hidden = vista !== "configuracion";
+  $("#aviso-uso-juez").hidden = vista !== "juez";
   if (recordar) guardar("detectame.vista", vista);
   if (esAnalisis) R.vista = vista;
   if (vista === "alimentar") { cargarLibros(); if (!S.sondeoRecalculo) seguirRecalculo(); }
@@ -416,60 +417,32 @@ function capituloDePosicion(inf, pos) {
   return Math.max(0, inf.capitulos.length - 1);
 }
 
-function pctEspanol(p) {
-  const v = 100 * p;
-  if (v === 0) return "0 %";
-  if (v < 0.1) return "menos del 0,1 %";
-  if (v < 1 && Math.round(v * 10) < 10) return `${(Math.round(v * 10) / 10).toFixed(1).replace(".", ",")} %`;
-  return `${Math.round(v)} %`;
+/** Recuenta los hallazgos de cada capítulo. Los porcentajes no se calculan aquí: los rehace el servidor. */
+function contarHallazgos(inf) {
+  inf.capitulos.forEach((cap, i) => {
+    cap.hallazgos = inf.marcas.filter((m) => m.capitulo === i && m.tipo === "hallazgo").length;
+  });
 }
 
-function actualizarCapitulos(inf) {
-  for (let i = 0; i < inf.capitulos.length; i++) {
-    const cap = inf.capitulos[i];
-    cap.hallazgos = inf.marcas.filter((m) => m.capitulo === i && m.tipo === "hallazgo").length;
-    const dentro = inf.grupos.filter((g) => solapa(g.inicio, g.fin, cap.tramo.inicio, cap.tramo.fin));
-    if (dentro.length) {
-      let suma = 0, peso = 0;
-      for (const g of dentro) {
-        const a = Math.max(g.inicio, cap.tramo.inicio), b = Math.min(g.fin, cap.tramo.fin);
-        const w = (inf.texto.slice(a, b).match(/\S+/g) || []).length || 1;
-        suma += g.probabilidad * w;
-        peso += w;
-      }
-      const p = suma / peso;
-      cap.porcentaje_ia = p;
-      cap.porcentaje_texto = dentro.length === 1 ? dentro[0].porcentaje_texto : pctEspanol(p);
-      cap.intensidad = p >= 0.8 ? 3 : p >= 0.5 ? 2 : 0;
+/** Pide al servidor los porcentajes de los capítulos y del libro tras un cambio (cuenta las palabras y
+ * decide la categoría con las mismas reglas que el análisis). Devuelve un aviso si no ha podido. */
+async function recomponerCifras(inf) {
+  try {
+    const r = await api("/api/recomponer", json({
+      texto: inf.texto,
+      capitulos: inf.capitulos.map((c) => ({ inicio: c.tramo.inicio, fin: c.tramo.fin, titulo: c.titulo || "" })),
+      grupos: inf.grupos.map((g) => ({ inicio: g.inicio, fin: g.fin, probabilidad: g.probabilidad })),
+      veredicto: inf.veredicto || null,
+    }));
+    r.capitulos.forEach((c, i) => { if (inf.capitulos[i]) Object.assign(inf.capitulos[i], c); });
+    if (r.veredicto && inf.veredicto) Object.assign(inf.veredicto, r.veredicto);
+    if (inf.resumen_libro && r.resumen_libro) {
+      if (r.resumen_libro.veredicto_texto) inf.resumen_libro.veredicto_texto = r.resumen_libro.veredicto_texto;
+      inf.resumen_libro.capitulos_sospechosos = r.resumen_libro.capitulos_sospechosos;
     }
-  }
-  if (inf.veredicto && inf.veredicto.fuente === "propio" && inf.grupos.length) {
-    let suma = 0, peso = 0;
-    for (const g of inf.grupos) {
-      const trozo = inf.texto.slice(g.inicio, g.fin);
-      const w = (trozo.match(/\w+/g) || []).length || 1;
-      suma += g.probabilidad * w;
-      peso += w;
-    }
-    const pGlobal = suma / peso;
-    const entero = Math.round(100 * pGlobal);
-    inf.veredicto.porcentaje_ia = pGlobal;
-    inf.veredicto.porcentaje_texto = pctEspanol(pGlobal);
-    inf.veredicto.categoria = entero >= 70 ? "probablemente IA" : entero <= 30 ? "probablemente humano" : "mixto";
-  }
-  if (inf.resumen_libro) {
-    const v = inf.veredicto;
-    if (v) {
-      const cat = v.categoria || "";
-      const cabeza = v.porcentaje_texto ? [`${v.porcentaje_texto} de IA`, cat] : [cat.charAt(0).toUpperCase() + cat.slice(1)];
-      inf.resumen_libro.veredicto_texto = [...cabeza, v.fuente_texto].filter(Boolean).join(" · ");
-    }
-    inf.resumen_libro.capitulos_sospechosos = inf.capitulos
-      .map((c, i) => ({ indice: i, titulo: c.titulo, porcentaje_ia: c.porcentaje_ia, porcentaje_texto: c.porcentaje_texto }))
-      .filter((c) => c.porcentaje_ia !== null && c.porcentaje_ia !== undefined)
-      .sort((a, b) => b.porcentaje_ia - a.porcentaje_ia)
-      .slice(0, 3)
-      .map(({ indice, titulo, porcentaje_texto }) => ({ indice, titulo, porcentaje_texto }));
+    return null;
+  } catch (e) {
+    return `No se han podido rehacer los porcentajes: ${e.message}`;
   }
 }
 
@@ -518,7 +491,7 @@ async function aplicarAlternativa(inicio, fin, textoNuevo) {
 
   inf.marcas.forEach((m, i) => { m.id = i; m.capitulo = capituloDePosicion(inf, m.inicio); });
   inf.grupos.forEach((g, i) => { g.id = i; g.capitulo = capituloDePosicion(inf, g.inicio); });
-  actualizarCapitulos(inf);
+  contarHallazgos(inf);
   informeCambiado(inf); // las posiciones ya no valen para la ventana de resultados
 
   try {
@@ -548,15 +521,21 @@ async function aplicarAlternativa(inicio, fin, textoNuevo) {
     inf.grupos = inf.grupos.concat(nuevosGrupos).sort((a, b) => a.inicio - b.inicio);
     inf.grupos.forEach((g, i) => { g.id = i; g.capitulo = capituloDePosicion(inf, g.inicio); });
 
-    actualizarCapitulos(inf);
+    contarHallazgos(inf);
+    const avisoCifras = await recomponerCifras(inf);
+    if (informe() !== inf) return;
     informeCambiado(inf);
     const grupoActual = inf.grupos.find((g) => solapa(g.inicio, g.fin, inicio, inicio + textoNuevo.length));
     S.seleccion = grupoActual ? { tipo: "g", id: grupoActual.id } : null;
+    S.avisoFragmento = [re.aviso, avisoCifras].filter(Boolean).join(" ") || null;
     pintarResultado();
   } catch (e) {
     if (informe() !== inf) return;
     S.seleccion = null;
-    S.avisoFragmento = `Cambio aplicado, pero no se pudo reanalizar el tramo: ${e.message}`;
+    const avisoCifras = await recomponerCifras(inf); // el tramo cambiado ya no tiene cifras propias
+    if (informe() !== inf) return;
+    informeCambiado(inf);
+    S.avisoFragmento = [`Cambio aplicado, pero no se pudo reanalizar el tramo: ${e.message}`, avisoCifras].filter(Boolean).join(" ");
     pintarResultado();
   } finally {
     S.aplicando = false;
@@ -1229,9 +1208,10 @@ function pintarAvisoClavesExternas() {
 async function refrescarEstadoServidor() {
   try { S.servidor = await api("/api/estado"); } catch (_) { /* se queda como está */ }
   $("#aviso-demo").hidden = !S.servidor.demo;
+  $("#version-app").textContent = S.servidor.version_texto || "";
   actualizarEstadoClaude();
   pintarAvisoClavesExternas();
-  publicarEstado(); // el humanizador de la ventana de resultados depende de la clave de Anthropic
+  publicarEstado(); // las propuestas de reescritura de la ventana de resultados dependen de la clave de Anthropic
 }
 
 async function cargarConfiguracion() {
@@ -1243,6 +1223,43 @@ async function cargarConfiguracion() {
   } catch (e) {
     mensaje.className = "mensaje-claves error";
     mensaje.textContent = e.message;
+  }
+}
+
+// --- Condiciones y privacidad ------------------------------------------------------------
+
+/** Pinta un documento de /api/legal con nodos y textContent: del servidor no llega HTML. */
+function nodosDocumentoLegal(doc) {
+  if (doc.formato === "texto") return [el("h4", {}, doc.titulo), el("pre", { class: "texto-terceros" }, doc.texto)];
+  const etiquetas = { h1: "h4", h2: "h5", h3: "h6", p: "p", cita: "blockquote" };
+  const partes = [];
+  let lista = null;
+  for (const b of doc.bloques || []) {
+    if (b.tipo === "li") {
+      if (!lista) { lista = el("ul", {}); partes.push(lista); }
+      lista.append(el("li", {}, b.texto));
+      continue;
+    }
+    lista = null;
+    partes.push(el(etiquetas[b.tipo] || "p", {}, b.texto));
+  }
+  return partes;
+}
+
+async function mostrarDocumentoLegal(clave, boton) {
+  const caja = $("#documento-legal");
+  const error = $("#error-legal");
+  error.hidden = true;
+  for (const b of document.querySelectorAll("[data-legal]")) b.setAttribute("aria-pressed", String(b === boton));
+  try {
+    const doc = await api(`/api/legal/${encodeURIComponent(clave)}`);
+    vaciar(caja, nodosDocumentoLegal(doc));
+    caja.hidden = false;
+    caja.focus();
+  } catch (e) {
+    caja.hidden = true;
+    error.textContent = e.message;
+    error.hidden = false;
   }
 }
 
@@ -1470,6 +1487,9 @@ function enlazar() {
     if (!$("#caja-otra-ia").hidden) $("#otra-ia").focus();
   });
   $("#boton-entrenar").addEventListener("click", entrenarDetector);
+  for (const b of document.querySelectorAll("[data-legal]")) {
+    b.addEventListener("click", () => mostrarDocumentoLegal(b.dataset.legal, b));
+  }
 }
 
 async function arrancar() {

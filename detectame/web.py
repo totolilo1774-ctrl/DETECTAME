@@ -1,6 +1,7 @@
 """Servidor local de Detectame: la página y su API (spec §7.3–§7.7).
 
-Arranque: `uvicorn detectame.web:app --host 127.0.0.1 --port 8765` o `python -m detectame.web`.
+Arranque: `python -m detectame` (lo normal) o `python -m detectame.web`, que escribe la dirección de
+entrada con la contraseña de la sesión (sin ella la página y la API responden 401).
 Solo escucha en 127.0.0.1: es una aplicación de escritorio servida al navegador del autor. Solo
 admite las cabeceras Host 127.0.0.1:<puerto> y localhost:<puerto> (DETECTAME_PUERTO, 8765 por
 defecto; si se arranca uvicorn en otro puerto hay que poner esa variable igual).
@@ -9,8 +10,10 @@ La base SQLite no se comparte entre hilos, así que cada petición (y cada anál
 plano) abre su propia conexión a `rutas.base` y la cierra al terminar.
 """
 
+import logging
 import os
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -23,20 +26,24 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from detectame import __version__
 from detectame.analisis import Dependencias, TextoCorto, analizar, comprobar_longitud, presupuestar
 from detectame.anexo import cargar_anexo
 from detectame.claude_lector import LecturaFallida, leer_con_claude, verificar
 from detectame.comparador import comparar
-from detectame.config import SinClaveAnthropic, cargar_ajustes, guardar_claves, leer_entorno, leer_env
+from detectame.config import (
+    SinClaveAnthropic, cargar_ajustes, env_de_desarrollo, guardar_claves, leer_entorno, leer_env,
+)
 from detectame.detector import FUENTES_CONTROL_MIN, PALABRAS_CONTROL_MIN, Detector, Medicion, entrenar, puede_entrenar
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
+from detectame.legal import DOCUMENTOS as DOCUMENTOS_LEGALES, DocumentoNoEncontrado, documento as documento_legal
 from detectame.informe_pdf import MAX_MARCAS_PDF, TITULO_BASE_ACTUAL, generar_pdf, validar_informe_dict
 from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.referencia import (
@@ -45,7 +52,9 @@ from detectame.referencia import (
 )
 from detectame.rutas import carpeta_datos, ruta_biblioteca, ruta_paquete
 from detectame.textos import Tramo, contar_palabras, leer_archivo, trocear
-from detectame.vista import fecha_texto, vista_bloque, vista_informe, vista_presupuesto
+from detectame.vista import fecha_texto, recomponer, vista_bloque, vista_informe, vista_presupuesto
+
+log = logging.getLogger(__name__)
 
 HOST = "127.0.0.1"
 PUERTO = 8765
@@ -69,6 +78,36 @@ LIMITE_CARACTERES = 5_000_000  # texto de un análisis
 TROZO = 1024 * 1024
 SOLO_LOCAL = "Petición rechazada: Detectame solo atiende a su propia página, abierta en este ordenador."
 _METODOS_SEGUROS = {"GET", "HEAD", "OPTIONS"}
+
+# Contraseña de la sesión: se crea al arrancar y solo la conocen el lanzador (que abre la ventana con
+# /entrar?t=…) y la carpeta de datos del usuario. La página la lleva en una cookie HttpOnly y
+# SameSite=Strict; los programas (pruebas, prueba de humo) pueden mandarla en esta cabecera.
+CABECERA_TOKEN = "X-Detectame-Token"
+SIN_PERMISO = (
+    "Esta ventana no tiene permiso para usar Detectame (puede que el programa se haya reiniciado). "
+    "Ciérrala y abre Detectame desde su icono."
+)
+PAGINA_SIN_PERMISO = (
+    "<!doctype html><html lang='es'><meta charset='utf-8'><title>Detectame</title>"
+    "<link rel='stylesheet' href='/static/estilo.css'><script src='/static/tema.js'></script>"
+    "<main><section class='caja pantalla-cerrado'><h2>Abre Detectame desde su icono</h2>"
+    "<p>Esta página no tiene permiso para usar Detectame: puede que el programa se haya reiniciado o que "
+    "la hayas abierto escribiendo la dirección a mano. Ciérrala y abre Detectame desde su icono del "
+    "escritorio o del menú Inicio.</p></section></main></html>"
+)
+ERROR_INTERNO = "Error interno del programa. Los detalles han quedado en el archivo detectame.log de tu carpeta de datos."
+SIN_LONGITUD = "La petición no dice su tamaño: Detectame solo acepta envíos con tamaño conocido."
+CABECERAS_SEGURIDAD = {
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": (
+        "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+_SIN_TOKEN = {"/api/salud", "/entrar"}  # el lanzador pregunta por la salud; /entrar es donde se entrega
 
 
 # --- Rutas -------------------------------------------------------------------------------
@@ -205,6 +244,26 @@ class PeticionInformePDF(BaseModel):
     informe: dict[str, Any]
 
 
+class TramoInforme(BaseModel):
+    inicio: int
+    fin: int
+
+
+class CapituloInforme(TramoInforme):
+    titulo: str = ""
+
+
+class GrupoInforme(TramoInforme):
+    probabilidad: float
+
+
+class PeticionRecomponer(BaseModel):
+    texto: str
+    capitulos: list[CapituloInforme]
+    grupos: list[GrupoInforme]
+    veredicto: dict[str, Any] | None = None
+
+
 class PeticionConfiguracion(BaseModel):
     anthropic: str | None = None
     pangram: str | None = None
@@ -288,19 +347,31 @@ def crear_app(
     puerto: int = PUERTO,
     hosts: set[str] | None = None,
     claves_externas: Mapping[str, str] | None = None,
+    token: str | None = None,
 ) -> FastAPI:
     """`deps.base` no se usa: cada hilo abre la suya en `rutas.base`.
     `hosts`: cabeceras Host admitidas; por defecto 127.0.0.1 y localhost en `puerto` (contra el
-    DNS rebinding). Las peticiones que cambian algo y vienen de otro origen se rechazan con 403."""
+    DNS rebinding). Las peticiones que cambian algo y vienen de otro origen se rechazan con 403.
+    `token`: contraseña de la sesión (si falta, se crea una al azar; queda en `app.state.token`).
+    Sin ella, la página y la API responden 401 (salvo /api/salud y /entrar)."""
     estado = _Estado(deps, rutas, demo, deps.detector, dict(claves_externas or {}))
     admitidos = set(hosts) if hosts is not None else {f"{HOST}:{puerto}", f"localhost:{puerto}"}
+    token = token or secrets.token_urlsafe(32)
+    cookie = f"detectame_sesion_{puerto}"  # las cookies no distinguen puertos: el nombre sí
     rutas.datos.mkdir(parents=True, exist_ok=True)
     rutas.biblioteca.mkdir(parents=True, exist_ok=True)
     BaseReferencia(rutas.base).cerrar()  # crea la base vacía si no existe
 
     app = FastAPI(title="Detectame", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.detectame = estado
+    app.state.token = token
     app.mount("/static", StaticFiles(directory=ESTATICOS), name="static")
+
+    def _token_valido(dado: str | None) -> bool:
+        return bool(dado) and secrets.compare_digest(dado.encode("utf-8"), token.encode("utf-8"))
+
+    def _con_permiso(request: Request) -> bool:
+        return _token_valido(request.headers.get(CABECERA_TOKEN)) or _token_valido(request.cookies.get(cookie))
 
     @contextmanager
     def abrir_base() -> Iterator[BaseReferencia]:
@@ -310,8 +381,7 @@ def crear_app(
         finally:
             base.cerrar()
 
-    @app.middleware("http")
-    async def solo_local(request: Request, siguiente):
+    async def _filtrar(request: Request, siguiente) -> Response:
         host = request.headers.get("host", "")
         if host not in admitidos:
             return JSONResponse({"error": SOLO_LOCAL}, status_code=403)
@@ -321,9 +391,29 @@ def crear_app(
             if (origen is not None and origen != f"http://{host}") or sitio in ("cross-site", "same-site"):
                 return JSONResponse({"error": SOLO_LOCAL}, status_code=403)
             longitud = request.headers.get("content-length")
+            if longitud is None and request.headers.get("transfer-encoding"):
+                # Troceada y sin tamaño: el tope de LIMITE_PETICION no se podría comprobar antes de leerla.
+                return JSONResponse({"error": SIN_LONGITUD}, status_code=411)
             if longitud and longitud.isdigit() and int(longitud) > LIMITE_PETICION:
                 return JSONResponse({"error": _demasiado_grande()}, status_code=413)
-        return await siguiente(request)
+        ruta = request.url.path
+        protegida = ruta in ("/", "/resultados") or (ruta.startswith("/api/") and ruta not in _SIN_TOKEN)
+        if protegida and not _con_permiso(request):
+            if ruta.startswith("/api/"):
+                return JSONResponse({"error": SIN_PERMISO}, status_code=401)
+            return HTMLResponse(PAGINA_SIN_PERMISO, status_code=401)
+        try:
+            return await siguiente(request)
+        except Exception:
+            log.exception("Error no previsto en %s %s", request.method, ruta)
+            return JSONResponse({"error": ERROR_INTERNO}, status_code=500)
+
+    @app.middleware("http")
+    async def solo_local(request: Request, siguiente):
+        respuesta = await _filtrar(request, siguiente)
+        for nombre, valor in CABECERAS_SEGURIDAD.items():
+            respuesta.headers.setdefault(nombre, valor)
+        return respuesta
 
     @app.exception_handler(_Error)
     async def _error(request: Request, e: _Error):
@@ -351,20 +441,44 @@ def crear_app(
         """Ventana aparte con veredicto, resumen, fragmento y lista; se sincroniza con la principal en el navegador."""
         return FileResponse(ESTATICOS / "resultados.html")
 
+    @app.get("/entrar")
+    def entrar(t: str = ""):
+        """Donde el lanzador abre la ventana o el navegador: cambia la contraseña de la dirección por una
+        cookie de la sesión y lleva a la portada (así la contraseña no se queda a la vista en la barra)."""
+        if not _token_valido(t):
+            return HTMLResponse(PAGINA_SIN_PERMISO, status_code=401)
+        respuesta = RedirectResponse("/", status_code=303)
+        respuesta.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
+        return respuesta
+
     @app.get("/api/salud")
     def salud():
-        return {"ok": True}
+        return {"ok": True, "version": __version__}
 
     @app.get("/api/rasgos")
     def rasgos_de_ia():
         """El anexo «Rasgos de IA»: qué delata un texto generado, con ejemplos ya subrayados."""
         return cargar_anexo()
 
+    @app.get("/api/legal/{clave}")
+    def ver_legal(clave: str):
+        """Condiciones de uso, aviso de privacidad o avisos de terceros, en bloques de texto plano
+        (la página los pinta con textContent: aquí no viaja HTML)."""
+        if clave not in DOCUMENTOS_LEGALES:
+            raise _Error("No existe ese documento.", 404)
+        try:
+            return documento_legal(clave)
+        except DocumentoNoEncontrado:
+            log.exception("Falta el documento legal %s", clave)
+            raise _Error("No encuentro ese documento: puede que la instalación esté incompleta.", 500) from None
+
     @app.get("/api/estado")
     def ver_estado():
         with estado.cerrojo:
             d_actual = estado.deps
             res: dict[str, Any] = {
+                "version": __version__,
+                "version_texto": f"Detectame {__version__}",
                 "demo": demo,
                 "claude": d_actual.claude is not None,
                 "pangram": d_actual.pangram is not None,
@@ -450,6 +564,7 @@ def crear_app(
         except ValueError as e:
             raise _Error(str(e))
         except Exception:
+            log.exception("No se ha podido leer un archivo subido (%s)", Path(archivo.filename or "").suffix or "sin extensión")
             raise _Error("No he podido leer ese archivo: puede que esté dañado.")
         _comprobar_texto(texto)
         return {"texto": texto}
@@ -482,6 +597,7 @@ def crear_app(
             with estado.cerrojo:
                 tarea.informe, tarea.estado = vista, "hecho"
         except Exception as e:  # cualquier fallo llega a la página como mensaje, no como traza
+            log.exception("El análisis %s (%s, %s) no ha podido terminar", id_tarea, modo, nivel)
             motivo = str(e) or type(e).__name__
             with estado.cerrojo:
                 tarea.error, tarea.estado = f"No se ha podido terminar el análisis: {motivo}", "error"
@@ -538,6 +654,7 @@ def crear_app(
         except ValueError as e:
             raise _Error(str(e))
         except Exception:
+            log.exception("No se ha podido generar el PDF")
             raise _Error("No se ha podido generar el PDF.", 500)
         return Response(
             pdf,
@@ -548,7 +665,7 @@ def crear_app(
     @app.post("/api/humanizar")
     async def humanizar(p: PeticionHumanizar):
         if p.modo != "corrector":
-            raise _Error("El humanizador solo está disponible en el modo corrector.")
+            raise _Error("Las propuestas de reescritura solo están disponibles en el modo corrector.")
         d_actual = estado.deps
         if d_actual.claude is None:
             raise _Error(SIN_CLAVE)
@@ -580,8 +697,10 @@ def crear_app(
         try:
             return await run_in_threadpool(ejecutar)
         except LecturaFallida as e:
+            log.warning("Claude no ha podido proponer alternativas: %s", e)
             raise _Error(f"No se han podido proponer alternativas: {e}.")
         except Exception as e:
+            log.exception("Fallo no previsto al proponer alternativas")
             raise _Error(f"No se han podido proponer alternativas: {e or type(e).__name__}.")
 
     @app.post("/api/reanalizar_bloque")
@@ -605,6 +724,7 @@ def crear_app(
                     else []
                 )
             hallazgos = []
+            aviso = None
             if nivel == "completo" and d_actual.claude is not None:
                 try:
                     lectura = leer_con_claude(
@@ -614,10 +734,31 @@ def crear_app(
                         p.texto, lectura, {r.id for r in d_actual.rasgos}, evidencias, p.modo
                     ).hallazgos
                 except Exception:
+                    log.exception("Claude no ha podido releer el tramo reescrito")
                     hallazgos = []
-            return vista_bloque(p.texto, hallazgos, evidencias, predicciones, [], d_actual.rasgos)
+                    aviso = "Claude no ha podido releer el tramo cambiado: solo se ven las cifras, sin sus explicaciones."
+            vista = vista_bloque(p.texto, hallazgos, evidencias, predicciones, [], d_actual.rasgos)
+            if aviso:
+                vista["aviso"] = aviso
+            return vista
 
         return await run_in_threadpool(ejecutar)
+
+    @app.post("/api/recomponer")
+    def recomponer_cifras(p: PeticionRecomponer):
+        """Tras aplicar una reescritura, rehace los porcentajes de los capítulos y del libro con las mismas
+        reglas que el análisis (palabras como `contar_palabras`, umbrales de `veredicto`): la página no los calcula."""
+        _comprobar_texto(p.texto)
+        n = len(p.texto)
+        for t in [*p.capitulos, *p.grupos]:
+            if not (0 <= t.inicio <= t.fin <= n):
+                raise _Error("Las posiciones del informe no encajan con el texto.")
+        return recomponer(
+            p.texto,
+            [c.model_dump() for c in p.capitulos],
+            [g.model_dump() for g in p.grupos],
+            p.veredicto,
+        )
 
     # --- Alimentar ------------------------------------------------------------
 
@@ -685,6 +826,7 @@ def crear_app(
             ruta.unlink(missing_ok=True)
             raise _Error(str(e))
         except Exception:
+            log.exception("No se ha podido meter un libro en la base (%s)", ruta.suffix or "sin extensión")
             ruta.unlink(missing_ok=True)
             raise _Error("No he podido leer ese archivo: puede que esté dañado.")
         return _libro(libro)
@@ -712,6 +854,7 @@ def crear_app(
                         ya_estaban.append(titulo)
                         continue
                 except Exception as e:
+                    log.exception("No se ha podido leer el texto de ejemplo %s", origen.name)
                     errores.append(f"{origen.name}: {e or type(e).__name__}")
                     continue
                 copia = nombre_seguro(origen.name, rutas.biblioteca)
@@ -726,6 +869,7 @@ def crear_app(
                     else:
                         errores.append(f"{origen.name}: {e}")
                 except Exception as e:
+                    log.exception("No se ha podido meter el texto de ejemplo %s", origen.name)
                     copia.unlink(missing_ok=True)
                     errores.append(f"{origen.name}: {e or type(e).__name__}")
         return {"anadidos": anadidos, "ya_estaban": ya_estaban, "errores": errores}
@@ -838,7 +982,7 @@ def crear_app(
 
 def _claves_externas(entorno: Mapping[str, str] | None) -> dict[str, str]:
     """Claves definidas fuera de `config.env` (en `os.environ` o `./.env`, o en el entorno explícito)."""
-    fuentes = (leer_env(Path.cwd() / ".env"), os.environ) if entorno is None else (entorno,)
+    fuentes = (env_de_desarrollo(), os.environ) if entorno is None else (entorno,)
     externas: dict[str, str] = {}
     for fuente in fuentes:
         for clave in ("ANTHROPIC_API_KEY", "PANGRAM_API_KEY"):
@@ -848,7 +992,7 @@ def _claves_externas(entorno: Mapping[str, str] | None) -> dict[str, str]:
     return externas
 
 
-def app_desde_entorno(entorno: Mapping[str, str] | None = None) -> FastAPI:
+def app_desde_entorno(entorno: Mapping[str, str] | None = None, token: str | None = None) -> FastAPI:
     """Ajustes del entorno, .env y config.env. Sin clave de Anthropic arranca igual (nivel rápido + configuración).
     Con DETECTAME_FALSO=1, Claude, Pangram y (si no hay modelo entrenado) el detector son de demostración."""
     ent = leer_entorno(entorno)
@@ -875,7 +1019,7 @@ def app_desde_entorno(entorno: Mapping[str, str] | None = None) -> FastAPI:
         claude = None if sin_clave else anthropic.Anthropic(api_key=ajustes.clave_anthropic)
         pangram = PangramText(api_key=ajustes.clave_pangram) if ajustes.clave_pangram else None
     deps = Dependencias(pangram=pangram, claude=claude, ajustes=ajustes, base=None, rasgos=cargar_rasgos(), detector=detector)
-    return crear_app(deps, rutas, demo=demo, puerto=puerto, claves_externas=_claves_externas(entorno))
+    return crear_app(deps, rutas, demo=demo, puerto=puerto, claves_externas=_claves_externas(entorno), token=token)
 
 
 _app: FastAPI | None = None
@@ -895,4 +1039,6 @@ if __name__ == "__main__":
     import uvicorn
 
     puerto = int(leer_entorno().get("DETECTAME_PUERTO", "").strip() or PUERTO)
-    uvicorn.run(app_desde_entorno(), host=HOST, port=puerto)
+    aplicacion = app_desde_entorno()
+    print(f"Abre http://{HOST}:{puerto}/entrar?t={aplicacion.state.token}")  # solo al trabajar con el código
+    uvicorn.run(aplicacion, host=HOST, port=puerto)

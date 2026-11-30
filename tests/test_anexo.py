@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from fastapi.testclient import TestClient
+from tests.test_web import TestClient
 
 from detectame.metricas import METRICAS, buscar_rasgos, cargar_rasgos
 

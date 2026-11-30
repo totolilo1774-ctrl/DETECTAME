@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from fpdf import FPDF
 
+from detectame import __version__
 from detectame.analisis import Informe
 from detectame.anexo import cargar_anexo
 from detectame.formato import num, pct
@@ -18,6 +19,7 @@ from detectame.metricas import METRICAS, Rasgo, cargar_rasgos
 from detectame.referencia import CAPAS, CAPAS_ORIGINALES
 from detectame.rutas import ruta_paquete
 from detectame.textos import Tramo, contar_palabras
+from detectame.veredicto import FIABILIDAD_SIN_MEDIR
 from detectame.vista import (
     SIN_CIFRA,
     _capitulo,
@@ -46,6 +48,16 @@ NOMBRES_CAPA = {
 }
 
 NOTA_LIMITES = "Nota de límites: ningún detector es infalible. Este informe es un indicio, no una prueba concluyente."
+AVISO_USO = "Para uso literario y editorial. No es una prueba concluyente ni sirve para decidir sanciones académicas."
+NOTA_USO_RESPONSABLE = (
+    "Este informe es una estimación automática. No prueba quién escribió el texto ni si se usó inteligencia "
+    "artificial. Los detectores se equivocan, también con personas que escriben de forma sencilla, con quienes "
+    "escriben en una lengua que no es la suya y con textos muy corregidos. No uses este informe como única base "
+    "para acusar, sancionar, suspender, rechazar o despedir a nadie. Antes de decidir, una persona debe revisar "
+    "el texto, hablar con su autor y darle ocasión de explicarse. La persona evaluada tiene derecho a saber que "
+    "se ha usado esta herramienta."
+)
+TITULO_FIABILIDAD = "Fiabilidad del detector propio"
 NOTA_SIN_PRUEBAS = "Ninguna prueba confirmada en este análisis."
 NOTA_GRUPOS_RAPIDO = "Sin lectura de Claude: estos son los grupos de párrafos que el detector propio marca."
 NOTA_INDICIOS = "Claude los señala, pero ni Pangram ni el detector propio dan a ese tramo una puntuación de 0,5 o más."
@@ -414,7 +426,7 @@ class _DocumentoPDF(FPDF):
         self.add_font(FAMILIA, "B", str(CARPETA_FUENTES / "DejaVuSans-Bold.ttf"))
         self.add_font(FAMILIA, "I", str(CARPETA_FUENTES / "DejaVuSans-Oblique.ttf"))
         self.set_title("Detectame · Informe de análisis")
-        self.set_creator("Detectame")
+        self.set_creator(f"Detectame {__version__}")
 
     def footer(self) -> None:
         self.set_y(-14)
@@ -425,7 +437,7 @@ class _DocumentoPDF(FPDF):
         self.set_font(FAMILIA, "", 8)
         self.set_text_color(*_TENUE)
         mitad = self.epw / 2
-        self.cell(mitad, 4.5, "Detectame · Informe de análisis", align="L")
+        self.cell(mitad, 4.5, f"Detectame {__version__} · Informe de análisis", align="L")
         self.cell(mitad, 4.5, f"Página {self.page_no()} de {{nb}}", align="R")
 
     def asegurar_espacio(self, minimo_mm: float) -> None:
@@ -546,6 +558,7 @@ def _pintar_cabecera(pdf: _DocumentoPDF, inf: dict) -> None:
     pdf.set_line_width(0.6)
     pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
     pdf.ln(3)
+    pdf.caja(AVISO_USO, fondo=_AVISO_FONDO, borde=_AVISO_BORDE, estilo="B", tamano=9.5, alto=5.0)
 
 
 def _pintar_veredicto(pdf: _DocumentoPDF, inf: dict) -> None:
@@ -564,8 +577,11 @@ def _pintar_veredicto(pdf: _DocumentoPDF, inf: dict) -> None:
 
     if v.get("sin_veredicto_texto"):
         pdf.parrafo(v["sin_veredicto_texto"], tamano=9.3, alto=4.9, espacio_despues=2.0)
-    if v.get("fiabilidad"):
-        pdf.parrafo(v["fiabilidad"], tamano=9.3, alto=4.9, color=_TENUE, espacio_despues=2.0)
+    # La tasa de falsos positivos va siempre, bien visible: sin ella el informe parece más seguro de lo que es.
+    pdf.caja(
+        f"{TITULO_FIABILIDAD}. {v.get('fiabilidad') or FIABILIDAD_SIN_MEDIR}",
+        fondo=_FONDO_SUAVE, borde=_ACENTO, estilo="B", tamano=9.8, alto=5.2,
+    )
     if v.get("segunda_opinion_texto"):
         pdf.parrafo(f"Segunda opinión. {v['segunda_opinion_texto']}", estilo="B", tamano=9.5, alto=5.0, espacio_despues=2.0)
     if v.get("discrepancia"):
@@ -776,6 +792,7 @@ def _pintar_nota_limites(pdf: _DocumentoPDF) -> None:
     pdf.asegurar_espacio(18)
     pdf.ln(3)
     pdf.caja(NOTA_LIMITES, fondo=_FONDO_SUAVE, borde=_TENUE, tamano=9.0, alto=4.8, color=_TENUE)
+    pdf.caja(NOTA_USO_RESPONSABLE, fondo=_FONDO_SUAVE, borde=_TENUE, tamano=9.0, alto=4.8, color=_TENUE)
 
 
 def _clave_de_evidencia(tipo: object, clave: str, rasgos_ids: set[str], metricas_ids: set[str]) -> None:

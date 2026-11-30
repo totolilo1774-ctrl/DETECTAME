@@ -126,7 +126,7 @@ function nodosVeredicto(inf, vista) {
   if (v.segunda_opinion_texto) partes.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
   if (v.discrepancia) partes.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
   if (v.aviso) partes.push(el("p", { class: "aviso" }, v.aviso));
-  if (v.fiabilidad) partes.push(el("p", { class: "tenue" }, v.fiabilidad));
+  if (v.fiabilidad) partes.push(el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad del detector propio. "), v.fiabilidad));
   if (v.lectura_claude_texto) partes.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
   const avisos = inf.avisos.filter((a) => a !== v.aviso && !(v.aviso || "").includes(a));
   if (avisos.length) partes.push(el("ul", { class: "avisos" }, avisos.map((a) => el("li", {}, a))));
@@ -136,7 +136,7 @@ function nodosVeredicto(inf, vista) {
   return partes;
 }
 
-/** Explicación de un fragmento. `humanizador(obj)` devuelve el bloque de alternativas (solo corrector). */
+/** Explicación de un fragmento. `humanizador(obj)` devuelve el bloque de propuestas de reescritura (solo corrector). */
 function nodosFragmento(inf, tipo, obj, vista, humanizador) {
   const corrector = vista === "corrector";
   const partes = [];
@@ -164,16 +164,22 @@ function nodosFragmento(inf, tipo, obj, vista, humanizador) {
   return partes.flat();
 }
 
-// --- Humanizador (la misma interfaz en las dos ventanas) ------------------------------------
+// --- Propuestas de reescritura (la misma interfaz en las dos ventanas) ----------------------
+// En el código sigue llamándose «humanizador» (humanizador.py, /api/humanizar); el autor solo ve este nombre.
+
+const TITULO_REESCRITURA = "Propuestas de reescritura";
+const BOTON_REESCRITURA = "Pedir propuestas de reescritura";
+const AYUDA_REESCRITURA = "Hasta tres versiones de este tramo que suenan más a ti. Para tus propios textos: tú decides si aplicas alguna.";
 
 /** acciones: {claude, pedir(obj) → respuesta de /api/humanizar o null si ya no vale,
  *             aplicar(inicio, fin, texto) → promesa}. Los avisos llegan como error con `.aviso`. */
 function crearBloqueHumanizador(obj, acciones) {
-  const contenedor = el("div", { class: "humanizador" });
+  const contenedor = el("div", { class: "humanizador" }, el("h4", {}, TITULO_REESCRITURA),
+    el("p", { class: "tenue" }, AYUDA_REESCRITURA));
   if (!acciones.claude) {
     contenedor.append(
-      el("button", { type: "button", class: "boton secundario pequeno", disabled: true, "aria-disabled": "true" }, "Proponer alternativas"),
-      el("p", { class: "tenue" }, "Falta la clave de Anthropic: el humanizador necesita a Claude."),
+      el("button", { type: "button", class: "boton secundario pequeno", disabled: true, "aria-disabled": "true" }, BOTON_REESCRITURA),
+      el("p", { class: "tenue" }, "Falta la clave de Anthropic: las propuestas de reescritura necesitan a Claude."),
     );
     return contenedor;
   }
@@ -204,7 +210,7 @@ function crearBloqueHumanizador(obj, acciones) {
         type: "button", class: "boton secundario pequeno",
         onclick: () => {
           caja.remove();
-          if (!lista.querySelector(".tarjeta-alternativa")) estado.textContent = "Alternativas descartadas.";
+          if (!lista.querySelector(".tarjeta-alternativa")) estado.textContent = "Propuestas descartadas.";
         },
       }, "Descartar"));
     caja.append(el("p", { class: "alt-texto" }, alt.texto), el("p", { class: "cifra-linea alt-cifras" }, alt.resumen_cifras), botones, zonaEditor);
@@ -212,7 +218,7 @@ function crearBloqueHumanizador(obj, acciones) {
   };
 
   const abrirEditor = (textoInicial, zonaEditor, botones) => {
-    const area = el("textarea", { class: "alt-editor", rows: "4", "aria-label": "Editar alternativa" });
+    const area = el("textarea", { class: "alt-editor", rows: "4", "aria-label": "Editar propuesta" });
     area.value = textoInicial;
     vaciar(zonaEditor, area, el("div", { class: "fila-controles" },
       el("button", {
@@ -232,7 +238,7 @@ function crearBloqueHumanizador(obj, acciones) {
     type: "button", class: "boton secundario pequeno",
     onclick: async () => {
       boton.disabled = true;
-      estado.textContent = "Buscando alternativas que suenen a ti…";
+      estado.textContent = "Buscando propuestas que suenen a ti…";
       vaciar(lista);
       try {
         const res = await acciones.pedir(obj);
@@ -246,12 +252,15 @@ function crearBloqueHumanizador(obj, acciones) {
         boton.disabled = false;
       }
     },
-  }, "Proponer alternativas");
+  }, BOTON_REESCRITURA);
   contenedor.append(boton, estado, lista);
   return contenedor;
 }
 
 // --- Juez ---------------------------------------------------------------------------------
+
+/** Aviso de uso del modo Juez (el mismo texto que en index.html y en el PDF). */
+const AVISO_USO_JUEZ = "Para uso literario y editorial. No es una prueba concluyente ni sirve para decidir sanciones académicas.";
 
 function porCapitulo(inf, lista, pintar) {
   if (inf.capitulos.length < 2) return [el("ol", {}, lista.map(pintar))];
@@ -277,7 +286,7 @@ function nodosPruebas(inf, verEnTexto) {
   const hallazgos = inf.marcas.filter((m) => m.tipo === "hallazgo");
   const confirmadas = hallazgos.filter((m) => !m.solo_claude);
   const indicios = hallazgos.filter((m) => m.solo_claude);
-  const partes = [];
+  const partes = [el("p", { class: "aviso aviso-uso" }, AVISO_USO_JUEZ)];
   if (inf.capitulos.length > 1) {
     partes.push(el("h3", {}, "Capítulos"), el("div", { class: "tabla-envoltorio" }, el("table", { class: "tabla" },
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Capítulo"), el("th", { scope: "col", class: "num" }, "IA"), el("th", { scope: "col", class: "num" }, "Hallazgos"))),

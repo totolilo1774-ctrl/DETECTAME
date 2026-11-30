@@ -4,12 +4,8 @@ on:
   push:
     tags:
       - "v*"
+  # A mano se construye siempre la versión de detectame/__init__.py (la única del programa).
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Número de versión (por ejemplo 1.0.0; vacío usa 0.0.0-dev)"
-        required: false
-        default: ""
 
 permissions:
   contents: write
@@ -41,17 +37,28 @@ jobs:
       - name: Calcular versión
         id: ver
         shell: pwsh
+        env:
+          REF: ${{ github.ref }}
         run: |
-          $ref = "${{ github.ref }}"
-          if ($ref.StartsWith("refs/tags/v")) {
-            $version = $ref.Substring("refs/tags/v".Length)
-          } elseif ("${{ inputs.version }}".Trim() -ne "") {
-            $version = "${{ inputs.version }}".Trim().TrimStart("v")
-          } else {
-            $version = "0.0.0-dev"
+          # La versión sale de detectame.__version__; una etiqueta vX.Y.Z tiene que coincidir con ella.
+          $version = (python -c "import detectame; print(detectame.__version__)").Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "detectame.__version__ no tiene la forma X.Y.Z: '$version'."
+          }
+          if ($env:REF.StartsWith("refs/tags/v")) {
+            $etiqueta = $env:REF.Substring("refs/tags/v".Length)
+            if ($etiqueta -ne $version) {
+              throw "La etiqueta v$etiqueta no coincide con detectame.__version__ ($version): cambia una de las dos."
+            }
           }
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Versión del instalador: $version"
+
+      - name: Regenerar avisos de terceros y condiciones en .txt
+        shell: pwsh
+        run: |
+          python -m scripts.generar_avisos_terceros
+          python -m scripts.generar_legal_txt
 
       - name: Empaquetar con PyInstaller
         shell: pwsh
@@ -79,6 +86,9 @@ jobs:
               try {
                 $salud = Invoke-RestMethod -Uri "http://127.0.0.1:$puerto/api/salud" -TimeoutSec 2
                 if ($salud.ok -eq $true) {
+                  if ($salud.version -ne $env:VERSION) {
+                    throw "El ejecutable dice ser la versión $($salud.version) y se esperaba $env:VERSION."
+                  }
                   $listo = $true
                   break
                 }
@@ -90,9 +100,20 @@ jobs:
               throw "Detectame.exe no respondió en /api/salud tras 30 segundos."
             }
 
+            # Sin la contraseña de la sesión el servidor no obedece: se lee de la carpeta de datos.
+            $sesion = Get-Content -Raw (Join-Path $tempDatos "sesion.json") | ConvertFrom-Json
+            $sinToken = $null
+            try {
+              Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$puerto/api/salir" -TimeoutSec 5 | Out-Null
+            } catch {
+              $sinToken = $_.Exception.Response.StatusCode.value__
+            }
+            if ($sinToken -ne 401) {
+              throw "Sin contraseña, /api/salir debía responder 401 y respondió $sinToken."
+            }
             $resp = Invoke-WebRequest -Method Post `
               -Uri "http://127.0.0.1:$puerto/api/salir" `
-              -Headers @{ Origin = "http://127.0.0.1:$puerto" } `
+              -Headers @{ Origin = "http://127.0.0.1:$puerto"; "X-Detectame-Token" = $sesion.token } `
               -TimeoutSec 5
             if ($resp.StatusCode -ne 202) {
               throw "Se esperaba HTTP 202 en /api/salir y se recibió $($resp.StatusCode)."

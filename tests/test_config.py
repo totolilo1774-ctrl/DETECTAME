@@ -84,3 +84,24 @@ def test_guardar_claves_actualizacion_parcial_borrado_y_saneamiento(tmp_path):
 
     guardar_claves(None, "", ruta=ruta)
     assert ruta.read_text(encoding="utf-8") == ""
+
+
+def test_programa_instalado_no_lee_el_env_de_la_carpeta_actual(tmp_path, monkeypatch):
+    """En el .exe, un .env en la carpeta desde la que se lanza podría redirigir la carpeta de datos o las claves."""
+    import sys
+
+    from detectame import web
+
+    (tmp_path / ".env").write_text(
+        "ANTHROPIC_API_KEY=del-atacante\nDETECTAME_DATOS=./x\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("DETECTAME_DATOS", str(tmp_path / "datos"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("PANGRAM_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    with pytest.raises(SinClaveAnthropic):
+        cargar_ajustes()
+    assert web._claves_externas(None) == {}
+    monkeypatch.setattr(sys, "frozen", False)
+    assert cargar_ajustes().clave_anthropic == "del-atacante"  # en desarrollo sí se lee

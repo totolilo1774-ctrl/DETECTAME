@@ -168,9 +168,10 @@ def leer_con_claude(
     try:
         return LecturaClaude.model_validate_json(bloque.text)
     except ValidationError as error:
-        raise LecturaFallida(f"la respuesta de Claude no tiene el formato esperado: {error.error_count()} errores") from error
-    except ValueError as error:
-        raise LecturaFallida(f"la respuesta de Claude no es JSON válido: {error}") from error
+        # `from None`: el error de pydantic lleva dentro trozos del libro y no debe acabar en el registro.
+        raise LecturaFallida(f"la respuesta de Claude no tiene el formato esperado: {error.error_count()} errores") from None
+    except ValueError:
+        raise LecturaFallida("la respuesta de Claude no es JSON válido") from None
 
 
 # --- Verificación ----------------------------------------------------------------

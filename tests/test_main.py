@@ -107,6 +107,13 @@ class VentanaFalsa:
 
 
 @pytest.fixture(autouse=True)
+def _sin_registro_ni_sesion_reales(monkeypatch):
+    """Las pruebas no escriben en el registro ni leen la sesión de la carpeta de datos de verdad."""
+    monkeypatch.setattr(lanzador, "configurar_registro", lambda entorno=None: None)
+    monkeypatch.setattr(lanzador, "leer_sesion", lambda entorno, puerto: None)
+
+
+@pytest.fixture(autouse=True)
 def _sin_escala(monkeypatch):
     """Por defecto, pantalla al 100 %: las pruebas no dependen del escalado del ordenador que las corre."""
     monkeypatch.setattr(lanzador, "_escala_pantalla", lambda: 1.0, raising=False)
@@ -244,16 +251,18 @@ def test_arranque_seguro_sin_stdout_ni_stderr(monkeypatch, tmp_path):
     assert ejecutado == [("127.0.0.1", 8799)]
 
 
-def test_preparar_salidas_trunca_log_grande(monkeypatch, tmp_path):
+def test_preparar_salidas_sin_consola_no_toca_el_registro(monkeypatch, tmp_path):
+    """Sin consola, stdout y stderr van a la nada: lo que importa va por el registro (que rota)."""
     ruta_log = tmp_path / "detectame.log"
-    ruta_log.write_text("x" * (lanzador.MAX_BYTES_LOG + 100), encoding="utf-8")
+    ruta_log.write_text("previo", encoding="utf-8")
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
 
     lanzador._preparar_salidas({"DETECTAME_DATOS": str(tmp_path)})
     try:
         assert sys.stdout is not None and sys.stderr is not None
-        assert ruta_log.stat().st_size == 0
+        sys.stderr.write("algo")
+        assert ruta_log.read_text(encoding="utf-8") == "previo"
     finally:
         if sys.stdout is not None and not sys.stdout.closed:
             sys.stdout.close()
@@ -280,3 +289,51 @@ def test_abrir_resultados_con_la_principal_minimizada(monkeypatch):
     api.abrir_resultados("abc")
     (v,) = webview.ventanas
     assert 0 <= v.x and v.x + v.width <= 1280
+
+
+# --- Contraseña de la sesión y tamaño del texto ---------------------------------------------
+
+def test_url_de_entrada_lleva_la_contrasena():
+    assert lanzador.url_de_entrada("http://127.0.0.1:8765", None) == "http://127.0.0.1:8765"
+    assert lanzador.url_de_entrada("http://127.0.0.1:8765/", "a b") == "http://127.0.0.1:8765/entrar?t=a%20b"
+
+
+def test_sesion_se_guarda_y_se_lee_por_puerto(tmp_path, monkeypatch):
+    from detectame.__main__ import borrar_sesion, guardar_sesion
+
+    monkeypatch.undo()  # la fixture automática sustituye leer_sesion: aquí se prueba la de verdad
+    entorno = {"DETECTAME_DATOS": str(tmp_path)}
+    guardar_sesion(entorno, 8799, "tok")
+    assert lanzador.leer_sesion(entorno, 8799) == "tok"
+    assert lanzador.leer_sesion(entorno, 8798) is None
+    borrar_sesion(entorno, "otro")  # solo borra la suya
+    assert lanzador.leer_sesion(entorno, 8799) == "tok"
+    borrar_sesion(entorno, "tok")
+    assert lanzador.leer_sesion(entorno, 8799) is None
+
+
+def test_segunda_instancia_abre_con_la_contrasena_de_la_primera(monkeypatch):
+    abiertas = []
+    monkeypatch.setattr(lanzador, "_salud_activa", lambda puerto, timeout=0.5: True)
+    monkeypatch.setattr(lanzador, "leer_sesion", lambda entorno, puerto: "tok")
+    monkeypatch.setattr(lanzador.webbrowser, "open", lambda url: abiertas.append(url))
+    monkeypatch.setattr(lanzador, "_solo_ventana", lambda url: False)
+    assert lanzador.main({"DETECTAME_PUERTO": "8765"}) == 0
+    assert abiertas == ["http://127.0.0.1:8765/entrar?t=tok"]
+
+
+def test_las_ventanas_dejan_agrandar_el_texto(monkeypatch):
+    webview = webview_falso(monkeypatch)
+    monkeypatch.setattr(lanzador, "_hay_webview2", lambda: True)
+    monkeypatch.setattr(lanzador, "_arrancar_servidor", lambda *a, **kw: None)
+    monkeypatch.setattr(lanzador, "_parar_servidor", lambda: None)
+    lanzador._abrir_ventana("http://127.0.0.1:8799", 8799, {})
+    (principal,) = webview.ventanas
+    assert principal.opciones.get("zoomable") is True
+    api = lanzador.ApiVentana("http://127.0.0.1:8799")
+    api._vincular(principal_falsa())
+    api.abrir_resultados("a")
+    assert webview.ventanas[-1].opciones.get("zoomable") is True
+    webview.ventanas.clear()
+    assert lanzador._solo_ventana("http://127.0.0.1:8799") is True
+    assert webview.ventanas[0].opciones.get("zoomable") is True

@@ -250,3 +250,86 @@ def test_siguen_siendo_capitulos(linea):
     t = f"Primera frase del texto.\n\n{linea}\n\nY la historia sigue."
     caps = detectar_capitulos(t)
     assert len(caps) == 2 and caps[1].texto.splitlines()[0] == linea
+
+
+# --- Archivos comprimidos trucados (bomba zip) -------------------------------------
+
+def _epub_con_capitulo(cuerpo: bytes, extra: dict[str, bytes] | None = None) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>')
+        z.writestr("c.opf", '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
+        z.writestr("a.xhtml", cuerpo)
+        for nombre, datos in (extra or {}).items():
+            z.writestr(nombre, datos)
+    return buf.getvalue()
+
+
+def test_epub_con_capitulo_gigante_se_rechaza_sin_leerlo(monkeypatch):
+    from detectame import textos
+
+    monkeypatch.setattr(textos, "MAX_MIEMBRO_ZIP", 10_000)
+    bomba = _epub_con_capitulo(b"<html><body><p>" + b"a" * 50_000 + b"</p></body></html>")
+    assert len(bomba) < 5_000  # se comprime muchísimo
+    with pytest.raises(textos.ArchivoDemasiadoGrande, match="demasiado al descomprimirlo"):
+        leer_archivo("bomba.epub", bomba)
+
+
+def test_epub_que_suma_demasiado_entre_todos_sus_archivos(monkeypatch):
+    from detectame import textos
+
+    monkeypatch.setattr(textos, "MAX_TOTAL_ZIP", 30_000)
+    extra = {f"relleno{i}.bin": b"b" * 9_000 for i in range(5)}
+    with pytest.raises(textos.ArchivoDemasiadoGrande):
+        leer_archivo("bomba.epub", _epub_con_capitulo(b"<p>Hola.</p>", extra))
+
+
+def test_epub_con_demasiados_archivos(monkeypatch):
+    from detectame import textos
+
+    monkeypatch.setattr(textos, "MAX_MIEMBROS_ZIP", 10)
+    extra = {f"f{i}.txt": b"x" for i in range(20)}
+    with pytest.raises(textos.ArchivoDemasiadoGrande, match="demasiados archivos"):
+        leer_archivo("muchos.epub", _epub_con_capitulo(b"<p>Hola.</p>", extra))
+
+
+def test_epub_que_miente_sobre_su_tamano_tampoco_pasa(monkeypatch):
+    """El tamaño que declara el zip no es de fiar: se lee contando bytes, con tope."""
+    from detectame import textos
+
+    monkeypatch.setattr(textos, "MAX_MIEMBRO_ZIP", 10_000)
+    real = b"<html><body><p>" + b"a" * 50_000 + b"</p></body></html>"
+    datos = bytearray(_epub_con_capitulo(real))
+    # Se rebaja el tamaño declarado de a.xhtml (cabecera local y directorio central) a 100 bytes.
+    falso = (100).to_bytes(4, "little")
+    verdadero = len(real).to_bytes(4, "little")
+    assert datos.count(verdadero) == 2
+    datos = bytes(datos).replace(verdadero, falso)
+    with pytest.raises(ValueError):
+        leer_archivo("mentiroso.epub", datos)
+
+
+def test_docx_bomba_se_rechaza_antes_de_abrirlo(monkeypatch, docx_sencillo):
+    import io
+    import zipfile
+
+    from detectame import textos
+
+    tamano_normal = sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(docx_sencillo)).infolist())
+    monkeypatch.setattr(textos, "MAX_TOTAL_ZIP", tamano_normal + 100_000)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(docx_sencillo)) as origen, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for info in origen.infolist():
+            z.writestr(info.filename, origen.read(info.filename))
+        z.writestr("word/media/relleno.bin", b"\0" * 500_000)
+    with pytest.raises(textos.ArchivoDemasiadoGrande):
+        leer_archivo("bomba.docx", buf.getvalue())
+    assert "Primer párrafo" in leer_archivo("bien.docx", docx_sencillo)  # el normal sigue leyéndose
+
+
+def test_contar_palabras_con_tildes_y_enes():
+    assert contar_palabras("canción también pequeño") == 3
+    assert contar_palabras("¿Qué?—dijo— año 2026, sí.") == 5

@@ -27,7 +27,7 @@ La primera vez que abras Detectame verás directamente la pestaña **Configuraci
 ### 1. Clave de Anthropic (para el análisis completo y las propuestas de reescritura)
 
 1. Entra en [console.anthropic.com](https://console.anthropic.com) y crea una cuenta o inicia sesión.
-2. En el menú de facturación (*Billing*), añade un saldo pequeño (por ejemplo, 5 € o 10 €; revisar una novela entera de 50.000 palabras suele costar menos de 1 €).
+2. En el menú de facturación (*Billing*), añade un saldo pequeño (por ejemplo, 5 € o 10 €). Lo que cuesta cada análisis depende de las tarifas vigentes de Anthropic y de la longitud del libro; antes de cada análisis completo Detectame te enseña una estimación. La clave es tuya: al crearla aceptas las condiciones de Anthropic, que es quien te factura el uso de Claude.
 3. Entra en el apartado **API Keys** (claves de acceso) y pulsa **Create Key** (crear clave). Ponle un nombre que reconozcas, como «Detectame».
 4. Copia la clave entera (empieza por `sk-ant-…`).
 5. Abre Detectame, ve a la pestaña **Configuración**, pégala en el campo **Clave de Anthropic** y pulsa **Guardar claves**.
@@ -53,7 +53,7 @@ El corazón de Detectame es su **base de referencia**: mide cómo escriben las p
 
 - **Clásicos:** literatura en dominio público (Galdós, Clarín, Pardo Bazán, Baroja, Valle-Inclán, Cervantes…). Admite solo obras anteriores a 2022.
   - Dónde descargar clásicos legalmente y gratis: la [Biblioteca Virtual Miguel de Cervantes](https://www.cervantesvirtual.com/) y [Project Gutenberg](https://www.gutenberg.org/) (en formato `.epub` o `.txt`).
-- **Moderna:** novela contemporánea publicada **antes de 2022** (año 2021 o anterior). El corte en 2022 es estricto porque ChatGPT apareció en noviembre de 2022, así que todo lo publicado antes garantiza autoría humana.
+- **Moderna:** novela contemporánea publicada **antes de 2022** (año 2021 o anterior). El corte en 2022 es estricto porque ChatGPT apareció en noviembre de 2022: es muy improbable que lo publicado antes contenga texto de IA.
 - **Tus libros:** tus propias novelas o relatos. Admite **cualquier año**. Sirve además para que las propuestas de reescritura respeten tu ritmo y tu voz.
 - **Traducciones:** novela traducida al español cuya traducción se publicó **antes de 2022**. Cuenta como prosa humana, pero separada del español original para que veas sus cifras aparte.
 - **IA de control:** textos escritos por distintas inteligencias artificiales. Nunca se mezcla con las capas humanas; sirve de contrapeso para entrenar tu detector propio.
@@ -74,15 +74,16 @@ Pensado para tus propios capítulos o novelas completas (puedes pegar el texto o
 - Elige **Rápido y gratis** o **Completo**. Antes de lanzar un análisis completo verás cuántas palabras se van a enviar y un cálculo orientativo del coste en Claude.
 - En libros largos verás una barra de progreso («bloque 6 de 17») y un índice lateral de capítulos con su porcentaje de IA.
 - Los pasajes sospechosos aparecen subrayados según su intensidad. Al pulsar uno verás a la derecha las cifras frente a tu base, los rasgos encontrados, la explicación de Claude y una pista de por dónde reescribirlo.
-- Puedes **editar el texto directamente** en la página o pulsar **«Proponer alternativas»**: el programa sugiere hasta tres reescrituras que pasan filtros de cifras, de sentido y de español natural, y te enseña el antes y el después. Tú decides si aplicas una, la retocas o las descartas todas. El botón **Deshacer** revierte cualquier cambio aplicado.
+- Puedes **editar el texto directamente** en la página o pulsar **«Pedir propuestas de reescritura»**: el programa sugiere hasta tres versiones que pasan filtros de cifras, de sentido y de español natural, y te enseña el antes y el después. Tú decides si aplicas una, la retocas o las descartas todas. El botón **Deshacer** revierte cualquier cambio aplicado.
 
 ### Juez
 
-Pensado para evaluar textos ajenos:
+Pensado para evaluar textos ajenos **de uso literario y editorial** (manuscritos, concursos, encargos). No es una prueba concluyente ni sirve para decidir sanciones académicas, ni para exámenes, selección de personal o decisiones sobre trabajadores.
+
 
 - Muestra el veredicto global, la fuente del veredicto, la segunda opinión de Pangram (si está configurada), cualquier discrepancia entre ambos y la lista numerada de pruebas con citas literales y cifras.
 - Los pasajes que solo señala Claude sin respaldo del detector ni de Pangram aparecen separados en **«Indicios no confirmados por Pangram»**.
-- El botón **Exportar PDF** genera un informe completo con fecha, palabras, tabla por capítulos, pruebas, tamaño de la base usada y nota de límites.
+- El botón **Exportar PDF** genera un informe completo con fecha, palabras, la fiabilidad medida del detector propio (o el aviso de que aún no está medida), tabla por capítulos, pruebas, tamaño de la base usada, nota de límites y aviso de uso responsable.
 
 ### Alimentar
 
@@ -93,6 +94,7 @@ Pensado para evaluar textos ajenos:
 ### Configuración y botón «Salir»
 
 - En **Configuración** puedes añadir, cambiar o quitar tus claves de Anthropic y Pangram sin reiniciar el programa.
+- En **Configuración → Condiciones y privacidad** están las condiciones de uso, el aviso de privacidad (qué se envía a Anthropic y a Pangram y qué se guarda en tu ordenador) y las licencias de los componentes de otros autores (también en `THIRD-PARTY-NOTICES.txt`, en la carpeta de instalación).
 - Cuando termines de trabajar, pulsa el botón **Salir** (arriba a la derecha) para apagar Detectame limpiamente y luego cierra la pestaña del navegador.
 
 ---
@@ -100,8 +102,9 @@ Pensado para evaluar textos ajenos:
 ## Límites honrados
 
 - **Ningún detector de IA es infalible.** Un porcentaje alto o una lista de rasgos son indicios medibles, nunca una prueba concluyente de autoría ni de copia.
+- **Las propuestas de reescritura son ayuda de estilo para tus propios textos.** No sirven para hacer pasar por tuyo un texto que no lo es, ni para engañar a profesores, editoriales o concursos: si te piden declarar el uso de IA, decláralo.
 - **La base importa.** Con menos de 200.000 palabras en español original, los percentiles no son fiables. Si entrenas el detector propio, fíjate siempre en su tasa de falsos positivos (cuántos párrafos humanos suyos marca por error).
-- **Qué sale de tu ordenador.** En el análisis rápido no sale nada a internet. En el análisis completo y en «Proponer alternativas», el texto analizado se envía únicamente a Anthropic (y a Pangram si pusiste su clave). Detectame no tiene servidor propio ni guarda historial de tus análisis.
+- **Qué sale de tu ordenador.** En el análisis rápido no sale nada a internet. En el análisis completo, el texto analizado se envía únicamente a Anthropic (y a Pangram si pusiste su clave). En las propuestas de reescritura se envían a Anthropic el fragmento, los párrafos de alrededor y unos pasajes cortos de «Tus libros». Detectame no tiene servidor propio ni guarda historial de tus análisis.
 
 ---
 

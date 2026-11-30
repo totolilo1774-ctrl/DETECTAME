@@ -16,6 +16,13 @@ from html.parser import HTMLParser
 from pathlib import PurePath
 from urllib.parse import unquote
 
+# Topes para EPUB y DOCX (son archivos zip): un archivo trucado de pocos KB puede descomprimirse en
+# muchos GB y tumbar el programa. El tamaño que declara el propio zip no es de fiar: se lee contando.
+MAX_TOTAL_ZIP = 200 * 1024 * 1024  # bytes descomprimidos entre todos los archivos de dentro
+MAX_MIEMBRO_ZIP = 50 * 1024 * 1024  # bytes descomprimidos de uno solo
+MAX_MIEMBROS_ZIP = 10_000
+_TROZO_ZIP = 1024 * 1024
+
 ABREVIATURAS = {"sr", "sra", "srta", "dr", "dra", "d", "dña", "etc", "pág", "págs", "núm", "av", "ud", "uds"}
 
 
@@ -27,7 +34,67 @@ class Tramo:
 
 
 def contar_palabras(texto: str) -> int:
+    """Palabras con letras de cualquier idioma: «canción» y «también» cuentan como una."""
     return len(re.findall(r"\w+", texto))
+
+
+class ArchivoDemasiadoGrande(ValueError):
+    """EPUB o DOCX que ocupa demasiado al descomprimirlo (o que lo intenta)."""
+
+
+def _demasiado_al_descomprimir(tipo: str) -> ArchivoDemasiadoGrande:
+    from detectame.formato import num
+
+    return ArchivoDemasiadoGrande(
+        f"Este {tipo} ocupa demasiado al descomprimirlo (el máximo son {num(MAX_TOTAL_ZIP / (1024 * 1024))} MB "
+        f"en total y {num(MAX_MIEMBRO_ZIP / (1024 * 1024))} MB por cada archivo de dentro): puede estar dañado "
+        "o preparado para bloquear el programa. No lo he abierto."
+    )
+
+
+class ZipConTope:
+    """Lee los archivos de un zip sin pasar de los topes, contando los bytes de verdad."""
+
+    def __init__(self, z: zipfile.ZipFile, tipo: str) -> None:
+        from detectame.formato import num
+
+        self.z, self.tipo, self.leidos = z, tipo, 0
+        infos = z.infolist()
+        if len(infos) > MAX_MIEMBROS_ZIP:
+            raise ArchivoDemasiadoGrande(
+                f"Este {tipo} tiene demasiados archivos dentro (más de {num(MAX_MIEMBROS_ZIP)}): puede estar "
+                "dañado o preparado para bloquear el programa. No lo he abierto."
+            )
+        # Primer filtro, con lo que dice el zip; luego, al leer, se cuenta de verdad.
+        if any(i.file_size > MAX_MIEMBRO_ZIP for i in infos) or sum(i.file_size for i in infos) > MAX_TOTAL_ZIP:
+            raise _demasiado_al_descomprimir(tipo)
+
+    def _leer(self, miembro: str | zipfile.ZipInfo, guardar: bool) -> bytes:
+        partes, total = [], 0
+        with self.z.open(miembro) as f:
+            while trozo := f.read(_TROZO_ZIP):
+                total += len(trozo)
+                if total > MAX_MIEMBRO_ZIP or self.leidos + total > MAX_TOTAL_ZIP:
+                    raise _demasiado_al_descomprimir(self.tipo)
+                if guardar:
+                    partes.append(trozo)
+        self.leidos += total
+        return b"".join(partes)
+
+    def read(self, nombre: str) -> bytes:
+        return self._leer(nombre, guardar=True)
+
+
+def comprobar_zip(datos: bytes, tipo: str) -> None:
+    """Rechaza un zip (DOCX, EPUB) que pasaría de los topes al descomprimirlo, sin guardarlo en memoria:
+    lee cada archivo de dentro contando bytes y tira lo leído. Un zip roto lo deja pasar: fallará al abrirlo."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            lector = ZipConTope(z, tipo)
+            for info in z.infolist():
+                lector._leer(info, guardar=False)
+    except (zipfile.BadZipFile, OSError, EOFError, NotImplementedError, RuntimeError):
+        return
 
 
 # --- Lectura de archivos ---------------------------------------------------
@@ -55,6 +122,8 @@ def _leer_texto_plano(datos: bytes) -> str:
 
 def _leer_docx(datos: bytes) -> str:
     from docx import Document
+
+    comprobar_zip(datos, "DOCX")
 
     documento = Document(io.BytesIO(datos))
     return "\n\n".join(p.text.strip() for p in documento.paragraphs if p.text.strip())
@@ -153,8 +222,9 @@ def _es_item_html(item: ET.Element) -> bool:
 
 def _leer_epub(datos: bytes) -> str:
     try:
-        with zipfile.ZipFile(io.BytesIO(datos)) as z:
-            nombres = {_normalizar_ruta_zip(n): n for n in z.namelist()}
+        with zipfile.ZipFile(io.BytesIO(datos)) as zz:
+            z = ZipConTope(zz, "EPUB")
+            nombres = {_normalizar_ruta_zip(n): n for n in zz.namelist()}
             minusculas = {k.lower(): v for k, v in nombres.items()}
             cont_nombre = _buscar_en_zip(nombres, minusculas, "META-INF/container.xml")
             ruta_opf_raw: str | None = None
@@ -166,7 +236,7 @@ def _leer_epub(datos: bytes) -> str:
                 )
             opf_nombre = _buscar_en_zip(nombres, minusculas, ruta_opf_raw) if ruta_opf_raw else None
             if opf_nombre is None:
-                opf_nombre = next((n for n in z.namelist() if n.lower().endswith(".opf")), None)
+                opf_nombre = next((n for n in zz.namelist() if n.lower().endswith(".opf")), None)
             if opf_nombre is None:
                 raise KeyError("OPF no encontrado")
 
@@ -201,7 +271,9 @@ def _leer_epub(datos: bytes) -> str:
                 leidos += 1
             if leidos == 0 and faltantes > 0:
                 raise KeyError("Ningún capítulo legible")
-    except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, ValueError, OSError) as error:
+    except ArchivoDemasiadoGrande:
+        raise
+    except (zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, ValueError, OSError, EOFError) as error:
         raise ValueError("No he podido leer el EPUB: el archivo está dañado o no es un EPUB válido.") from error
     return "\n\n".join(parrafos)
 

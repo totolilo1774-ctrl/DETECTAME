@@ -1,104 +1,80 @@
-  ****************************************************************************
-  **                                                                        **
-  **          Diccionario para corrección ortográfica en español de         **
-  **                      LibreOffice/Apache OpenOffice                     **
-  **                                                                        **
-  ****************************************************************************
+LICENCIA DE LA LISTA DE PALABRAS es_ES.dic.txt
+==============================================
 
-Para: __LOCALES__
+Qué es este archivo
+-------------------
 
-  ****************************************************************************
+es_ES.dic.txt es la lista de palabras en español que usan las propuestas de
+reescritura de Detectame para rechazar palabras inventadas o trucadas.
 
-                                  Versión __VERSION__
+Es una obra derivada del diccionario ortográfico español «es_ES» para
+LibreOffice y Apache OpenOffice del proyecto RLA-ES (Recursos Lingüísticos
+Abiertos del Español), desarrollado inicialmente por Santiago Bosio, que
+coordina el desarrollo de todos los diccionarios localizados, con aportes de
+la comunidad hispanohablante.
 
-SUMARIO
+- Proyecto de origen: https://github.com/sbosio/rla-es
+- Archivos de origen: es_ES.aff y es_ES.dic (diccionario Hunspell)
+- Versión de origen: [RELLENAR: versión exacta del diccionario es_ES del que se sacó la lista]
 
-1. AUTOR
-2. LICENCIA
-3. COLABORACIÓN
-4. AGRADECIMIENTOS
+Modificación
+------------
 
+Detectame no distribuye los archivos originales. A partir de es_ES.aff y
+es_ES.dic se expandieron los afijos para obtener todas las formas completas
+(660.186 formas, una por línea, en UTF-8) y se guardaron en es_ES.dic.txt.
+La modificación se hizo el 29 de noviembre de 2026 para Detectame.
 
-1. AUTOR
+Licencia elegida
+----------------
 
-   Este diccionario ha sido desarrollado inicialmente por Santiago Bosio;
-quien actualmente coordina el desarrollo de todos los diccionarios localizados.
+El diccionario original se distribuye con un triple esquema de licencias
+disjuntas, a elegir: GNU GPL versión 3 o posterior, GNU LGPL versión 3 o
+posterior, o Mozilla Public License (MPL) versión 1.1 o posterior.
 
-   El diccionario es un desarrollo completamente nuevo, y NO ESTÁ BASADO en el
-trabajo de Jesús Carretero y Santiago Rodríguez, ni en la versión adaptada al
-formato de MySpell por Richard Holt.
+Detectame usa y distribuye esta lista bajo la Mozilla Public License,
+versión 1.1 (MPL 1.1). El texto completo de la MPL 1.1 está en el archivo
+THIRD-PARTY-NOTICES.txt de la carpeta de instalación (y en
+licencias/MPL-1.1.txt del código fuente de Detectame) y en
+https://www.mozilla.org/en-US/MPL/1.1/
 
-2. LICENCIA
+La MPL 1.1 exige que la versión modificada esté disponible en forma de código
+fuente: es_ES.dic.txt es un archivo de texto plano y es, en sí mismo, su
+código fuente. Los archivos originales están en el proyecto de origen.
 
-   Este diccionario para corrección ortográfica, integrado por el fichero
-de afijos y la lista de palabras (__LOCALE__[.aff|.dic]) se distribuye
-bajo un triple esquema de licencias disjuntas: GNU GPL versión 3 o posterior,
-GNU LGPL versión 3 o posterior, ó MPL versión 1.1 o posterior. Puede
-seleccionar libremente bajo cuál de estas licencias utilizará este diccionario.
-En el fichero LICENSE.md encontrá más detalles.
+Aviso de origen (Anexo A de la MPL 1.1)
+---------------------------------------
 
-3. COLABORACIÓN
+The contents of this file are subject to the Mozilla Public License Version
+1.1 (the "License"); you may not use this file except in compliance with the
+License. You may obtain a copy of the License at
+https://www.mozilla.org/MPL/
 
-   Este diccionario es resultado del trabajo colaborativo de muchas personas.
-La buena noticia es que ¡usted también puede participar!
+Software distributed under the License is distributed on an "AS IS" basis,
+WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+the specific language governing rights and limitations under the License.
 
-   ¿Tiene dudas o sugerencias? ¿Desearía ver palabras agregadas, o que se
-realizaran correcciones? Consulte las indicaciones técnicas publicadas en
-CONTRIBUTING.md. Estaremos encantados de atenderle.
+The Original Code is the Spanish spelling dictionary es_ES for
+LibreOffice/Apache OpenOffice (RLA-ES project).
 
-4. AGRADECIMIENTOS
+The Initial Developer of the Original Code is Santiago Bosio.
 
-   Hay varias personas que han colaborado con aportes o sugerencias a la
-creación de este diccionario. Se agradece especialmente a:
+Contributor(s): the RLA-ES community (see the acknowledgements below).
+Modified for Detectame on 29 November 2026: affixes expanded into full word
+forms (es_ES.dic.txt).
 
-   - Richard Holt.
-   - Marcelo Garrone.
-   - Kevin Hendricks.
-   - Juan Rey Saura.
-   - Carlos Dávila.
-   - Román Gelbort.
-   - J. Eduardo Moreno.
-   - Gonzalo Higuera Díaz.
-   - Ricardo Palomares Martínez.
-   - Sergio Medina.
-   - Ismael Olea.
-   - Alejandro Moreno.
-   - Alexandro Colorado.
-   - Andrés Sánchez.
-   - Juan Rafael Fernández García.
-   - eksperimental.
-   - Ezequiel (ezeperez26).
-   - KNTRO.
-   - Ricardo Berlasso.
-   - Edward Villegas-Pulgarin (cosmocalibur)
-   - y a todos los integrantes de la comunidad en español que proponen mejoras
-     a este diccionario.
+Alternatively, the contents of this file may be used under the terms of the
+GNU General Public License Version 3 or later (the "GPL"), or the GNU Lesser
+General Public License Version 3 or later (the "LGPL"), in which case the
+provisions of the GPL or the LGPL are applicable instead of those above.
 
+Agradecimientos del proyecto de origen
+--------------------------------------
 
----
-
-# Licencia
-
-El proyecto y los diccionarios se distribuyen bajo un triple esquema de
-licencias disjuntas: [GNU GPL versión 3 o posterior](https://www.gnu.org/licenses/gpl-3.0.en.html), [GNU LGPL versión 3 o
-posterior](https://www.gnu.org/licenses/lgpl-3.0.en.html) o [MPL versión 1.1 o posterior](https://www.mozilla.org/en-US/MPL/1.1/).
-Puede seleccionar libremente bajo cuál de estas licencias realizará el uso.
-
-El detalle de cada licencia está accesible en:
-
-- https://www.gnu.org/licenses/gpl-3.0.en.html
-- https://www.gnu.org/licenses/lgpl-3.0.en.html
-- https://www.mozilla.org/en-US/MPL/1.1/
-
-y en los ficheros:
-- LICENSE/GPLv3.txt  
-- LICENSE/LGPLv3.txt
-- LICENSE/MPL-1.1.txt
-
-
-El diccionario de sinónimos se distribuye según lo auspiciado por la [GNU LGPL v2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.en.html).
-
-El detalle está accesible:
-
-- en la dirección web  https://www.gnu.org/licenses/old-licenses/lgpl-2.1.en.html
-- y en el fichero LICENSE/LGPLv2.1.txt
+El proyecto RLA-ES agradece especialmente sus aportes a Richard Holt, Marcelo
+Garrone, Kevin Hendricks, Juan Rey Saura, Carlos Dávila, Román Gelbort,
+J. Eduardo Moreno, Gonzalo Higuera Díaz, Ricardo Palomares Martínez, Sergio
+Medina, Ismael Olea, Alejandro Moreno, Alexandro Colorado, Andrés Sánchez,
+Juan Rafael Fernández García, eksperimental, Ezequiel (ezeperez26), KNTRO,
+Ricardo Berlasso, Edward Villegas-Pulgarin (cosmocalibur) y a todos los
+integrantes de la comunidad en español que proponen mejoras.
