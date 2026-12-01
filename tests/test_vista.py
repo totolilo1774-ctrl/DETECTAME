@@ -215,3 +215,33 @@ def test_recomponer_sin_grupos_y_con_otra_fuente():
     assert all(c == {"porcentaje_ia": None, "porcentaje_texto": SIN_CIFRA, "intensidad": 0} for c in r["capitulos"])
     assert r["resumen_libro"]["veredicto_texto"] == "82 % de IA · probablemente IA · Pangram"
     assert r["resumen_libro"]["capitulos_sospechosos"] == []
+
+
+# --- Informe para la página: sin el texto repetido -----------------------------------------
+
+
+def test_informe_no_repite_el_texto_del_libro():
+    from detectame.metricas import MetricasParrafo
+
+    e = evidencia(0, 54)
+    p = Prediccion(tramo(0, 54), 0.87, [], "87 % IA.")
+    inf = informe([hallazgo(0, 24, evidencias=[e])], predicciones=[p], evidencias=[e])
+    inf.metricas = [MetricasParrafo(tramo(0, 54), 9, {"variacion_frases": 0.1})]
+    d = vista_informe(inf, RASGOS)
+    assert "metricas" not in d and d["texto"] == TEXTO
+    for lista in (d["predicciones"], d["capitulos"], d["evidencias"], d["hallazgos"][0]["evidencias"]):
+        for x in lista:
+            assert set(x["tramo"]) == {"inicio", "fin"}
+    # La cita de Claude sí se queda: es corta y sirve para conservar el hallazgo si se reanaliza el tramo.
+    assert d["hallazgos"][0]["tramo"] == {"inicio": 0, "fin": 24, "texto": TEXTO[0:24]}
+    assert d["grupos"][0]["texto"] == "87 % IA." and d["marcas"]
+
+
+def test_bloque_reanalizado_tampoco_repite_el_texto():
+    from detectame.vista import vista_bloque
+
+    e = evidencia(0, 54)
+    p = Prediccion(tramo(0, 54), 0.87, [], "87 % IA.")
+    d = vista_bloque(TEXTO, [hallazgo(0, 24, evidencias=[e])], [e], [p], [], RASGOS)
+    assert set(d["evidencias"][0]["tramo"]) == set(d["predicciones"][0]["tramo"]) == {"inicio", "fin"}
+    assert d["hallazgos"][0]["tramo"]["texto"] == TEXTO[0:24]

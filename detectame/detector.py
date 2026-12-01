@@ -3,26 +3,30 @@
 Filas = grupos de párrafos; rasgos = las métricas y la frecuencia por 1.000 palabras de cada
 rasgo de `rasgos.yaml`; etiqueta 0 para las capas humanas y 1 para la IA de control. Se valida
 por libros (GroupKFold) y cada predicción se explica con los rasgos que más empujan hacia la IA.
+
+scikit-learn solo hace falta para entrenar. Al entrenar se guarda, además de `modelo.joblib`, un
+`modelo.json` con lo que la predicción necesita (medias y escalas del estandarizador, coeficientes,
+término independiente y orden de las columnas): la predicción usa solo numpy y el arranque no
+importa scikit-learn ni scipy. Un modelo antiguo sin esos datos se migra una vez (aquí sí se carga
+scikit-learn) y se reescribe su JSON.
 """
 
 import bisect
 import json
+import logging
+import math
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-import joblib
 import numpy as np
-import sklearn
-from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import GroupKFold
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
 
 from detectame.formato import entre_comillas, num, pct
 from detectame.metricas import METRICAS, Coincidencia, MetricasParrafo, Rasgo
-from detectame.referencia import CAPA_CONTROL, CAPAS_HUMANAS, BaseReferencia
+from detectame.referencia import CAPA_CONTROL, CAPAS_HUMANAS, VERSION_MEDIDA, BaseReferencia
 from detectame.textos import Tramo
+
+log = logging.getLogger(__name__)
 
 PALABRAS_HUMANAS_MIN = 200_000
 PALABRAS_CONTROL_MIN = 30_000
@@ -40,6 +44,14 @@ NOMBRES_METRICAS = {
     "longitud_media_frase": ("las frases largas", "las frases cortas"),
 }
 SIN_MEDIR = "sin medir"
+FORMATO_INFERENCIA = 1  # sube si cambia lo que guarda `_datos_inferencia`
+AVISO_REENTRENAR = "Hay que volver a entrenar el detector: {motivo} Pulsa «Entrenar» en esta pestaña."
+MOTIVO_ILEGIBLE = "el modelo guardado no se puede leer con esta versión del programa."
+MOTIVO_DANADO = "el archivo del modelo está dañado o incompleto."
+MOTIVO_MEDIDA = "se entrenó con otra forma de medir los textos y sus cifras ya no son comparables."
+MOTIVO_SIN_SKLEARN = (
+    "el modelo guardado es de una versión anterior y esta instalación no trae lo necesario para convertirlo."
+)
 
 
 @dataclass
@@ -134,16 +146,50 @@ def _pesos_muestra(capas: list[str]) -> np.ndarray:
     return w * (len(w) / w.sum())
 
 
-def _nuevo_modelo() -> Pipeline:
+def _nuevo_modelo():
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import StandardScaler
+
     return Pipeline(
         [("scaler", StandardScaler()), ("clf", LogisticRegression(max_iter=1000, random_state=SEMILLA))]
     )
 
 
-def _ajustar(X: np.ndarray, y: np.ndarray, capas: list[str]) -> Pipeline:
+def _ajustar(X: np.ndarray, y: np.ndarray, capas: list[str]):
     pipe = _nuevo_modelo()
     pipe.fit(X, y, clf__sample_weight=_pesos_muestra(capas))
     return pipe
+
+
+def _datos_inferencia(pipe, features: list[str], version_sklearn: str) -> dict:
+    """Lo que la predicción necesita, en tipos de JSON: z = (x - media) / escala; p = σ(z·coef + b)."""
+    scaler, clf = pipe.named_steps["scaler"], pipe.named_steps["clf"]
+    return {
+        "formato": FORMATO_INFERENCIA,
+        "features": list(features),
+        "media": [float(x) for x in scaler.mean_],
+        "escala": [float(x) for x in scaler.scale_],
+        "coef": [float(x) for x in clf.coef_[0]],
+        "intercepto": float(clf.intercept_[0]),
+        "version_sklearn": version_sklearn,
+        "version_medida": VERSION_MEDIDA,  # con qué definición de las métricas se midieron las filas
+        "metricas": list(METRICAS),
+    }
+
+
+def _escribir_json(ruta_json: Path, medicion: dict, features: list[str], version: str, inferencia: dict) -> None:
+    informe = {
+        "medicion": medicion,
+        "fecha": medicion["fecha"],
+        "palabras_base": medicion["palabras_base"],
+        "features": list(features),
+        "version_sklearn": version,
+        "inferencia": inferencia,
+    }
+    temporal = ruta_json.with_suffix(".json.tmp")
+    temporal.write_text(json.dumps(informe, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporal.replace(ruta_json)  # nunca queda un JSON a medias
 
 
 def _tasa(mascara: np.ndarray, condicion: np.ndarray) -> float | None:
@@ -166,6 +212,10 @@ def _medir(y: np.ndarray, capas: np.ndarray, pred: np.ndarray, valido: np.ndarra
 
 
 def entrenar(base: BaseReferencia, ruta_modelo: Path) -> Medicion:
+    import joblib
+    import sklearn
+    from sklearn.model_selection import GroupKFold
+
     ok, motivo = puede_entrenar(base)
     if not ok:
         raise ValueError(motivo)
@@ -198,14 +248,10 @@ def entrenar(base: BaseReferencia, ruta_modelo: Path) -> Medicion:
         {"pipe": final, "features": features, "medicion": asdict(medicion), "version_sklearn": version},
         ruta_modelo,
     )
-    informe = {
-        "medicion": asdict(medicion),
-        "fecha": medicion.fecha,
-        "palabras_base": medicion.palabras_base,
-        "features": features,
-        "version_sklearn": version,
-    }
-    ruta_modelo.with_suffix(".json").write_text(json.dumps(informe, ensure_ascii=False, indent=2), encoding="utf-8")
+    _escribir_json(
+        ruta_modelo.with_suffix(".json"), asdict(medicion), features, version,
+        _datos_inferencia(final, features, version),
+    )
     return medicion
 
 
@@ -236,21 +282,131 @@ def _redactar(probabilidad: float, contribuciones: list[Contribucion]) -> str:
 # --- Detector -----------------------------------------------------------------------------
 
 
+class ModeloIlegible(Exception):
+    """El modelo guardado no se puede usar; el mensaje dice por qué, en español."""
+
+
+def _vector_finito(valores: object, n: int) -> np.ndarray:
+    if not isinstance(valores, list) or len(valores) != n:
+        raise ModeloIlegible(MOTIVO_DANADO)
+    try:
+        arr = np.array([float(v) for v in valores], dtype=float)
+    except (TypeError, ValueError):
+        raise ModeloIlegible(MOTIVO_DANADO) from None
+    if not np.all(np.isfinite(arr)):
+        raise ModeloIlegible(MOTIVO_DANADO)
+    return arr
+
+
+def _desde_json(datos: dict) -> "Detector":
+    inf = datos.get("inferencia")
+    if not isinstance(inf, dict) or inf.get("formato") != FORMATO_INFERENCIA:
+        raise ModeloIlegible(MOTIVO_ILEGIBLE)
+    features = inf.get("features")
+    if not isinstance(features, list) or not features or not all(isinstance(f, str) for f in features):
+        raise ModeloIlegible(MOTIVO_DANADO)
+    if inf.get("version_medida") != VERSION_MEDIDA or inf.get("metricas") != list(METRICAS):
+        raise ModeloIlegible(MOTIVO_MEDIDA)
+    if any(not f.startswith("rasgo:") and f not in METRICAS for f in features):
+        raise ModeloIlegible(MOTIVO_MEDIDA)  # una columna que el análisis ya no calcula
+    n = len(features)
+    media, escala, coef = (_vector_finito(inf.get(k), n) for k in ("media", "escala", "coef"))
+    intercepto = inf.get("intercepto")
+    if not isinstance(intercepto, (int, float)) or not math.isfinite(intercepto) or np.any(escala == 0):
+        raise ModeloIlegible(MOTIVO_DANADO)
+    try:
+        medicion = Medicion(**datos["medicion"])
+    except (KeyError, TypeError):
+        raise ModeloIlegible(MOTIVO_DANADO) from None
+    return Detector(features, media, escala, coef, float(intercepto), medicion)
+
+
+def _migrar(ruta_modelo: Path, ruta_json: Path) -> "Detector":
+    """Modelo de antes del JSON de inferencia: se lee con scikit-learn una vez y se escribe el JSON."""
+    try:
+        import joblib
+        import sklearn
+    except ImportError:
+        raise ModeloIlegible(MOTIVO_SIN_SKLEARN) from None
+    try:
+        datos = joblib.load(ruta_modelo)
+        features = list(datos["features"])
+        medicion = dict(datos["medicion"])
+        inferencia = _datos_inferencia(datos["pipe"], features, str(datos.get("version_sklearn") or ""))
+    except Exception:
+        log.warning("No se ha podido leer el modelo antiguo %s", ruta_modelo, exc_info=True)
+        raise ModeloIlegible(MOTIVO_ILEGIBLE) from None
+    if datos.get("version_sklearn") != sklearn.__version__:
+        log.info("Modelo entrenado con scikit-learn %s, se convierte con %s", datos.get("version_sklearn"), sklearn.__version__)
+    detector = _desde_json({"medicion": medicion, "inferencia": inferencia})
+    try:
+        _escribir_json(ruta_json, medicion, features, inferencia["version_sklearn"], inferencia)
+    except OSError:
+        log.warning("No se ha podido guardar %s; se volverá a convertir en el próximo arranque", ruta_json, exc_info=True)
+    return detector
+
+
+def _sigmoide(z: np.ndarray) -> np.ndarray:
+    """1 / (1 + e^-z) sin desbordar en las colas (la misma cuenta que `scipy.special.expit`)."""
+    salida = np.empty_like(z)
+    pos = z >= 0
+    salida[pos] = 1.0 / (1.0 + np.exp(-z[pos]))
+    e = np.exp(z[~pos])
+    salida[~pos] = e / (1.0 + e)
+    return salida
+
+
 class Detector:
-    def __init__(self, pipe: Pipeline, features: list[str], medicion: Medicion):
-        self._pipe = pipe
-        self._features = features
+    def __init__(
+        self, features: list[str], media: np.ndarray, escala: np.ndarray, coef: np.ndarray, intercepto: float,
+        medicion: Medicion,
+    ):
+        self._features = list(features)
+        self._media = np.asarray(media, dtype=float)
+        self._escala = np.asarray(escala, dtype=float)
+        self._coef = np.asarray(coef, dtype=float)
+        self._intercepto = float(intercepto)
         self.medicion = medicion
 
     @classmethod
-    def cargar(cls, ruta_modelo: Path) -> "Detector | None":
+    def abrir(cls, ruta_modelo: Path) -> "tuple[Detector | None, str | None]":
+        """(detector, None) si hay modelo utilizable; (None, None) si no hay ninguno entrenado;
+        (None, aviso) si lo hay pero no se puede usar: el aviso dice en español que hay que reentrenar y por qué."""
+        ruta_modelo = Path(ruta_modelo)
+        ruta_json = ruta_modelo.with_suffix(".json")
         try:
-            datos = joblib.load(Path(ruta_modelo))
-            if datos["version_sklearn"] != sklearn.__version__:
-                return None  # modelo de otra versión: hay que reentrenar
-            return cls(datos["pipe"], list(datos["features"]), Medicion(**datos["medicion"]))
-        except Exception:
-            return None
+            if ruta_json.exists():
+                try:
+                    datos = json.loads(ruta_json.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    datos = None
+                try:
+                    if not isinstance(datos, dict):
+                        raise ModeloIlegible(MOTIVO_DANADO)
+                    if "inferencia" not in datos:
+                        raise ModeloIlegible(MOTIVO_ILEGIBLE)  # JSON de antes: solo la medición
+                    return _desde_json(datos), None
+                except ModeloIlegible as e:
+                    # Con otra medida, convertir el joblib no arregla nada: sus filas también eran de la otra.
+                    if not ruta_modelo.exists() or str(e) == MOTIVO_MEDIDA:
+                        raise
+            if not ruta_modelo.exists():
+                return None, None
+            return _migrar(ruta_modelo, ruta_json), None
+        except ModeloIlegible as e:
+            log.warning("El detector guardado no se puede usar: %s", e)
+            return None, AVISO_REENTRENAR.format(motivo=str(e))
+
+    @classmethod
+    def cargar(cls, ruta_modelo: Path) -> "Detector | None":
+        return cls.abrir(ruta_modelo)[0]
+
+    def probabilidades(self, X: np.ndarray) -> np.ndarray:
+        """Probabilidad de IA de cada fila (igual que `predict_proba(X)[:, 1]` del Pipeline de scikit-learn)."""
+        return _sigmoide(self._estandarizar(X) @ self._coef + self._intercepto)
+
+    def _estandarizar(self, X: np.ndarray) -> np.ndarray:
+        return (np.asarray(X, dtype=float) - self._media) / self._escala
 
     def necesita_reentreno(self, base: BaseReferencia) -> bool:
         return _palabras_base(base) > CRECIMIENTO_REENTRENO * self.medicion.palabras_base
@@ -288,10 +444,9 @@ class Detector:
         if not metricas:
             return []
         X = self._vector(metricas, coincidencias)
-        scaler, clf = self._pipe.named_steps["scaler"], self._pipe.named_steps["clf"]
-        probabilidades = self._pipe.predict_proba(X)[:, 1]
-        z = scaler.transform(X)
-        coef = clf.coef_[0]
+        z = self._estandarizar(X)
+        coef = self._coef
+        probabilidades = _sigmoide(z @ coef + self._intercepto)
         empujes = z * coef  # coeficiente × valor estandarizado
         # Un rasgo solo se cita si está presente: coeficiente > 0 y frecuencia por encima de la media.
         # (Con coeficiente < 0 un empuje positivo vendría de su ausencia, que no es una prueba.)

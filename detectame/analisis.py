@@ -7,15 +7,14 @@ comparación con la base y detector propio. En el nivel «completo», además y 
 calculan sobre el bloque y se desplazan al final al texto completo.
 """
 
+import logging
 import threading
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
-from typing import Literal
-
-import anthropic
+from typing import TYPE_CHECKING, Literal
 
 from detectame.claude_lector import HallazgoVerificado, LecturaFallida, LecturaVerificada, leer_con_claude, verificar
 from detectame.comparador import Evidencia, comparar
@@ -27,7 +26,22 @@ from detectame.referencia import BaseReferencia
 from detectame.textos import Tramo, contar_palabras, detectar_capitulos, encontrar_encabezados, trocear
 from detectame.veredicto import Veredicto, componer_veredicto
 
+if TYPE_CHECKING:  # el SDK de Anthropic tarda segundos en importarse: solo se carga al usar Claude
+    import anthropic
+
+log = logging.getLogger(__name__)
+
 PALABRAS_MINIMAS = 80
+PALABRAS_INICIO_BLOQUE = 6
+MOTIVO_INTERNO = "error interno del programa (los detalles quedan en el archivo detectame.log)"
+AVISO_BLOQUE_CLAUDE = (
+    "El bloque {n} de {total}, que empieza por «{inicio}…», no lo ha podido leer Claude: {motivo}. "
+    "De ese bloque se ven las cifras, sin las explicaciones de Claude."
+)
+AVISO_BLOQUE_PANGRAM = (
+    "El bloque {n} de {total}, que empieza por «{inicio}…», no lo ha podido leer Pangram: {motivo}. "
+    "La cifra de Pangram sale de los demás bloques."
+)
 HILOS = 4
 TOKENS_POR_PALABRA = 1.6
 TOKENS_SALIDA_POR_BLOQUE = 1500
@@ -78,6 +92,17 @@ class ResumenCapitulo:
 
 
 @dataclass
+class BloqueFallido:
+    """Un bloque que Claude o Pangram no pudo leer: el resto del análisis sigue adelante sin él."""
+
+    bloque: int  # desde 1
+    inicio: int  # posiciones en el texto completo
+    fin: int
+    servicio: Literal["Claude", "Pangram"]
+    motivo: str
+
+
+@dataclass
 class Informe:
     modo: str
     texto: str
@@ -92,6 +117,7 @@ class Informe:
     predicciones: list[Prediccion] = field(default_factory=list)
     capitulos: list[ResumenCapitulo] = field(default_factory=list)
     nivel: Literal["rapido", "completo"] = "completo"
+    bloques_fallidos: list[BloqueFallido] = field(default_factory=list)
 
     def a_dict(self) -> dict:
         """Diccionario de tipos básicos, listo para `json.dumps`."""
@@ -101,7 +127,7 @@ class Informe:
 @dataclass
 class Dependencias:
     pangram: object | None  # PangramText
-    claude: anthropic.Anthropic | None
+    claude: "anthropic.Anthropic | None"
     ajustes: Ajustes
     base: BaseReferencia
     rasgos: list[Rasgo]
@@ -124,6 +150,8 @@ class _Bloque:
     pangram_error: str | None = None
     lectura: LecturaVerificada | None = None
     aviso_claude: str | None = None
+    aviso_pangram: str | None = None  # un fallo de Pangram solo en este bloque (no «sin saldo»)
+    fallidos: list[BloqueFallido] = field(default_factory=list)
 
 
 # --- Presupuesto ---------------------------------------------------------------------------
@@ -153,7 +181,9 @@ def _local(numero: int, tramo: Tramo, deps: Dependencias) -> _Bloque:
     return bloque
 
 
-def _motivo_api(error: anthropic.APIError) -> str:
+def _motivo_api(error: Exception) -> str:
+    import anthropic  # ya está cargado: el error viene de él
+
     if isinstance(error, anthropic.APIConnectionError):
         return "no hay conexión con Claude"
     if isinstance(error, anthropic.RateLimitError):
@@ -163,14 +193,50 @@ def _motivo_api(error: anthropic.APIError) -> str:
     return "error de la API de Claude"
 
 
-def _remoto(bloque: _Bloque, modo: str, deps: Dependencias, sin_pangram: threading.Event) -> _Bloque:
+def _de_modulo(error: Exception, *modulos: str) -> bool:
+    return any(type(error).__module__.split(".")[0] == m for m in modulos)
+
+
+def motivo_claude(error: Exception) -> str:
+    """Por qué falló Claude, en español y sin texto interno (en inglés, o con trozos del libro)."""
+    if isinstance(error, LecturaFallida):
+        return str(error)
+    if isinstance(error, ImportError):
+        return "no se ha podido cargar el componente de Claude: puede que la instalación esté incompleta"
+    if _de_modulo(error, "anthropic"):
+        return _motivo_api(error)
+    if isinstance(error, (TimeoutError, ConnectionError)) or _de_modulo(error, "httpx", "httpcore"):
+        return "no hay conexión con Claude"
+    return MOTIVO_INTERNO
+
+
+def _inicio(texto: str) -> str:
+    return " ".join(texto.split()[:PALABRAS_INICIO_BLOQUE]).rstrip(".,;:")
+
+
+def _remoto(
+    bloque: _Bloque, modo: str, deps: Dependencias, sin_pangram: threading.Event, total: int = 0
+) -> _Bloque:
+    """Pangram y Claude para un bloque. Nunca lanza: un fallo deja el bloque marcado y el resto sigue."""
     texto = bloque.tramo.texto
+    datos = {"n": bloque.numero, "total": total or bloque.numero, "inicio": _inicio(texto)}
+
+    def fallo(servicio: str, motivo: str) -> None:
+        bloque.fallidos.append(BloqueFallido(bloque.numero, bloque.tramo.inicio, bloque.tramo.fin, servicio, motivo))
+
     if deps.pangram is not None and not sin_pangram.is_set():
         try:
             bloque.pangram = analizar_con_pangram(texto, deps.pangram)
         except PangramNoDisponible as error:
+            # Sin saldo, sin red o clave errónea: se deja de llamar a Pangram; si analizó algún bloque,
+            # la nota «Pangram analizó N de M bloques» ya lo cuenta.
             sin_pangram.set()
             bloque.pangram_error = str(error)
+        except Exception:
+            log.exception("Respuesta de Pangram no prevista en el bloque %s", bloque.numero)
+            motivo = "su respuesta no tiene el formato esperado"
+            bloque.aviso_pangram = AVISO_BLOQUE_PANGRAM.format(**datos, motivo=motivo)
+            fallo("Pangram", motivo)
     ventanas = bloque.pangram.ventanas if bloque.pangram else []
     contexto = [{"fragmento": texto[v.inicio:v.fin], "puntuacion": v.puntuacion} for v in ventanas]
     try:
@@ -179,10 +245,15 @@ def _remoto(bloque: _Bloque, modo: str, deps: Dependencias, sin_pangram: threadi
             texto, lectura, {r.id for r in deps.rasgos}, bloque.evidencias, modo,
             ventanas=[Tramo(v.inicio, v.fin, texto[v.inicio:v.fin]) for v in ventanas],
         )
-    except LecturaFallida as error:
-        bloque.aviso_claude = f"El bloque {bloque.numero} no se pudo explicar: {error}."
-    except anthropic.APIError as error:
-        bloque.aviso_claude = f"El bloque {bloque.numero} no se pudo explicar: {_motivo_api(error)}."
+    except Exception as error:
+        motivo = motivo_claude(error)
+        if motivo == MOTIVO_INTERNO:
+            log.exception("Fallo no previsto al leer con Claude el bloque %s", bloque.numero)
+        else:
+            log.warning("Claude no ha podido leer el bloque %s: %s", bloque.numero, motivo)
+        bloque.lectura = None
+        bloque.aviso_claude = AVISO_BLOQUE_CLAUDE.format(**datos, motivo=motivo)
+        fallo("Claude", motivo)
     return bloque
 
 
@@ -297,7 +368,7 @@ def analizar(
     if nivel == "completo":
         sin_pangram = threading.Event()
         with ThreadPoolExecutor(max_workers=HILOS) as hilos:
-            futuros = [hilos.submit(_remoto, b, modo, deps, sin_pangram) for b in bloques]
+            futuros = [hilos.submit(_remoto, b, modo, deps, sin_pangram, total) for b in bloques]
             for hechos, _ in enumerate(as_completed(futuros), start=1):
                 avisar(hechos, total)
         bloques = [f.result() for f in futuros]  # orden del texto, acaben como acaben
@@ -310,6 +381,7 @@ def analizar(
     avisos = [a for b in bloques for a in b.avisos_base]
     if pangram is None:  # el error de Pangram solo se avisa si no analizó ningún bloque
         avisos += [b.pangram_error for b in bloques]
+    avisos += [b.aviso_pangram for b in bloques]
     avisos += [b.aviso_claude for b in bloques]
     if deps.detector is not None and deps.detector.necesita_reentreno(deps.base):
         avisos.append(AVISO_REENTRENO)
@@ -335,4 +407,5 @@ def analizar(
         predicciones=predicciones,
         capitulos=_capitulos(texto, predicciones, lectura.hallazgos),
         nivel=nivel,
+        bloques_fallidos=[f for b in bloques for f in b.fallidos],
     )

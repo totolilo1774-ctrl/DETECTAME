@@ -1,4 +1,4 @@
-/* Detectame — tema de colores y tamaño del texto elegidos por el usuario (Configuración → Apariencia).
+/* Detectame — tema de colores y tamaño del texto elegidos por el usuario (Ajustes → Apariencia).
  * Se carga en <head>, antes de pintar, para que no se vea un destello con los colores o la letra de antes.
  * La elección vive en localStorage, compartido por la ventana principal y la de resultados:
  * al cambiarla en una, el evento «storage» la aplica en la otra al instante.
@@ -31,6 +31,8 @@
 
   function aplicarTamano(tamano) {
     document.documentElement.style.fontSize = tamano === "100" ? "" : `${tamano}%`;
+    // Con la letra muy grande, la barra lateral se queda en los iconos (estilo.css, [data-tamano]).
+    document.documentElement.setAttribute("data-tamano", tamano);
     document.querySelectorAll('input[name="tamano"]').forEach((r) => { r.checked = r.value === tamano; });
   }
 

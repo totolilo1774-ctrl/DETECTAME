@@ -109,7 +109,7 @@ def test_pestana_rasgos_en_la_portada(cliente_web):
     portada = cliente_web.get("/").text
     pestanas = re.findall(r'data-vista="(\w+)"', portada)
     assert pestanas == ["corrector", "juez", "rasgos", "alimentar", "configuracion"]
-    assert ">Rasgos de IA</button>" in portada
+    assert '<span class="etiqueta-nav">Rasgos de IA</span>' in portada
     assert 'id="vista-rasgos"' in portada and 'id="rasgos-cuerpo"' in portada
     app = (Path(web.ESTATICOS) / "app.js").read_text(encoding="utf-8")
     assert 'api("/api/rasgos")' in app

@@ -3,9 +3,8 @@
 import copy
 import re
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import anthropic
 from pydantic import BaseModel, ValidationError
 
 from detectame.comparador import Evidencia
@@ -13,6 +12,9 @@ from detectame.formato import num
 from detectame.metricas import Rasgo
 from detectame.normalizacion import normalizar_con_indices
 from detectame.textos import Tramo
+
+if TYPE_CHECKING:  # solo para las anotaciones: el SDK se importa al crear el cliente (ver web.ClienteDiferido)
+    import anthropic
 
 BETAS = ["server-side-fallback-2026-07-01"]
 MAX_TOKENS = 16000
@@ -146,7 +148,7 @@ def leer_con_claude(
     contexto_pangram: list[dict],
     modo: Literal["corrector", "juez"],
     rasgos: list[Rasgo],
-    cliente: anthropic.Anthropic,
+    cliente: "anthropic.Anthropic",
     modelo: str,
 ) -> LecturaClaude:
     respuesta = cliente.beta.messages.create(

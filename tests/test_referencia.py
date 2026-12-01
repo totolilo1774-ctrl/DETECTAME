@@ -419,3 +419,78 @@ def test_fuentes_control_por_familia(base, tmp_path):
         base.alimentar(ruta, autor, f"F{i}", 2025, "ia_control")
     assert base.fuentes_control() == {"claude", "chatgpt", "gemini"}
     assert base.nombres_control() == ["ChatGPT", "Claude", "Gemini"]
+
+
+# --- Caché compartida entre análisis y consultas repetidas --------------------------------
+
+
+def _consultas(base):
+    """Cuenta las consultas SQL que hace esta conexión."""
+    vistas = []
+    base._con.set_trace_callback(vistas.append)
+    return vistas
+
+
+def _de_valores(sql):
+    return [s for s in sql if "ORDER BY 1" in s]
+
+
+def test_valores_ordenados_se_comparten_entre_conexiones(base_con_dos_capas):
+    from detectame.referencia import BaseReferencia
+
+    p = base_con_dos_capas.percentil("longitud_media_frase", 10.0)
+    otra = BaseReferencia(base_con_dos_capas.ruta)
+    vistas = _consultas(otra)
+    assert otra.percentil("longitud_media_frase", 10.0) == p
+    assert otra.mediana("longitud_media_frase") == base_con_dos_capas.mediana("longitud_media_frase")
+    assert _de_valores(vistas) == []  # ya estaban leídos y ordenados por la primera
+    otra.cerrar()
+
+
+@pytest.mark.parametrize("cambio", ["alimentar", "quitar", "recalcular", "cambiar_ficha", "otra_conexion"])
+def test_la_cache_compartida_se_invalida_al_cambiar_la_base(base_con_dos_capas, tmp_path, cambio):
+    from detectame.referencia import BaseReferencia
+
+    b = base_con_dos_capas
+    antes = b.percentil("longitud_media_frase", 10.0, capa="propia")
+    assert antes is None
+    nuevo = tmp_path / "nuevo.txt"
+    nuevo.write_text(texto_de_prueba(9, parrafos=30), encoding="utf-8")
+    escritora = BaseReferencia(b.ruta)
+    libro = escritora.alimentar(nuevo, "N", "Nuevo", 2023, "propia")
+    if cambio == "quitar":
+        escritora.percentil("longitud_media_frase", 10.0, capa="propia")  # lo deja en la caché
+        escritora.quitar(libro.id)
+    elif cambio == "recalcular":
+        escritora.percentil("longitud_media_frase", 10.0)
+        escritora.recalcular(todo=True, procesos=1)
+    elif cambio == "cambiar_ficha":
+        escritora.fuentes_control()
+        escritora.cambiar_ficha(libro.id, "Otro", "Nuevo", 2023)
+    elif cambio == "otra_conexion":
+        escritora.percentil("longitud_media_frase", 10.0, capa="propia")
+        con = sqlite3.connect(b.ruta)  # fuera de BaseReferencia: también se nota
+        with con:
+            con.execute("DELETE FROM libros WHERE id = ?", (libro.id,))
+        con.close()
+    escritora.cerrar()
+    lectora = BaseReferencia(b.ruta)
+    queda = cambio not in ("quitar", "otra_conexion")
+    assert (lectora.percentil("longitud_media_frase", 10.0, capa="propia") is not None) == queda
+    lectora.cerrar()
+
+
+def test_palabras_y_fuentes_se_consultan_una_vez(base, libro_txt, otro_txt):
+    from detectame.referencia import CAPA_CONTROL
+
+    base.alimentar(libro_txt, "ChatGPT", "A", 2024, CAPA_CONTROL)
+    vistas = _consultas(base)
+    for _ in range(50):
+        base.palabras((CAPA_CONTROL,))
+        base.palabras()
+        base.fuentes_control()
+        base.frecuencia("cabe_destacar")
+    assert len(vistas) <= 6
+    assert base.fuentes_control() == {"chatgpt"}
+    base.alimentar(otro_txt, "Gemini", "B", 2024, CAPA_CONTROL)  # cambia la base: se vuelve a consultar
+    assert base.fuentes_control() == {"chatgpt", "gemini"}

@@ -1,6 +1,8 @@
-; Instalador de Detectame para Windows (Inno Setup 6).
+﻿; Instalador de Detectame para Windows (Inno Setup 6).
 ; Instalación por usuario (sin pedir permisos de administrador).
-; IMPORTANTE: el desinstalador NO borra %APPDATA%\Detectame (base, biblioteca, modelo ni claves).
+; El desinstalador NO borra por defecto %APPDATA%\Detectame (base, biblioteca, modelo) ni las claves del
+; Administrador de credenciales; pregunta (con «No» marcado) si se quieren borrar las claves y, aparte, los datos.
+; Con desinstalación silenciosa no se borra nada.
 
 ; La versión sale de la primera línea de detectame\__init__.py (__version__ = "x.y.z"), la única del programa.
 ; La construcción de GitHub la pasa además con /DVersion=..., leída del mismo sitio.
@@ -62,3 +64,25 @@ Name: "{autodesktop}\Detectame"; Filename: "{app}\Detectame.exe"; IconFilename: 
 
 [Run]
 Filename: "{app}\Detectame.exe"; Description: "{cm:LaunchProgram,Detectame}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ Antes de quitar nada, el desinstalador ofrece borrar las claves de API (Administrador de credenciales
+  de Windows) y, por separado, los datos del usuario. La respuesta por defecto es «No» en ambos casos. }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Codigo: Integer;
+  Datos: String;
+begin
+  if (CurUninstallStep <> usUninstall) or UninstallSilent then
+    Exit;
+
+  if MsgBox('¿Quieres borrar también tus claves de API (Anthropic y Pangram) guardadas en este equipo?',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    Exec(ExpandConstant('{app}\Detectame.exe'), '--borrar-claves', '', SW_HIDE, ewWaitUntilTerminated, Codigo);
+
+  Datos := ExpandConstant('{userappdata}\Detectame');
+  if DirExists(Datos) then
+    if MsgBox('¿Quieres borrar también tus datos (base de referencia, biblioteca de libros y detector entrenado) en ' +
+        Datos + '? No se puede deshacer.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      DelTree(Datos, True, True, True);
+end;

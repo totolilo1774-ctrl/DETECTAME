@@ -18,7 +18,7 @@ UMBRAL_SOPORTE = 0.5
 FUENTES = {"propio": "detector propio", "pangram": "Pangram", "respaldo": "lectura de Claude"}
 SIN_VEREDICTO_TEXTO = (
     "El análisis rápido no da porcentaje sin el detector propio. "
-    "Entrénalo en «Alimentar» o lanza el análisis completo."
+    "Entrénalo en «Biblioteca» o lanza el análisis completo."
 )
 SIN_CIFRA = "—"
 TOP_RESUMEN = 3
@@ -175,8 +175,26 @@ def _grupos(inf: Informe) -> list[dict]:
     return grupos
 
 
+def _sin_texto_de_tramo(elementos: list[dict]) -> None:
+    """La página y el PDF solo leen `inicio` y `fin` de estos tramos: su `texto` es el del libro otra vez."""
+    for x in elementos:
+        x["tramo"].pop("texto", None)
+
+
+def _aligerar(d: dict) -> None:
+    """Quita del informe lo que repite el texto del libro (hasta cuatro veces en una novela).
+    Se conservan `texto`, la cita de cada hallazgo (`hallazgos[].tramo.texto`) y todo lo demás."""
+    d.pop("metricas", None)  # cifras por grupo: nadie las lee después del análisis
+    _sin_texto_de_tramo(d.get("predicciones") or [])
+    _sin_texto_de_tramo(d.get("capitulos") or [])
+    _sin_texto_de_tramo(d.get("evidencias") or [])
+    for h in d.get("hallazgos") or []:
+        _sin_texto_de_tramo(h.get("evidencias") or [])
+
+
 def vista_informe(inf: Informe, rasgos: list[Rasgo]) -> dict:
     d = inf.a_dict()
+    _aligerar(d)
     d["veredicto"] = _veredicto(d["veredicto"])
     d["resumen_libro"] = _resumen_libro(inf, d["veredicto"])
     d["palabras_texto"] = num(inf.palabras)
@@ -266,10 +284,12 @@ def vista_bloque(
         ventanas=ventanas,
         capitulos=[SimpleNamespace(tramo=Tramo(0, len(texto), texto))],
     )
-    return {
+    d = {
         "marcas": _marcas(falso, {r.id: r.nombre for r in rasgos}),
         "grupos": _grupos(falso),
         "evidencias": [asdict(e) for e in evidencias],
         "predicciones": [asdict(p) for p in predicciones],
         "hallazgos": [asdict(h) for h in hallazgos],
     }
+    _aligerar(d)
+    return d

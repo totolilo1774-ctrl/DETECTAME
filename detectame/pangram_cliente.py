@@ -4,12 +4,13 @@ import bisect
 import re
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
-
-import requests
-from pangram import PangramRequestError, PangramText
+from typing import TYPE_CHECKING
 
 from detectame.formato import num, pct
 from detectame.normalizacion import normalizar_con_indices
+
+if TYPE_CHECKING:  # el SDK de Pangram (y requests) solo se importan al llamarlo
+    from pangram import PangramText
 
 UMBRAL_HUMANO_MAXIMO = 0.30
 UMBRAL_IA_MINIMO = 0.70
@@ -37,6 +38,22 @@ class ResultadoPangram:
 
 class PangramNoDisponible(Exception):
     """Pangram no ha podido analizar el texto (sin saldo, sin red, clave errónea...)."""
+
+
+SIN_COMPONENTE = (
+    "No se ha podido cargar el componente de Pangram: puede que la instalación esté incompleta "
+    "(el resto del análisis no lo necesita)"
+)
+
+
+def cargar_sdk():
+    """Importa el SDK de Pangram y requests; si la instalación no los trae, PangramNoDisponible."""
+    try:
+        import pangram
+        import requests
+    except ImportError as error:
+        raise PangramNoDisponible(SIN_COMPONENTE) from error
+    return pangram, requests
 
 
 def _normalizar(original: str) -> tuple[str, list[int]]:
@@ -233,7 +250,10 @@ def recolocar(original: str, devuelto: str, ventanas: list[VentanaPangram]) -> l
     return resultado
 
 
-def analizar_con_pangram(texto: str, cliente: PangramText) -> ResultadoPangram:
+def analizar_con_pangram(texto: str, cliente: "PangramText") -> ResultadoPangram:
+    pangram, requests = cargar_sdk()
+    PangramRequestError = pangram.PangramRequestError
+
     try:
         r = cliente.predict(texto, model="default")
     except (PangramRequestError, ValueError, TimeoutError, requests.RequestException) as error:

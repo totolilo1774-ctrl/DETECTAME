@@ -33,9 +33,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from detectame import __version__
-from detectame.analisis import Dependencias, TextoCorto, analizar, comprobar_longitud, presupuestar
+from detectame.analisis import (
+    MOTIVO_INTERNO, Dependencias, TextoCorto, analizar, comprobar_longitud, motivo_claude, presupuestar,
+)
 from detectame.anexo import cargar_anexo
-from detectame.claude_lector import LecturaFallida, leer_con_claude, verificar
+from detectame.claude_lector import Hallazgo, LecturaClaude, LecturaFallida, leer_con_claude, verificar
 from detectame.comparador import comparar
 from detectame.config import (
     SinClaveAnthropic, cargar_ajustes, env_de_desarrollo, guardar_claves, leer_entorno, leer_env,
@@ -44,7 +46,7 @@ from detectame.detector import FUENTES_CONTROL_MIN, PALABRAS_CONTROL_MIN, Detect
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
 from detectame.legal import DOCUMENTOS as DOCUMENTOS_LEGALES, DocumentoNoEncontrado, documento as documento_legal
-from detectame.informe_pdf import MAX_MARCAS_PDF, TITULO_BASE_ACTUAL, generar_pdf, validar_informe_dict
+from detectame.informe_pdf import TITULO_BASE_ACTUAL, generar_pdf, validar_informe_dict
 from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
 from detectame.referencia import (
     AUTOR_DESCONOCIDO, CAPA_CONTROL, CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado,
@@ -170,6 +172,16 @@ def nombre_seguro(nombre: str | None, carpeta: Path) -> Path:
 
 # --- Tareas en segundo plano ---------------------------------------------------------------
 
+MAX_TAREAS = 6  # análisis que se guardan en memoria a la vez (cada informe de una novela ocupa decenas de MB)
+VIDA_TAREA = 3600.0  # segundos que se guarda un análisis terminado que ya no es el último de su modo
+ESPERA_RECALCULO = "Se está recalculando la base: espera a que termine para entrenar el detector."
+ESPERA_ENTRENAMIENTO = "Se está entrenando el detector: espera a que termine para recalcular la base."
+
+
+def _ahora() -> float:
+    return time.monotonic()
+
+
 @dataclass
 class Tarea:
     total: int
@@ -177,6 +189,9 @@ class Tarea:
     hecho: int = 0
     informe: dict | None = None
     error: str | None = None
+    modo: str = ""
+    creada: float = 0.0
+    terminada: float | None = None  # _ahora() al acabar, bien o mal
 
     def a_dict(self) -> dict:
         d = {"estado": self.estado, "hecho": self.hecho, "total": self.total}
@@ -197,6 +212,24 @@ class _Estado:
     tareas: dict[str, Tarea] = field(default_factory=dict)
     cerrojo: threading.Lock = field(default_factory=threading.Lock)
     recalculo: dict | None = None  # {"hecho", "total", "titulo"} mientras se recalcula la base
+    entrenando: bool = False
+    aviso_detector: str | None = None  # el modelo guardado no se pudo usar: por qué y qué hacer
+
+
+def _podar_tareas(tareas: dict[str, Tarea]) -> None:
+    """Con `estado.cerrojo` tomado. Se queda con las que están en curso, la última de cada modo y las
+    terminadas hace menos de VIDA_TAREA; y, como mucho, con MAX_TAREAS (se van primero las más viejas)."""
+    ahora = _ahora()
+    ultimas = {}
+    for id_tarea, t in tareas.items():  # los dict guardan el orden de inserción: la última gana
+        ultimas[t.modo] = id_tarea
+    protegidas = set(ultimas.values()) | {i for i, t in tareas.items() if t.terminada is None}
+    for id_tarea, t in list(tareas.items()):
+        if id_tarea not in protegidas and ahora - t.terminada > VIDA_TAREA:
+            del tareas[id_tarea]
+    sobran = len(tareas) - MAX_TAREAS
+    for id_tarea in [i for i in tareas if i not in protegidas][:max(sobran, 0)]:
+        del tareas[id_tarea]
 
 
 class _Error(Exception):
@@ -222,10 +255,25 @@ class PeticionHumanizar(BaseModel):
     modo: str = "corrector"
 
 
+MAX_HALLAZGOS_PREVIOS = 500
+
+
+class HallazgoPrevio(BaseModel):
+    """Un hallazgo de Claude que la página ya tenía en el tramo: se conserva si Claude no puede releerlo."""
+
+    cita: str
+    rasgos: list[str] = []
+    explicacion: str = ""
+    sugerencia: str | None = None
+    intensidad: int = 1
+    opinion_del_modelo: bool = False
+
+
 class PeticionReanalizarBloque(BaseModel):
     texto: str
     modo: str = "corrector"
     nivel: str = "rapido"
+    hallazgos_previos: list[HallazgoPrevio] = []
 
 
 class PeticionFicha(BaseModel):
@@ -331,6 +379,32 @@ def _linea_ia(nombres: list[str], palabras: int) -> str:
     return f"En la capa de IA tienes textos de {num(len(nombres))} IA{quienes} y {num(palabras)} palabras; {falta}"
 
 
+def _conservar_hallazgos(texto: str, previos: list, evidencias: list, rasgos: list, modo: str) -> list:
+    """Los hallazgos anteriores cuya cita sigue en el tramo, recolocados y con las cifras de ahora
+    (con la misma verificación que una lectura nueva de Claude). Los que ya no están se pierden."""
+    ids = {r.id for r in rasgos}
+    conservados, vistos = [], set()
+    for h in previos:  # uno a uno, para saber de qué hallazgo anterior sale cada uno
+        lectura = LecturaClaude(lectura_global="mixto", resumen="", hallazgos=[Hallazgo(
+            cita=h.cita, rasgos=list(h.rasgos), explicacion=h.explicacion, sugerencia=h.sugerencia,
+            intensidad=min(max(int(h.intensidad), 1), 3),
+        )])
+        for v in verificar(texto, lectura, ids, evidencias, modo).hallazgos:
+            if (v.tramo.inicio, v.tramo.fin) in vistos:
+                continue  # dos hallazgos anteriores con la misma cita: uno basta
+            vistos.add((v.tramo.inicio, v.tramo.fin))
+            # Se rehace igual que en una lectura nueva (rasgos desconocidos o ninguno = opinión de Claude),
+            # y una opinión ya marcada como tal lo sigue siendo.
+            v.opinion_del_modelo = v.opinion_del_modelo or h.opinion_del_modelo
+            conservados.append(v)
+    conservados.sort(key=lambda v: v.tramo.inicio)
+    return conservados
+
+
+def _n_explicaciones(n: int) -> str:
+    return "la explicación" if n == 1 else f"las {num(n)} explicaciones"
+
+
 def _demasiado_grande() -> str:
     return f"El archivo es demasiado grande: el máximo son {num(LIMITE_ARCHIVO / (1024 * 1024))} MB por archivo."
 
@@ -348,13 +422,15 @@ def crear_app(
     hosts: set[str] | None = None,
     claves_externas: Mapping[str, str] | None = None,
     token: str | None = None,
+    aviso_detector: str | None = None,
 ) -> FastAPI:
     """`deps.base` no se usa: cada hilo abre la suya en `rutas.base`.
     `hosts`: cabeceras Host admitidas; por defecto 127.0.0.1 y localhost en `puerto` (contra el
     DNS rebinding). Las peticiones que cambian algo y vienen de otro origen se rechazan con 403.
     `token`: contraseña de la sesión (si falta, se crea una al azar; queda en `app.state.token`).
-    Sin ella, la página y la API responden 401 (salvo /api/salud y /entrar)."""
-    estado = _Estado(deps, rutas, demo, deps.detector, dict(claves_externas or {}))
+    Sin ella, la página y la API responden 401 (salvo /api/salud y /entrar).
+    `aviso_detector`: por qué no se pudo cargar el detector guardado (se muestra en «Biblioteca»)."""
+    estado = _Estado(deps, rutas, demo, deps.detector, dict(claves_externas or {}), aviso_detector=aviso_detector)
     admitidos = set(hosts) if hosts is not None else {f"{HOST}:{puerto}", f"localhost:{puerto}"}
     token = token or secrets.token_urlsafe(32)
     cookie = f"detectame_sesion_{puerto}"  # las cookies no distinguen puertos: el nombre sí
@@ -529,9 +605,7 @@ def crear_app(
                 if p.anthropic is not None:
                     limpia = p.anthropic.replace("\r", "").replace("\n", "").strip()
                     if limpia:
-                        import anthropic
-
-                        claude = anthropic.Anthropic(api_key=limpia)
+                        claude = cliente_claude(limpia)
                         ajustes = replace(ajustes, clave_anthropic=limpia)
                     else:
                         claude = None
@@ -539,9 +613,7 @@ def crear_app(
                 if p.pangram is not None:
                     limpia = p.pangram.replace("\r", "").replace("\n", "").strip()
                     if limpia:
-                        from pangram import PangramText
-
-                        pangram = PangramText(api_key=limpia)
+                        pangram = cliente_pangram(limpia)
                         ajustes = replace(ajustes, clave_pangram=limpia)
                     else:
                         pangram = None
@@ -580,9 +652,7 @@ def crear_app(
         _comprobar_texto(p.texto)
         return vista_presupuesto(presupuestar(p.texto, estado.deps.ajustes, nivel), nivel)
 
-    def _trabajar(id_tarea: str, texto: str, modo: str, nivel: str) -> None:
-        tarea = estado.tareas[id_tarea]
-
+    def _trabajar(id_tarea: str, tarea: Tarea, texto: str, modo: str, nivel: str) -> None:
         def progreso(hechos: int, total: int) -> None:
             with estado.cerrojo:
                 tarea.hecho, tarea.total = hechos, total
@@ -595,12 +665,13 @@ def crear_app(
                 vista = vista_informe(informe, d_actual.rasgos)
                 vista["palabras_por_capa"] = {capa: base.palabras((capa,)) for capa in CAPAS}
             with estado.cerrojo:
-                tarea.informe, tarea.estado = vista, "hecho"
+                tarea.informe, tarea.estado, tarea.terminada = vista, "hecho", _ahora()
         except Exception as e:  # cualquier fallo llega a la página como mensaje, no como traza
             log.exception("El análisis %s (%s, %s) no ha podido terminar", id_tarea, modo, nivel)
             motivo = str(e) or type(e).__name__
             with estado.cerrojo:
                 tarea.error, tarea.estado = f"No se ha podido terminar el análisis: {motivo}", "error"
+                tarea.terminada = _ahora()
 
     @app.post("/api/analizar")
     def lanzar(p: PeticionAnalisis):
@@ -616,16 +687,22 @@ def crear_app(
         if nivel == "completo" and d_actual.claude is None:
             raise _Error(SIN_CLAVE)
         id_tarea = uuid.uuid4().hex
-        estado.tareas[id_tarea] = Tarea(total=len(trocear(p.texto, d_actual.ajustes.palabras_bloque)))
-        threading.Thread(target=_trabajar, args=(id_tarea, p.texto, p.modo, nivel), daemon=True).start()
+        tarea = Tarea(total=len(trocear(p.texto, d_actual.ajustes.palabras_bloque)), modo=p.modo, creada=_ahora())
+        with estado.cerrojo:
+            estado.tareas[id_tarea] = tarea
+            _podar_tareas(estado.tareas)
+        threading.Thread(target=_trabajar, args=(id_tarea, tarea, p.texto, p.modo, nivel), daemon=True).start()
         return {"tarea": id_tarea}
 
     @app.get("/api/tareas/{id_tarea}")
     def ver_tarea(id_tarea: str):
-        tarea = estado.tareas.get(id_tarea)
-        if tarea is None:
-            raise _Error("No encuentro ese análisis: puede que el programa se haya reiniciado.", 404)
         with estado.cerrojo:
+            tarea = estado.tareas.get(id_tarea)
+            if tarea is None:
+                raise _Error(
+                    "No encuentro ese análisis: puede que el programa se haya reiniciado o que sea antiguo. "
+                    "Vuelve a analizar el texto.", 404,
+                )
             return tarea.a_dict()
 
     @app.post("/api/informe.pdf")
@@ -709,9 +786,11 @@ def crear_app(
             raise _Error("Modo desconocido: elige «corrector» o «juez».")
         nivel = _nivel(p.nivel)
         _comprobar_texto(p.texto)
+        if len(p.hallazgos_previos) > MAX_HALLAZGOS_PREVIOS:
+            raise _Error("La petición trae demasiados hallazgos anteriores.", 413)
         d_actual = estado.deps
         if not p.texto.strip():
-            return vista_bloque(p.texto, [], [], [], [], d_actual.rasgos)
+            return {**vista_bloque(p.texto, [], [], [], [], d_actual.rasgos), "claude_fallo": False}
 
         def ejecutar() -> dict:
             with abrir_base() as base:
@@ -725,6 +804,7 @@ def crear_app(
                 )
             hallazgos = []
             aviso = None
+            fallo = False
             if nivel == "completo" and d_actual.claude is not None:
                 try:
                     lectura = leer_con_claude(
@@ -733,11 +813,26 @@ def crear_app(
                     hallazgos = verificar(
                         p.texto, lectura, {r.id for r in d_actual.rasgos}, evidencias, p.modo
                     ).hallazgos
-                except Exception:
-                    log.exception("Claude no ha podido releer el tramo reescrito")
-                    hallazgos = []
-                    aviso = "Claude no ha podido releer el tramo cambiado: solo se ven las cifras, sin sus explicaciones."
+                except Exception as e:
+                    motivo = motivo_claude(e)
+                    if motivo == MOTIVO_INTERNO:
+                        log.exception("Claude no ha podido releer el tramo reescrito")
+                    else:
+                        log.warning("Claude no ha podido releer el tramo reescrito: %s", motivo)
+                    fallo = True
+                    hallazgos = _conservar_hallazgos(p.texto, p.hallazgos_previos, evidencias, d_actual.rasgos, p.modo)
+                    if hallazgos:
+                        aviso = (
+                            f"Claude no ha podido releer el tramo cambiado ({motivo}): se conservan "
+                            f"{_n_explicaciones(len(hallazgos))} de antes que siguen en el texto. Las cifras sí están al día."
+                        )
+                    else:
+                        aviso = (
+                            f"Claude no ha podido releer el tramo cambiado ({motivo}): "
+                            "solo se ven las cifras, sin sus explicaciones."
+                        )
             vista = vista_bloque(p.texto, hallazgos, evidencias, predicciones, [], d_actual.rasgos)
+            vista["claude_fallo"] = fallo
             if aviso:
                 vista["aviso"] = aviso
             return vista
@@ -792,6 +887,7 @@ def crear_app(
                 "motivo_entrenar": motivo or None,
                 "necesita_reentreno": reentreno,
                 "medicion": _medicion(getattr(detector, "medicion", None)),
+                "aviso_detector": estado.aviso_detector,
             }
 
     @app.post("/api/proponer")
@@ -936,6 +1032,8 @@ def crear_app(
         with estado.cerrojo:
             if estado.recalculo is not None:
                 raise _Error("Ya se está recalculando la base: espera a que termine.", 409)
+            if estado.entrenando:
+                raise _Error(ESPERA_ENTRENAMIENTO, 409)
             estado.recalculo = {"hecho": 0, "total": 0, "titulo": ""}
 
         def avanzar(n: int, total: int, titulo: str) -> None:
@@ -964,21 +1062,72 @@ def crear_app(
 
     @app.post("/api/entrenar")
     def entrenar_detector():
-        with abrir_base() as base:
-            ok, motivo = puede_entrenar(base)
-            if not ok:
-                raise _Error(motivo)
-            try:
-                medicion = entrenar(base, rutas.modelo)
-            except ValueError as e:
-                raise _Error(str(e))
-        estado.detector = Detector.cargar(rutas.modelo)
+        with estado.cerrojo:
+            if estado.recalculo is not None:
+                raise _Error(ESPERA_RECALCULO, 409)
+            if estado.entrenando:
+                raise _Error("Ya se está entrenando el detector: espera a que termine.", 409)
+            estado.entrenando = True
+        try:
+            with abrir_base() as base:
+                ok, motivo = puede_entrenar(base)
+                if not ok:
+                    raise _Error(motivo)
+                try:
+                    medicion = entrenar(base, rutas.modelo)
+                except ValueError as e:
+                    raise _Error(str(e))
+            detector, aviso = Detector.abrir(rutas.modelo)
+            with estado.cerrojo:
+                estado.detector, estado.aviso_detector = detector, aviso
+        finally:
+            with estado.cerrojo:
+                estado.entrenando = False
         return _medicion(medicion)
 
     return app
 
 
 # --- Arranque con los ajustes reales -------------------------------------------------------
+
+class ClienteDiferido:
+    """Hace de cliente de Claude o de Pangram, pero crea el real (e importa su SDK, que tarda
+    segundos) la primera vez que se usa. Así el arranque no paga lo que solo pide el análisis completo."""
+
+    def __init__(self, fabrica):
+        self._fabrica = fabrica
+        self._cliente = None
+        self._cerrojo = threading.Lock()
+
+    def _real(self):
+        if self._cliente is None:
+            with self._cerrojo:
+                if self._cliente is None:
+                    self._cliente = self._fabrica()
+        return self._cliente
+
+    def __getattr__(self, nombre: str):
+        return getattr(self._real(), nombre)
+
+
+def cliente_claude(clave: str) -> ClienteDiferido:
+    def crear():
+        import anthropic
+
+        return anthropic.Anthropic(api_key=clave)
+
+    return ClienteDiferido(crear)
+
+
+def cliente_pangram(clave: str) -> ClienteDiferido:
+    def crear():
+        from detectame.pangram_cliente import cargar_sdk
+
+        pangram, _ = cargar_sdk()  # si falta el SDK: PangramNoDisponible con un mensaje claro
+        return pangram.PangramText(api_key=clave)
+
+    return ClienteDiferido(crear)
+
 
 def _claves_externas(entorno: Mapping[str, str] | None) -> dict[str, str]:
     """Claves definidas fuera de `config.env` (en `os.environ` o `./.env`, o en el entorno explícito)."""
@@ -1005,7 +1154,7 @@ def app_desde_entorno(entorno: Mapping[str, str] | None = None, token: str | Non
     rutas = Rutas.desde_entorno(ent)
     puerto = int(ent.get("DETECTAME_PUERTO", "").strip() or PUERTO)
     demo = ent.get("DETECTAME_FALSO", "").strip() == "1"
-    detector = Detector.cargar(rutas.modelo) if rutas.modelo.exists() else None
+    detector, aviso_detector = Detector.abrir(rutas.modelo)
     if demo:
         from detectame.demo import ClaudeDemo, DetectorDemo, PangramDemo
 
@@ -1013,13 +1162,13 @@ def app_desde_entorno(entorno: Mapping[str, str] | None = None, token: str | Non
         detector = detector or DetectorDemo()
         ajustes = replace(ajustes, clave_pangram=ajustes.clave_pangram or "demo")
     else:
-        import anthropic
-        from pangram import PangramText
-
-        claude = None if sin_clave else anthropic.Anthropic(api_key=ajustes.clave_anthropic)
-        pangram = PangramText(api_key=ajustes.clave_pangram) if ajustes.clave_pangram else None
+        claude = None if sin_clave else cliente_claude(ajustes.clave_anthropic)
+        pangram = cliente_pangram(ajustes.clave_pangram) if ajustes.clave_pangram else None
     deps = Dependencias(pangram=pangram, claude=claude, ajustes=ajustes, base=None, rasgos=cargar_rasgos(), detector=detector)
-    return crear_app(deps, rutas, demo=demo, puerto=puerto, claves_externas=_claves_externas(entorno), token=token)
+    return crear_app(
+        deps, rutas, demo=demo, puerto=puerto, claves_externas=_claves_externas(entorno), token=token,
+        aviso_detector=aviso_detector,
+    )
 
 
 _app: FastAPI | None = None

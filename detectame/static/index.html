@@ -4,41 +4,96 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Detectame</title>
+<link rel="icon" href="/static/icono.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/estilo.css">
 <script src="/static/tema.js"></script>
 </head>
 <body>
-<header class="cabecera">
-  <h1 class="marca-app">Detectame</h1>
-  <nav class="pestanas" role="tablist" aria-label="Secciones">
-    <button type="button" role="tab" id="tab-corrector" data-vista="corrector" aria-selected="true">Corrector</button>
-    <button type="button" role="tab" id="tab-juez" data-vista="juez" aria-selected="false">Juez</button>
-    <button type="button" role="tab" id="tab-rasgos" data-vista="rasgos" aria-selected="false">Rasgos de IA</button>
-    <button type="button" role="tab" id="tab-alimentar" data-vista="alimentar" aria-selected="false">Alimentar</button>
-    <button type="button" role="tab" id="tab-configuracion" data-vista="configuracion" aria-selected="false">Configuración</button>
+<header class="barra-lateral">
+  <h1 class="marca-app">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <path class="logo-hoja" d="M6.5 2.5h14l6 6v21h-20z"/>
+      <path class="logo-pliegue" d="M20.5 2.5v6h6"/>
+      <path class="logo-lineas" d="M10.5 12.5h11M10.5 17.5h3.5M18 17.5h3.5M10.5 24h8"/>
+      <path class="logo-llamada" d="M14 21.6l2-3.6 2 3.6"/>
+    </svg>
+    <span class="marca-nombre">Detectame</span>
+  </h1>
+  <nav class="pestanas" role="tablist" aria-label="Secciones" aria-orientation="vertical">
+    <button type="button" role="tab" id="tab-corrector" data-vista="corrector" aria-selected="true" aria-controls="vista-analisis" tabindex="0" title="Corrector">
+      <svg class="icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 19.5l1-4.4L15.6 5a2.1 2.1 0 013 3L8.5 18.1z"/><path d="M13.6 7l3.1 3.1"/><path d="M12 19.5h7.5"/></svg>
+      <span class="etiqueta-nav">Corrector</span>
+    </button>
+    <button type="button" role="tab" id="tab-juez" data-vista="juez" aria-selected="false" aria-controls="vista-analisis" tabindex="-1" title="Juez">
+      <svg class="icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v15.5M7.5 19.5h9M5 7.5h14"/><path d="M5 7.5l-2.6 6.2a2.7 2.7 0 005.2 0zM19 7.5l-2.6 6.2a2.7 2.7 0 005.2 0z"/></svg>
+      <span class="etiqueta-nav">Juez</span>
+    </button>
+    <button type="button" role="tab" id="tab-rasgos" data-vista="rasgos" aria-selected="false" aria-controls="vista-rasgos" tabindex="-1" title="Rasgos de IA">
+      <svg class="icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h10M4 10h6.5M4 14h4.5"/><circle cx="15" cy="14" r="4"/><path d="M18 17l3 3"/></svg>
+      <span class="etiqueta-nav">Rasgos de IA</span>
+    </button>
+    <button type="button" role="tab" id="tab-alimentar" data-vista="alimentar" aria-selected="false" aria-controls="vista-alimentar" tabindex="-1" title="Biblioteca">
+      <svg class="icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4.5h4v15H4zM9.5 6.5h4v13h-4z"/><path d="M15 7.6l3.8-1 3 12-3.8 1z"/><path d="M3 19.5h18.5"/></svg>
+      <span class="etiqueta-nav">Biblioteca</span>
+    </button>
+    <button type="button" role="tab" id="tab-configuracion" data-vista="configuracion" aria-selected="false" aria-controls="vista-configuracion" tabindex="-1" title="Ajustes">
+      <svg class="icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7.5h8.5M17.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="15" cy="7.5" r="2.3"/><circle cx="9" cy="16.5" r="2.3"/></svg>
+      <span class="etiqueta-nav">Ajustes</span>
+    </button>
   </nav>
-  <button type="button" id="boton-salir" class="boton secundario pequeno boton-salir">Salir</button>
+  <button type="button" id="boton-salir" class="boton-salir" title="Cerrar Detectame">
+    <svg class="icono" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13.5 4.5h5v15h-5"/><path d="M9.5 8l-4 4 4 4M5.5 12h9"/></svg>
+    <span class="etiqueta-nav">Salir</span>
+  </button>
 </header>
-<p id="aviso-demo" class="banda-demo" hidden>Modo demostración: las explicaciones son de prueba.</p>
 
 <main>
+  <p id="aviso-demo" class="banda-demo" hidden>Modo demostración: las explicaciones son de prueba.</p>
+  <!-- Avisos para lectores de pantalla (inicio y fin del análisis, fragmento elegido…): siempre en la página. -->
+  <p id="anuncio" class="solo-lector" role="status" aria-live="polite"></p>
+
   <!-- ===================== Análisis (corrector y juez) ===================== -->
-  <section id="vista-analisis" aria-labelledby="titulo-analisis">
-    <h2 id="titulo-analisis" class="solo-lector">Análisis</h2>
+  <section id="vista-analisis" role="tabpanel" aria-labelledby="tab-corrector">
+    <div class="cabecera-vista">
+      <h2 id="titulo-analisis" class="titulo-vista">Corrector</h2>
+      <p id="subtitulo-analisis" class="subtitulo">Para tus propios textos: marca lo que suena a máquina y te propone otra forma de decirlo.</p>
+    </div>
     <p id="aviso-uso-juez" class="aviso aviso-uso" hidden>Para uso literario y editorial. No es una prueba concluyente ni sirve para decidir sanciones académicas.</p>
 
+    <section id="bienvenida" class="bienvenida" aria-labelledby="titulo-bienvenida" tabindex="-1" hidden>
+      <h3 id="titulo-bienvenida">Para empezar</h3>
+      <ol class="pasos">
+        <li>
+          <h4>Analiza un texto</h4>
+          <p>Pega un capítulo aquí debajo y pulsa «Analizar». El análisis rápido no necesita clave y tarda unos segundos.</p>
+          <button type="button" id="bienvenida-texto" class="enlace">Ir al texto</button>
+        </li>
+        <li>
+          <h4>Añade tus libros</h4>
+          <p>Con novelas escritas por personas, el programa sabe mejor cómo escribe la gente de verdad. Del texto no guarda nada: solo cifras.</p>
+          <button type="button" id="bienvenida-biblioteca" class="enlace">Abrir la biblioteca</button>
+        </li>
+        <li>
+          <h4>Conecta tu clave, si quieres más</h4>
+          <p>Con una clave de Anthropic, el análisis completo explica cada marca con palabras y te propone reescrituras.</p>
+          <button type="button" id="bienvenida-ajustes" class="enlace">Poner la clave en Ajustes</button>
+        </li>
+      </ol>
+      <p class="pie-bienvenida"><button type="button" id="cerrar-bienvenida" class="boton secundario pequeno">Cerrar la bienvenida</button> <span class="tenue">Vuelve cuando quieras desde Ajustes.</span></p>
+    </section>
+
     <div id="entrada" class="entrada">
-      <label for="texto-entrada" class="etiqueta">Texto</label>
-      <textarea id="texto-entrada" rows="14" spellcheck="false" placeholder="Pega aquí el texto o sube un archivo: un capítulo o el libro entero."></textarea>
+      <label for="texto-entrada" class="etiqueta">Tu texto</label>
+      <textarea id="texto-entrada" class="hoja-entrada" rows="14" spellcheck="false" placeholder="Pega aquí el texto o sube un archivo: un capítulo o el libro entero."></textarea>
       <div class="fila-controles">
         <label class="boton secundario" for="archivo-entrada">Subir archivo</label>
         <input type="file" id="archivo-entrada" class="oculto-visual" accept=".txt,.md,.docx,.epub,.pdf">
         <span id="nombre-archivo" class="tenue"></span>
       </div>
       <fieldset class="niveles">
-        <legend>Nivel</legend>
-        <label><input type="radio" name="nivel" value="rapido" checked> <strong>Rápido y gratis</strong> <span class="tenue">· detector propio y cifras de la base; tarda segundos</span></label>
-        <label id="opcion-completo"><input type="radio" name="nivel" value="completo"> <strong>Completo</strong> <span class="tenue">· añade las explicaciones y pistas de Claude, y Pangram si hay saldo</span></label>
+        <legend>Nivel de análisis</legend>
+        <label class="nivel"><input type="radio" name="nivel" value="rapido" checked> <span><strong>Rápido y gratis</strong> <span class="tenue">El detector propio y las cifras de tu biblioteca. Tarda segundos.</span></span></label>
+        <label id="opcion-completo" class="nivel"><input type="radio" name="nivel" value="completo"> <span><strong>Completo</strong> <span class="tenue">Añade las explicaciones y pistas de Claude, y Pangram si hay saldo.</span></span></label>
         <p id="sin-clave" class="aviso" hidden>Falta la clave de Anthropic: el análisis completo no está disponible.</p>
       </fieldset>
       <p id="presupuesto" class="presupuesto" aria-live="polite"></p>
@@ -48,17 +103,18 @@
         <button type="button" id="boton-cancelar" class="boton secundario">Cancelar</button>
       </div>
       <div class="fila-controles">
-        <button type="button" id="boton-analizar" class="boton">Analizar</button>
+        <button type="button" id="boton-analizar" class="boton grande">Analizar</button>
       </div>
       <p id="error-entrada" class="error" role="alert" hidden></p>
     </div>
 
-    <div id="progreso" class="progreso" hidden>
-      <p id="progreso-texto" aria-live="polite">Analizando…</p>
+    <div id="progreso" class="progreso" tabindex="-1" hidden>
+      <p id="progreso-texto">Analizando…</p>
       <progress id="progreso-barra" max="1" value="0"></progress>
     </div>
 
     <div id="resultado" class="resultado" hidden>
+      <h3 id="titulo-resultado" class="titulo-resultado solo-lector" tabindex="-1">Resultado del análisis</h3>
       <div class="barra-herramientas">
         <button type="button" id="boton-reanalizar" class="boton">Reanalizar</button>
         <button type="button" id="boton-deshacer" class="boton secundario" disabled hidden title="Deshacer el último cambio aplicado">Deshacer</button>
@@ -66,8 +122,8 @@
         <button type="button" id="boton-ver-resultados" class="boton secundario" title="Abrir la ventana con el veredicto y la lista de fragmentos">Ver resultados</button>
         <span id="hueco-pdf"><button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button></span>
         <span class="separador"></span>
-        <button type="button" id="boton-anterior" class="boton secundario" title="Anterior fragmento sospechoso">← Anterior sospechoso</button>
-        <button type="button" id="boton-siguiente" class="boton secundario" title="Siguiente fragmento sospechoso">Siguiente sospechoso →</button>
+        <button type="button" id="boton-anterior" class="boton secundario" title="Fragmento señalado anterior (tecla k)"><svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Anterior</button>
+        <button type="button" id="boton-siguiente" class="boton secundario" title="Fragmento señalado siguiente (tecla j)">Siguiente<svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg></button>
       </div>
       <p id="editado" class="aviso" hidden>Has cambiado el texto. Pulsa «Reanalizar» para actualizar las marcas.</p>
       <p id="error-pdf" class="error" role="alert" hidden></p>
@@ -80,14 +136,19 @@
         </nav>
 
         <article class="columna-texto">
+          <section id="veredicto" class="veredicto" aria-labelledby="titulo-veredicto" tabindex="-1">
+            <h3 id="titulo-veredicto" class="solo-lector">Veredicto</h3>
+            <div id="veredicto-cuerpo"></div>
+          </section>
           <header id="cabecera-capitulo" class="cabecera-capitulo"></header>
+          <button type="button" id="saltar-subrayados" class="salto">Saltar el texto y sus subrayados</button>
           <div id="texto" class="texto" lang="es"></div>
-          <div class="leyenda" aria-label="Leyenda">
-            <span><mark class="m i3 solido">intensa</mark></span>
-            <span><mark class="m i2 solido">clara</mark></span>
-            <span><mark class="m i1 solido">leve</mark></span>
-            <span><mark class="m i1 discontinuo">solo Claude</mark></span>
-            <span><mark class="m punteado">cifras sin hallazgo</mark></span>
+          <div id="fin-texto" class="leyenda" role="group" aria-label="Leyenda de los subrayados" tabindex="-1">
+            <span><mark class="m i3 solido">intensa</mark> <span class="tenue">(doble trazo)</span></span>
+            <span><mark class="m i2 solido">clara</mark> <span class="tenue">(un trazo)</span></span>
+            <span><mark class="m i1 solido">leve</mark> <span class="tenue">(ondulada, sobre amarillo)</span></span>
+            <span><mark class="m i1 discontinuo">solo Claude</mark> <span class="tenue">(a trazos)</span></span>
+            <span><mark class="m punteado">cifras sin hallazgo</mark> <span class="tenue">(de puntos)</span></span>
           </div>
           <div id="pruebas" class="pruebas" hidden></div>
           <details id="cifras-sueltas" class="cifras-sueltas" hidden>
@@ -97,10 +158,7 @@
         </article>
 
         <aside class="lateral">
-          <section id="veredicto" class="caja veredicto" aria-labelledby="titulo-veredicto">
-            <h3 id="titulo-veredicto">Veredicto</h3>
-            <div id="veredicto-cuerpo"></div>
-          </section>
+          <section id="fallidos" class="caja aviso-fallidos" aria-labelledby="titulo-fallidos" hidden></section>
           <section id="fragmento" class="caja fragmento" aria-labelledby="titulo-fragmento" tabindex="-1">
             <h3 id="titulo-fragmento">Fragmento</h3>
             <div id="fragmento-cuerpo"><p class="tenue">Pulsa un subrayado o un porcentaje del margen para ver por qué.</p></div>
@@ -111,68 +169,120 @@
   </section>
 
   <!-- ===================== Rasgos de IA ===================== -->
-  <section id="vista-rasgos" class="vista-rasgos" aria-labelledby="titulo-rasgos" hidden>
-    <h2 id="titulo-rasgos">Rasgos de IA</h2>
-    <p class="tenue intro">Qué busca el programa en un texto para saber si lo ha escrito una IA, con ejemplos inventados y cómo lo diría una persona.</p>
+  <section id="vista-rasgos" class="vista-rasgos" role="tabpanel" aria-labelledby="tab-rasgos" hidden>
+    <div class="cabecera-vista">
+      <h2 id="titulo-rasgos" class="titulo-vista">Rasgos de IA</h2>
+      <p class="subtitulo">Qué busca el programa en un texto para saber si lo ha escrito una IA, con ejemplos inventados y cómo lo diría una persona.</p>
+    </div>
     <div id="rasgos-cuerpo"><p class="tenue">Cargando los rasgos…</p></div>
   </section>
 
-  <!-- ===================== Alimentar ===================== -->
-  <section id="vista-alimentar" aria-labelledby="titulo-alimentar" hidden>
-    <h2 id="titulo-alimentar">Alimentar la base de referencia</h2>
-    <p class="tenue intro">La base mide cómo escriben las personas de verdad. No guarda el texto de los libros: solo cifras por párrafo. Los archivos se copian a la carpeta <code>biblioteca</code> de este ordenador para poder recalcular.</p>
+  <!-- ===================== Biblioteca (antes «Alimentar») ===================== -->
+  <section id="vista-alimentar" class="vista-biblioteca" role="tabpanel" aria-labelledby="tab-alimentar" hidden>
+    <div class="cabecera-vista">
+      <h2 id="titulo-alimentar" class="titulo-vista">Biblioteca</h2>
+      <p class="subtitulo">Los libros de personas con los que el programa compara tu texto. No guarda lo que dicen, solo cifras por párrafo; el archivo se copia a la carpeta <code>biblioteca</code> de este ordenador para poder recalcular.</p>
+    </div>
 
-    <div class="rejilla-alimentar">
-      <div>
-        <section class="caja">
-          <h3>Añadir libros</h3>
-          <div id="zona-soltar" class="zona-soltar">
-            <p>Suelta aquí archivos o una carpeta entera (con sus subcarpetas).</p>
-            <p class="tenue">.txt, .md, .epub, .pdf, .docx</p>
-            <div class="fila-controles centrada">
-              <label class="boton secundario" for="elegir-archivos">Elegir archivos</label>
-              <input type="file" id="elegir-archivos" class="oculto-visual" multiple accept=".txt,.md,.docx,.epub,.pdf">
-              <label class="boton secundario" for="elegir-carpeta">Elegir carpeta</label>
-              <input type="file" id="elegir-carpeta" class="oculto-visual" webkitdirectory multiple>
-            </div>
-          </div>
+    <section class="anadir-libros" aria-labelledby="titulo-anadir">
+      <h3 id="titulo-anadir" class="solo-lector">Añadir libros</h3>
+      <div id="zona-soltar" class="zona-soltar">
+        <svg class="icono-zona" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M9 8h9v32H9zM20 12h9v28h-9z"/><path d="M31.5 14.5l8-2 6 25-8 2z"/><path d="M6 40h38"/></svg>
+        <p class="zona-titulo">Suelta aquí tus libros o una carpeta entera</p>
+        <p class="tenue">Valen .txt, .md, .epub, .pdf y .docx, también dentro de subcarpetas.</p>
+        <div class="fila-controles centrada">
+          <label class="boton" id="etiqueta-elegir-archivos" for="elegir-archivos">Elegir archivos</label>
+          <input type="file" id="elegir-archivos" class="oculto-visual" multiple accept=".txt,.md,.docx,.epub,.pdf">
+          <label class="boton secundario" for="elegir-carpeta">Elegir carpeta</label>
+          <input type="file" id="elegir-carpeta" class="oculto-visual" webkitdirectory multiple>
+        </div>
+      </div>
 
-          <div class="capa-lote">
-            <label for="capa-lote" class="etiqueta">Capa para todo el lote</label>
-            <select id="capa-lote"></select>
-            <p id="capa-explicacion" class="tenue"></p>
-          </div>
+      <div class="capa-lote">
+        <label for="capa-lote" class="etiqueta">Qué clase de libros son</label>
+        <select id="capa-lote"></select>
+        <p id="capa-explicacion" class="tenue"></p>
+      </div>
 
-          <div id="propuestas" hidden>
-            <p class="tenue">Revisa autor, título y año antes de alimentar. En los EPUB la fecha suele ser la de la edición digital: pon el año de la obra.</p>
-            <div class="tabla-envoltorio">
-              <table class="tabla" id="tabla-propuestas">
-                <thead><tr><th scope="col">Incluir</th><th scope="col">Archivo</th><th scope="col">Autor</th><th scope="col">Título</th><th scope="col">Año</th><th scope="col">Capa</th><th scope="col">Estado</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
+      <div id="propuestas" hidden>
+        <p class="tenue">Revisa autor, título y año antes de añadirlos. En los EPUB la fecha suele ser la de la edición digital: pon el año de la obra.</p>
+        <div class="tabla-envoltorio">
+          <table class="tabla" id="tabla-propuestas">
+            <thead><tr><th scope="col">Incluir</th><th scope="col">Archivo</th><th scope="col">Autor</th><th scope="col">Título</th><th scope="col">Año</th><th scope="col">Capa</th><th scope="col">Estado</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="fila-controles">
+          <button type="button" id="boton-alimentar" class="boton">Añadir a la biblioteca</button>
+          <button type="button" id="boton-descartar" class="boton secundario">Descartar lote</button>
+          <span id="progreso-lote" class="tenue" aria-live="polite"></span>
+        </div>
+        <div id="saltados" class="saltados"></div>
+      </div>
+    </section>
+
+    <section class="libros" aria-labelledby="titulo-libros">
+      <h3 id="titulo-libros" tabindex="-1">Tus libros <span id="cuenta-libros" class="cuenta tenue"></span></h3>
+      <ul id="lista-libros" class="rejilla-libros"></ul>
+      <div id="sin-libros" class="vacio">
+        <p>Aún no hay libros en la biblioteca. Una estantería vacía impresiona poco, incluso a una máquina.</p>
+        <label class="boton secundario" for="elegir-archivos">Añadir el primero</label>
+      </div>
+    </section>
+
+    <details id="estado-base" class="estado-base">
+      <summary>
+        <span class="resumen-titulo">Estado de la base</span>
+        <span id="resumen-base" class="tenue"></span>
+      </summary>
+      <div class="cuerpo-estado">
+        <div class="meta-base">
+          <progress id="barra-base" max="200000" value="0" aria-labelledby="texto-barra-base"></progress>
+          <p id="texto-barra-base" class="tenue"></p>
+        </div>
+        <div class="rejilla-estado">
+          <section aria-labelledby="titulo-capas">
+            <h4 id="titulo-capas">Palabras por capa</h4>
+            <dl id="palabras-capa" class="palabras-capa"></dl>
+            <p id="aviso-base" class="aviso" hidden></p>
+            <ul id="avisos-apertura" class="avisos"></ul>
             <div class="fila-controles">
-              <button type="button" id="boton-alimentar" class="boton">Alimentar</button>
-              <button type="button" id="boton-descartar" class="boton secundario">Descartar lote</button>
-              <span id="progreso-lote" class="tenue" aria-live="polite"></span>
+              <button type="button" id="boton-recalcular" class="boton secundario">Recalcular</button>
             </div>
-            <div id="saltados" class="saltados"></div>
-          </div>
-        </section>
+            <div id="caja-progreso-recalcular" class="progreso-recalcular" hidden>
+              <progress id="progreso-recalcular" aria-describedby="texto-recalcular"></progress>
+              <p id="texto-recalcular" class="tenue" aria-live="polite"></p>
+            </div>
+            <ul id="avisos-recalcular" class="avisos"></ul>
+            <div id="caja-recalcular-todo" class="fila-controles" hidden>
+              <button type="button" id="boton-recalcular-todo" class="boton secundario pequeno">Recalcular todo de todas formas</button>
+            </div>
+          </section>
+          <section aria-labelledby="titulo-detector">
+            <h4 id="titulo-detector">Detector propio</h4>
+            <p id="aviso-detector" class="aviso aviso-detector" hidden></p>
+            <div id="medicion"></div>
+            <p id="motivo-entrenar" class="tenue"></p>
+            <p id="reentrenar" class="aviso" hidden>La base ha crecido más de un 10 % desde el último entrenamiento: conviene reentrenar.</p>
+            <div class="fila-controles">
+              <button type="button" id="boton-entrenar" class="boton secundario">Entrenar</button>
+              <span id="estado-entrenar" class="tenue" aria-live="polite"></span>
+            </div>
+          </section>
+        </div>
 
-        <section class="caja" aria-labelledby="titulo-textos-ia">
-          <h3 id="titulo-textos-ia">Textos de IA para comparar</h3>
+        <section class="textos-ia" aria-labelledby="titulo-textos-ia">
+          <h4 id="titulo-textos-ia">Textos de IA para comparar</h4>
           <p class="tenue">El detector aprende comparando libros de personas con textos escritos por IA. Aquí puedes añadirlos sin preparar archivos.</p>
           <p id="linea-ia" class="linea-ia" aria-live="polite"></p>
-
           <div class="fila-controles">
             <button type="button" id="boton-ia-ejemplo" class="boton secundario">Añadir textos de IA de ejemplo</button>
             <span id="estado-ia-ejemplo" class="tenue" aria-live="polite"></span>
           </div>
           <p class="tenue">Los ejemplos que trae el programa son todos de Claude y cuentan como una sola IA. Para entrenar hacen falta otras dos: pega abajo textos de ChatGPT, Gemini u otra.</p>
 
-          <h4>Pegar texto de IA</h4>
           <div class="pegar-ia">
+            <h5>Pegar texto de IA</h5>
             <label for="texto-ia" class="etiqueta">Texto que escribió la IA</label>
             <textarea id="texto-ia" rows="8" placeholder="Pide a la IA un relato o un capítulo y pega aquí su respuesta (al menos 150 palabras)."></textarea>
             <div class="fila-campos">
@@ -201,132 +311,126 @@
               </div>
             </div>
             <div class="fila-controles">
-              <button type="button" id="boton-pegar-ia" class="boton">Añadir a la capa de IA</button>
+              <button type="button" id="boton-pegar-ia" class="boton secundario">Añadir a la capa de IA</button>
               <span id="estado-pegar-ia" class="tenue" aria-live="polite"></span>
             </div>
           </div>
         </section>
-
-        <section class="caja">
-          <h3>Libros en la base</h3>
-          <div class="tabla-envoltorio">
-            <table class="tabla" id="tabla-libros">
-              <thead><tr><th scope="col">Título</th><th scope="col">Autor</th><th scope="col">Año</th><th scope="col">Capa</th><th scope="col" class="num">Palabras</th><th scope="col"><span class="solo-lector">Acciones</span></th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <p id="sin-libros" class="tenue">Todavía no hay libros.</p>
-        </section>
       </div>
-
-      <aside>
-        <section class="caja">
-          <h3>Palabras por capa</h3>
-          <dl id="palabras-capa" class="palabras-capa"></dl>
-          <p id="aviso-base" class="aviso" hidden></p>
-          <ul id="avisos-apertura" class="avisos"></ul>
-          <div class="fila-controles">
-            <button type="button" id="boton-recalcular" class="boton secundario">Recalcular</button>
-          </div>
-          <div id="caja-progreso-recalcular" class="progreso-recalcular" hidden>
-            <progress id="progreso-recalcular" aria-describedby="texto-recalcular"></progress>
-            <p id="texto-recalcular" class="tenue" aria-live="polite"></p>
-          </div>
-          <ul id="avisos-recalcular" class="avisos"></ul>
-          <div id="caja-recalcular-todo" class="fila-controles" hidden>
-            <button type="button" id="boton-recalcular-todo" class="boton secundario pequeno">Recalcular todo de todas formas</button>
-          </div>
-        </section>
-        <section class="caja">
-          <h3>Detector propio</h3>
-          <div id="medicion"></div>
-          <p id="motivo-entrenar" class="tenue"></p>
-          <p id="reentrenar" class="aviso" hidden>La base ha crecido más de un 10 % desde el último entrenamiento: conviene reentrenar.</p>
-          <div class="fila-controles">
-            <button type="button" id="boton-entrenar" class="boton">Entrenar</button>
-            <span id="estado-entrenar" class="tenue" aria-live="polite"></span>
-          </div>
-        </section>
-      </aside>
-    </div>
+    </details>
   </section>
 
-  <!-- ===================== Configuración ===================== -->
-  <section id="vista-configuracion" aria-labelledby="titulo-configuracion" hidden>
-    <h2 id="titulo-configuracion">Configuración</h2>
-    <p class="tenue intro">Las claves se guardan solo en este ordenador, en tu carpeta de datos de usuario. Por seguridad nunca se vuelven a mostrar aquí.</p>
+  <!-- ===================== Ajustes (antes «Configuración») ===================== -->
+  <section id="vista-configuracion" class="vista-ajustes" role="tabpanel" aria-labelledby="tab-configuracion" hidden>
+    <div class="cabecera-vista">
+      <h2 id="titulo-configuracion" class="titulo-vista">Ajustes</h2>
+    </div>
 
-    <form id="form-claves" class="caja panel-claves">
-      <h3>Claves de acceso</h3>
-      <p id="aviso-claves-externas" class="aviso" hidden></p>
+    <form id="form-claves" class="ajuste panel-claves" aria-labelledby="titulo-claves">
+      <div class="ajuste-titulo">
+        <h3 id="titulo-claves">Claves de acceso</h3>
+        <p class="tenue">Se guardan solo en este ordenador, en tu carpeta de datos de usuario. Por seguridad nunca se vuelven a mostrar aquí.</p>
+      </div>
+      <div class="ajuste-cuerpo">
+        <p id="aviso-claves-externas" class="aviso" hidden></p>
 
-      <div class="campo-clave">
-        <div class="cabecera-clave">
-          <label for="clave-anthropic" class="etiqueta">Clave de Anthropic</label>
-          <span id="estado-anthropic" class="estado-clave sin-configurar">Sin configurar</span>
-          <button type="button" id="quitar-anthropic" class="boton secundario pequeno" hidden>Quitar</button>
+        <div class="campo-clave">
+          <div class="cabecera-clave">
+            <label for="clave-anthropic" class="etiqueta">Clave de Anthropic</label>
+            <span id="estado-anthropic" class="estado-clave sin-configurar">Sin configurar</span>
+            <button type="button" id="quitar-anthropic" class="boton secundario pequeno" hidden>Quitar</button>
+          </div>
+          <p id="ayuda-anthropic" class="tenue descripcion-clave">Necesaria para el análisis completo, las explicaciones con palabras y las propuestas de reescritura. El análisis rápido funciona sin ella. La clave es tuya: al crearla aceptas las condiciones de Anthropic, que es quien te factura el uso de Claude.</p>
+          <input type="password" id="clave-anthropic" aria-describedby="ayuda-anthropic" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave de Anthropic">
         </div>
-        <p class="tenue descripcion-clave">Necesaria para el análisis completo, las explicaciones con palabras y las propuestas de reescritura. El análisis rápido funciona sin ella. La clave es tuya: al crearla aceptas las condiciones de Anthropic, que es quien te factura el uso de Claude.</p>
-        <input type="password" id="clave-anthropic" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave de Anthropic">
-      </div>
 
-      <div class="campo-clave">
-        <div class="cabecera-clave">
-          <label for="clave-pangram" class="etiqueta">Clave de Pangram (opcional)</label>
-          <span id="estado-pangram" class="estado-clave sin-configurar">Sin configurar</span>
-          <button type="button" id="quitar-pangram" class="boton secundario pequeno" hidden>Quitar</button>
+        <div class="campo-clave">
+          <div class="cabecera-clave">
+            <label for="clave-pangram" class="etiqueta">Clave de Pangram (opcional)</label>
+            <span id="estado-pangram" class="estado-clave sin-configurar">Sin configurar</span>
+            <button type="button" id="quitar-pangram" class="boton secundario pequeno" hidden>Quitar</button>
+          </div>
+          <p id="ayuda-pangram" class="tenue descripcion-clave">Opcional: sirve como segunda opinión junto a tu detector propio.</p>
+          <input type="password" id="clave-pangram" aria-describedby="ayuda-pangram" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave de Pangram">
         </div>
-        <p class="tenue descripcion-clave">Opcional: sirve como segunda opinión junto a tu detector propio.</p>
-        <input type="password" id="clave-pangram" autocomplete="off" spellcheck="false" placeholder="Pega aquí tu clave de Pangram">
-      </div>
 
-      <div class="fila-controles">
-        <button type="submit" id="boton-guardar-claves" class="boton">Guardar claves</button>
+        <div class="fila-controles">
+          <button type="submit" id="boton-guardar-claves" class="boton">Guardar claves</button>
+        </div>
+        <p id="mensaje-claves" class="mensaje-claves" aria-live="polite"></p>
       </div>
-      <p id="mensaje-claves" class="mensaje-claves" aria-live="polite"></p>
     </form>
 
-    <section class="caja panel-apariencia" aria-labelledby="titulo-apariencia">
-      <h3 id="titulo-apariencia">Apariencia</h3>
-      <p class="tenue">Los colores y el tamaño de la letra de las dos ventanas. El cambio se aplica al momento y se recuerda en este ordenador.</p>
-      <fieldset class="temas">
-        <legend class="solo-lector">Colores</legend>
-        <label class="tema-opcion"><input type="radio" name="tema" value="sistema"> <span class="muestra muestra-sistema" aria-hidden="true"></span> Como Windows <span class="tenue">(claro u oscuro según tu sistema)</span></label>
-        <label class="tema-opcion"><input type="radio" name="tema" value="claro"> <span class="muestra muestra-claro" aria-hidden="true"></span> Claro</label>
-        <label class="tema-opcion"><input type="radio" name="tema" value="oscuro"> <span class="muestra muestra-oscuro" aria-hidden="true"></span> Oscuro</label>
-        <label class="tema-opcion"><input type="radio" name="tema" value="papel"> <span class="muestra muestra-papel" aria-hidden="true"></span> Papel <span class="tenue">(sepia, descansado para leer mucho rato)</span></label>
-        <label class="tema-opcion"><input type="radio" name="tema" value="contraste"> <span class="muestra muestra-contraste" aria-hidden="true"></span> Alto contraste</label>
-      </fieldset>
-      <fieldset class="temas tamanos">
-        <legend class="etiqueta">Tamaño del texto</legend>
-        <label class="tema-opcion"><input type="radio" name="tamano" value="90"> Pequeño <span class="tenue">(90 %)</span></label>
-        <label class="tema-opcion"><input type="radio" name="tamano" value="100"> Normal <span class="tenue">(100 %)</span></label>
-        <label class="tema-opcion"><input type="radio" name="tamano" value="115"> Grande <span class="tenue">(115 %)</span></label>
-        <label class="tema-opcion"><input type="radio" name="tamano" value="130"> Más grande <span class="tenue">(130 %)</span></label>
-        <label class="tema-opcion"><input type="radio" name="tamano" value="150"> Muy grande <span class="tenue">(150 %)</span></label>
-      </fieldset>
-      <p class="tenue">En la ventana de Detectame también puedes agrandar todo con Ctrl y la rueda del ratón.</p>
+    <section class="ajuste panel-apariencia" aria-labelledby="titulo-apariencia">
+      <div class="ajuste-titulo">
+        <h3 id="titulo-apariencia">Apariencia</h3>
+        <p class="tenue">Los colores y el tamaño de la letra de las dos ventanas. El cambio se aplica al momento y se recuerda en este ordenador.</p>
+      </div>
+      <div class="ajuste-cuerpo">
+        <fieldset class="temas">
+          <legend class="etiqueta">Colores</legend>
+          <label class="tema-opcion"><input type="radio" name="tema" value="sistema"> <span class="muestra muestra-sistema" aria-hidden="true"></span> Como Windows <span class="tenue">(claro u oscuro según tu sistema)</span></label>
+          <label class="tema-opcion"><input type="radio" name="tema" value="claro"> <span class="muestra muestra-claro" aria-hidden="true"></span> Claro</label>
+          <label class="tema-opcion"><input type="radio" name="tema" value="oscuro"> <span class="muestra muestra-oscuro" aria-hidden="true"></span> Oscuro</label>
+          <label class="tema-opcion"><input type="radio" name="tema" value="papel"> <span class="muestra muestra-papel" aria-hidden="true"></span> Papel <span class="tenue">(sepia, descansado para leer mucho rato)</span></label>
+          <label class="tema-opcion"><input type="radio" name="tema" value="contraste"> <span class="muestra muestra-contraste" aria-hidden="true"></span> Alto contraste</label>
+        </fieldset>
+        <fieldset class="temas tamanos">
+          <legend class="etiqueta">Tamaño del texto</legend>
+          <label class="tema-opcion"><input type="radio" name="tamano" value="90"> Pequeño <span class="tenue">(90 %)</span></label>
+          <label class="tema-opcion"><input type="radio" name="tamano" value="100"> Normal <span class="tenue">(100 %)</span></label>
+          <label class="tema-opcion"><input type="radio" name="tamano" value="115"> Grande <span class="tenue">(115 %)</span></label>
+          <label class="tema-opcion"><input type="radio" name="tamano" value="130"> Más grande <span class="tenue">(130 %)</span></label>
+          <label class="tema-opcion"><input type="radio" name="tamano" value="150"> Muy grande <span class="tenue">(150 %)</span></label>
+        </fieldset>
+        <p class="tenue">En la ventana de Detectame también puedes agrandar todo con Ctrl y la rueda del ratón.</p>
+      </div>
     </section>
 
-    <section class="caja panel-legal" aria-labelledby="titulo-legal">
-      <h3 id="titulo-legal">Condiciones y privacidad</h3>
-      <p class="tenue">Qué puedes hacer con Detectame, qué se envía a Anthropic y a Pangram, qué se guarda en este ordenador y las licencias de los componentes de otros autores.</p>
-      <div class="fila-controles" role="group" aria-label="Documentos">
-        <button type="button" class="boton secundario" data-legal="condiciones" aria-controls="documento-legal">Condiciones de uso</button>
-        <button type="button" class="boton secundario" data-legal="privacidad" aria-controls="documento-legal">Aviso de privacidad</button>
-        <button type="button" class="boton secundario" data-legal="terceros" aria-controls="documento-legal">Componentes de terceros</button>
+    <section class="ajuste panel-teclado" aria-labelledby="titulo-teclado">
+      <div class="ajuste-titulo">
+        <h3 id="titulo-teclado">Teclado</h3>
       </div>
-      <p id="error-legal" class="error" role="alert" hidden></p>
-      <article id="documento-legal" class="documento-legal" tabindex="-1" hidden></article>
+      <div class="ajuste-cuerpo">
+        <label class="tema-opcion"><input type="checkbox" id="atajos-jk" aria-describedby="ayuda-atajos" checked> Ir al fragmento señalado siguiente y anterior con las teclas J y K</label>
+        <p id="ayuda-atajos" class="tenue">Funcionan en las dos ventanas, nunca mientras escribes en un campo o en el texto que corriges. Si usas el dictado por voz, desactívalas para que una palabra con j o k no cambie el fragmento.</p>
+      </div>
+    </section>
+
+    <section class="ajuste panel-bienvenida" aria-labelledby="titulo-ajuste-bienvenida">
+      <div class="ajuste-titulo">
+        <h3 id="titulo-ajuste-bienvenida">Primeros pasos</h3>
+      </div>
+      <div class="ajuste-cuerpo">
+        <p class="tenue">Los tres pasos del primer día: analizar un texto, añadir tus libros y conectar la clave.</p>
+        <div class="fila-controles"><button type="button" id="ver-bienvenida" class="boton secundario">Ver la bienvenida otra vez</button></div>
+      </div>
+    </section>
+
+    <section class="ajuste panel-legal" aria-labelledby="titulo-legal">
+      <div class="ajuste-titulo">
+        <h3 id="titulo-legal">Condiciones y privacidad</h3>
+        <p class="tenue">Qué puedes hacer con Detectame, qué se envía a Anthropic y a Pangram, qué se guarda en este ordenador y las licencias de los componentes de otros autores.</p>
+      </div>
+      <div class="ajuste-cuerpo">
+        <div class="fila-controles" role="group" aria-label="Documentos">
+          <button type="button" class="boton secundario" data-legal="condiciones" aria-controls="documento-legal">Condiciones de uso</button>
+          <button type="button" class="boton secundario" data-legal="privacidad" aria-controls="documento-legal">Aviso de privacidad</button>
+          <button type="button" class="boton secundario" data-legal="terceros" aria-controls="documento-legal">Componentes de terceros</button>
+        </div>
+        <p id="error-legal" class="error" role="alert" hidden></p>
+        <article id="documento-legal" class="documento-legal" tabindex="-1" hidden></article>
+      </div>
     </section>
     <p id="version-app" class="tenue version-app"></p>
   </section>
 
-  <section id="vista-cerrado" class="caja pantalla-cerrado" aria-live="polite" hidden>
-    <h2>Detectame se ha cerrado</h2>
+  <section id="vista-cerrado" class="caja pantalla-cerrado" aria-labelledby="titulo-cerrado" hidden>
+    <h2 id="titulo-cerrado" tabindex="-1">Detectame se ha cerrado</h2>
     <p>Ya puedes cerrar esta pestaña. Para volver a abrirlo, usa su acceso directo.</p>
   </section>
 </main>
+<script src="/static/nucleo.js"></script>
 <script src="/static/comun.js"></script>
 <script src="/static/app.js"></script>
 </body>

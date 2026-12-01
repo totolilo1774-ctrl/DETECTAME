@@ -207,15 +207,28 @@ def test_completo_sin_clave_422_y_rapido_funciona(rutas):
     assert cliente.get("/api/estado").json()["claude"] is False
 
 
-def test_error_del_analisis_en_espanol(rutas):
+def test_error_del_analisis_en_espanol(rutas, monkeypatch):
+    def romper(*_, **__):
+        raise RuntimeError("se ha roto el cable")
+
+    monkeypatch.setattr(web, "vista_informe", romper)
+    cliente = TestClient(app_prueba(deps(), rutas))
+    estado = esperar(cliente, analizar(cliente).json()["tarea"])
+    assert estado["estado"] == "error" and "informe" not in estado
+    assert estado["error"] == "No se ha podido terminar el análisis: se ha roto el cable"
+
+
+def test_un_fallo_raro_de_claude_no_tira_el_analisis(rutas):
     def romper(**_):
         raise RuntimeError("se ha roto el cable")
 
     claude = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=romper)))
     cliente = TestClient(app_prueba(deps(claude=claude), rutas))
     estado = esperar(cliente, analizar(cliente).json()["tarea"])
-    assert estado["estado"] == "error" and "informe" not in estado
-    assert estado["error"] == "No se ha podido terminar el análisis: se ha roto el cable"
+    assert estado["estado"] == "hecho"
+    avisos = estado["informe"]["avisos"]
+    assert any("no lo ha podido leer Claude: error interno del programa" in a for a in avisos)
+    assert not any("se ha roto el cable" in a for a in avisos)
 
 
 def test_tarea_desconocida_404(cliente):
@@ -483,7 +496,7 @@ def test_entrenar_devuelve_medicion_y_recarga(cliente, rutas, monkeypatch):
 
     monkeypatch.setattr(web, "puede_entrenar", lambda base: (True, ""))
     monkeypatch.setattr(web, "entrenar", entrenar_falso)
-    monkeypatch.setattr(web.Detector, "cargar", classmethod(lambda cls, ruta: DetectorFalso(0.5)))
+    monkeypatch.setattr(web.Detector, "abrir", classmethod(lambda cls, ruta: (DetectorFalso(0.5), None)))
     r = cliente.post("/api/entrenar")
     assert r.status_code == 200 and r.json()["resumen"]["aciertos"] == "90 %"
     assert llamadas == [rutas.modelo]
@@ -1022,3 +1035,214 @@ def test_la_pagina_no_cuenta_palabras_ni_decide_categorias():
     assert "/api/recomponer" in js
     assert not re.search(r"match\(/\\[wS]\+/g", js)
     assert ">= 70" not in js and "<= 30" not in js and "pctEspanol" not in js
+
+
+# --- Arranque ligero, fallos de Claude, trabajos que no se pisan y memoria --------------------
+
+class ClaudeRoto:
+    """Forma de `anthropic.Anthropic` que siempre falla."""
+
+    def __init__(self, error=None):
+        self.error = error or ConnectionError("sin red")
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **kwargs):
+        raise self.error
+
+
+def test_arranque_no_importa_los_sdk_ni_scikit_learn(tmp_path):
+    import subprocess
+    import sys
+
+    codigo = (
+        "import sys; from detectame.web import app_desde_entorno; "
+        f"app = app_desde_entorno({{'DETECTAME_DATOS': r'{tmp_path / 'd'}', "
+        "'ANTHROPIC_API_KEY': 'sk-prueba', 'PANGRAM_API_KEY': 'pg-prueba'}); "
+        "e = app.state.detectame; "
+        "print(e.deps.claude is not None, e.deps.pangram is not None, "
+        "[m for m in ('anthropic', 'pangram', 'sklearn', 'scipy', 'joblib') if m in sys.modules])"
+    )
+    raiz = Path(__file__).resolve().parents[1]
+    r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, timeout=300, cwd=raiz)
+    assert r.stdout.strip() == "True True []", r.stderr[-2000:]
+
+
+def test_cliente_diferido_se_crea_al_usarlo():
+    creados = []
+
+    def fabrica():
+        creados.append(1)
+        return SimpleNamespace(beta="real")
+
+    c = web.ClienteDiferido(fabrica)
+    assert creados == []
+    assert c.beta == "real" and c.beta == "real" and creados == [1]
+
+
+def test_detector_ilegible_se_avisa_en_alimentar(tmp_path):
+    datos = tmp_path / "d"
+    datos.mkdir()
+    (datos / "modelo.joblib").write_bytes(b"no es un modelo")
+    cliente = TestClient(base_url=LOCAL, app=web.app_desde_entorno({"DETECTAME_DATOS": str(datos)}))
+    libros = cliente.get("/api/libros").json()
+    assert libros["aviso_detector"].startswith("Hay que volver a entrenar el detector: ")
+    assert libros["medicion"] is None and cliente.get("/api/estado").json()["detector"] is False
+
+
+def test_sin_problemas_no_hay_aviso_de_detector(cliente):
+    assert cliente.get("/api/libros").json()["aviso_detector"] is None
+
+
+def test_entrenar_mientras_se_recalcula_409(cliente, monkeypatch):
+    from detectame.referencia import BaseReferencia
+
+    monkeypatch.setattr(web, "puede_entrenar", lambda base: (True, ""))
+    respuestas = []
+    monkeypatch.setattr(
+        BaseReferencia, "recalcular",
+        lambda self, progreso=None, todo=False: respuestas.append(cliente.post("/api/entrenar")) or [],
+    )
+    assert cliente.post("/api/recalcular?todo=1").status_code == 200
+    assert respuestas[0].status_code == 409
+    assert respuestas[0].json()["error"] == web.ESPERA_RECALCULO
+
+
+def test_recalcular_mientras_se_entrena_409(cliente, monkeypatch):
+    medicion = Medicion(0.9, 0.03, None, 0.85, 10, "2026-11-28T10:00:00", 300_000)
+    respuestas = []
+
+    def entrenar_lento(base, ruta):
+        respuestas.append(cliente.post("/api/recalcular?todo=1"))
+        respuestas.append(cliente.post("/api/entrenar"))
+        return medicion
+
+    monkeypatch.setattr(web, "puede_entrenar", lambda base: (True, ""))
+    monkeypatch.setattr(web, "entrenar", entrenar_lento)
+    assert cliente.post("/api/entrenar").status_code == 200
+    assert [r.status_code for r in respuestas] == [409, 409]
+    assert respuestas[0].json()["error"] == web.ESPERA_ENTRENAMIENTO
+    assert "Ya se está entrenando" in respuestas[1].json()["error"]
+    assert cliente.post("/api/recalcular").status_code == 200  # al terminar, se puede
+
+
+def test_analisis_completo_con_claude_caido_entrega_el_resto(rutas):
+    from detectame.demo import DetectorDemo
+
+    cliente = TestClient(app_prueba(deps(claude=ClaudeRoto(), detector=DetectorDemo()), rutas))
+    estado = esperar(cliente, analizar(cliente, nivel="completo").json()["tarea"])
+    assert estado["estado"] == "hecho"
+    inf = estado["informe"]
+    assert inf["grupos"] and inf["bloques_fallidos"][0]["servicio"] == "Claude"
+    assert any("no lo ha podido leer Claude: no hay conexión con Claude" in a for a in inf["avisos"])
+
+
+BLOQUE_REANALIZAR = (
+    "En definitiva, el pueblo permanecía tranquilo aquella mañana de otoño. "
+    "Nadie dijo una palabra mientras dejaba el abrigo mojado sobre la silla rota."
+)
+
+
+def test_reanalizar_con_claude_caido_conserva_los_hallazgos(rutas):
+    cliente = TestClient(app_prueba(deps(claude=ClaudeRoto()), rutas))
+    previos = [
+        {"cita": "Nadie dijo una palabra", "rasgos": [], "explicacion": "Suena plano.", "sugerencia": "Varía.",
+         "intensidad": 2, "opinion_del_modelo": True},
+        {"cita": "una frase que ya no está en el tramo", "explicacion": "x"},
+    ]
+    r = cliente.post("/api/reanalizar_bloque", json={
+        "texto": BLOQUE_REANALIZAR, "modo": "corrector", "nivel": "completo", "hallazgos_previos": previos,
+    })
+    assert r.status_code == 200
+    d = r.json()
+    [h] = d["hallazgos"]
+    ini = BLOQUE_REANALIZAR.index("Nadie dijo una palabra")
+    assert (h["tramo"]["inicio"], h["tramo"]["fin"]) == (ini, ini + len("Nadie dijo una palabra"))
+    assert h["explicacion"] == "Suena plano." and h["intensidad"] == 2
+    assert d["claude_fallo"] is True and any(m["tipo"] == "hallazgo" for m in d["marcas"])
+    assert "se conservan" in d["aviso"] and "no hay conexión con Claude" in d["aviso"]
+
+
+def test_reanalizar_con_claude_caido_sin_previos_lo_dice(rutas):
+    cliente = TestClient(app_prueba(deps(claude=ClaudeRoto(KeyError("x"))), rutas))
+    r = cliente.post("/api/reanalizar_bloque", json={"texto": BLOQUE_REANALIZAR, "modo": "corrector", "nivel": "completo"})
+    d = r.json()
+    assert r.status_code == 200 and d["hallazgos"] == [] and d["claude_fallo"] is True
+    assert "error interno" in d["aviso"] and "KeyError" not in d["aviso"]
+
+
+def test_reanalizar_bien_no_marca_fallo(rutas):
+    cliente = TestClient(app_prueba(deps(), rutas))
+    r = cliente.post("/api/reanalizar_bloque", json={"texto": BLOQUE_REANALIZAR, "modo": "corrector", "nivel": "completo"})
+    assert r.json()["claude_fallo"] is False and "aviso" not in r.json()
+
+
+def _lanzar(cliente, modo="corrector"):
+    tarea = analizar(cliente, nivel="rapido", modo=modo).json()["tarea"]
+    esperar(cliente, tarea)
+    return tarea
+
+
+def test_tareas_terminadas_se_podan(rutas, monkeypatch):
+    reloj = [1000.0]
+    monkeypatch.setattr(web, "_ahora", lambda: reloj[0])
+    app = app_prueba(deps(), rutas)
+    cliente = TestClient(app)
+    viejas = [_lanzar(cliente) for _ in range(3)]
+    juez = _lanzar(cliente, "juez")
+    reloj[0] += 2 * 3600  # dos horas después
+    nueva = _lanzar(cliente)
+    vivas = set(app.state.detectame.tareas)
+    assert vivas == {nueva, juez}  # la última de cada modo; lo de hace más de una hora, fuera
+    assert cliente.get(f"/api/tareas/{viejas[0]}").status_code == 404
+
+
+def test_tareas_recientes_tienen_tope(rutas, monkeypatch):
+    monkeypatch.setattr(web, "_ahora", lambda: 5.0)
+    monkeypatch.setattr(web, "MAX_TAREAS", 3)
+    app = app_prueba(deps(), rutas)
+    cliente = TestClient(app)
+    ids = [_lanzar(cliente) for _ in range(6)]
+    assert set(app.state.detectame.tareas) == set(ids[-3:])
+
+def test_sin_componente_de_pangram_se_dice_claro(monkeypatch):
+    import builtins
+
+    from detectame.analisis import analizar as analizar_texto
+    from detectame.pangram_cliente import SIN_COMPONENTE
+    from tests.test_analisis import deps_falsas
+
+    texto = parrafos(3, 60)
+    d = deps_falsas(texto)
+    d.pangram = web.cliente_pangram("pg-prueba")
+    original = builtins.__import__
+
+    def sin_pangram(nombre, *a, **k):
+        if nombre.split(".")[0] == "pangram":
+            raise ImportError(nombre)
+        return original(nombre, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", sin_pangram)
+    inf = analizar_texto(texto, "juez", d)
+    assert inf.hallazgos  # Claude sigue funcionando
+    assert any(a.startswith("No se ha podido cargar el componente de Pangram") for a in inf.avisos)
+    assert SIN_COMPONENTE in inf.avisos and not any("formato esperado" in a for a in inf.avisos)
+
+
+def test_reanalizar_conserva_la_opinion_del_modelo(rutas):
+    cliente = TestClient(app_prueba(deps(claude=ClaudeRoto()), rutas))
+    previos = [
+        {"cita": "el pueblo permanecía tranquilo aquella mañana", "rasgos": ["cabe_destacar"], "explicacion": "a",
+         "opinion_del_modelo": False},
+        {"cita": "Nadie dijo una palabra", "rasgos": [], "explicacion": "b", "opinion_del_modelo": True},
+        {"cita": "dejaba el abrigo mojado", "rasgos": ["rasgo_inventado"], "explicacion": "c", "opinion_del_modelo": False},
+        {"cita": "Nadie dijo una palabra", "explicacion": "repetido"},
+    ]
+    r = cliente.post("/api/reanalizar_bloque", json={
+        "texto": BLOQUE_REANALIZAR, "modo": "corrector", "nivel": "completo", "hallazgos_previos": previos,
+    }).json()
+    por_explicacion = {h["explicacion"]: h for h in r["hallazgos"]}
+    assert set(por_explicacion) == {"a", "b", "c"}  # el repetido no se duplica
+    assert por_explicacion["a"]["opinion_del_modelo"] is False and por_explicacion["a"]["rasgos"] == ["cabe_destacar"]
+    assert por_explicacion["b"]["opinion_del_modelo"] is True
+    assert por_explicacion["c"]["opinion_del_modelo"] is True and por_explicacion["c"]["rasgos"] == []
+    assert [h["tramo"]["inicio"] for h in r["hallazgos"]] == sorted(h["tramo"]["inicio"] for h in r["hallazgos"])

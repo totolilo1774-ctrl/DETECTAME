@@ -1,5 +1,6 @@
 import json
 import random
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -112,7 +113,7 @@ def espiar_particiones(monkeypatch):
                     vistos.libros_por_particion.append((set(g[tr]), set(g[te])))
                     yield tr, te
 
-        mp.setattr(det, "GroupKFold", Espia)
+        mp.setattr("sklearn.model_selection.GroupKFold", Espia)
         return vistos
 
     return lambda mp=monkeypatch: espiar(mp)
@@ -282,9 +283,7 @@ def test_asigna_coincidencias_al_grupo_donde_empiezan(detector_entrenado):
 def test_sin_empuje_hacia_ia_no_hay_contribuciones(detector_entrenado):
     humano = _grupo({"variacion_frases": 0.9, "riqueza_lexica": 0.85, "inicios_repetidos": 0.0, "longitud_media_frase": 10.0})
     # Con todos los coeficientes a cero ningún rasgo empuja hacia la IA
-    pipe = detector_entrenado._pipe
-    clf = pipe.named_steps["clf"]
-    clf.coef_ = np.zeros_like(clf.coef_)
+    detector_entrenado._coef = np.zeros_like(detector_entrenado._coef)
     [p] = detector_entrenado.predecir([humano], [], cargar_rasgos())
     assert p.contribuciones == []
     assert p.texto.endswith("IA. Ningún rasgo empuja hacia la IA en este fragmento.")
@@ -318,13 +317,10 @@ def test_nombre_de_metrica_segun_signo():
 
 def _fijar_modelo(detector, coefs, medias=None):
     """Sustituye coeficientes y estandarizador para forzar un caso concreto."""
-    clf = detector._pipe.named_steps["clf"]
-    sc = detector._pipe.named_steps["scaler"]
-    clf.coef_ = np.array([[coefs.get(f, 0.0) for f in detector._features]])
-    clf.intercept_ = np.zeros(1)
-    sc.mean_ = np.array([(medias or {}).get(f, 0.0) for f in detector._features])
-    sc.scale_ = np.ones(len(detector._features))
-    sc.var_ = np.ones(len(detector._features))
+    detector._coef = np.array([coefs.get(f, 0.0) for f in detector._features])
+    detector._intercepto = 0.0
+    detector._media = np.array([(medias or {}).get(f, 0.0) for f in detector._features])
+    detector._escala = np.ones(len(detector._features))
 
 
 def test_rasgo_con_coeficiente_negativo_y_sin_coincidencias_no_se_cita(detector_entrenado):
@@ -395,7 +391,172 @@ def test_cargar_conserva_la_medicion(detector_entrenado, base_sintetica, tmp_pat
     assert detector_entrenado.medicion.aciertos > 0.9
 
 
+def _pipe_guardado(ruta):
+    import joblib
+
+    return joblib.load(ruta)["pipe"]
+
+
+def test_json_guarda_lo_que_necesita_la_prediccion(base_sintetica, tmp_path):
+    import sklearn
+
+    entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    datos = json.loads((tmp_path / "modelo.json").read_text(encoding="utf-8"))
+    inf = datos["inferencia"]
+    n = len(datos["features"])
+    assert inf["features"] == datos["features"] and inf["formato"] == det.FORMATO_INFERENCIA
+    assert len(inf["media"]) == len(inf["escala"]) == len(inf["coef"]) == n
+    assert isinstance(inf["intercepto"], float) and inf["version_sklearn"] == sklearn.__version__
+
+
+def test_probabilidades_numpy_iguales_a_sklearn(base_sintetica, tmp_path):
+    entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    detector = Detector.cargar(tmp_path / "modelo.joblib")
+    pipe = _pipe_guardado(tmp_path / "modelo.joblib")
+    X, _, _, _ = base_sintetica.filas_entrenamiento()
+    matriz = np.array([[f[k] for k in detector._features] for f in X])
+    rng = np.random.default_rng(0)
+    extremos = matriz[:50] * rng.uniform(-30, 30, size=(50, matriz.shape[1]))  # colas: z muy grandes
+    for M in (matriz, extremos):
+        np.testing.assert_allclose(detector.probabilidades(M), pipe.predict_proba(M)[:, 1], rtol=0, atol=1e-12)
+
+
+def test_predecir_usa_las_mismas_probabilidades(detector_entrenado):
+    g = metricas_uniformes()
+    [p] = detector_entrenado.predecir(g, [], cargar_rasgos())
+    assert p.probabilidad_ia == pytest.approx(float(detector_entrenado.probabilidades(detector_entrenado._vector(g, []))[0]), abs=1e-15)
+
+
+def test_cargar_no_importa_sklearn(base_sintetica, tmp_path):
+    import subprocess
+    import sys
+
+    entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    codigo = (
+        "import sys; from detectame.detector import Detector; "
+        f"d = Detector.cargar(r'{tmp_path / 'modelo.joblib'}'); "
+        "print(d is not None, [m for m in ('sklearn', 'scipy', 'joblib') if m in sys.modules])"
+    )
+    raiz = Path(__file__).resolve().parents[1]
+    r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, timeout=300, cwd=raiz)
+    assert r.stdout.strip() == "True []", r.stderr
+
+
+def _modelo_antiguo(base, tmp_path):
+    """Como lo dejaba la versión anterior: joblib + un JSON solo con la medición."""
+    entrenar(base, tmp_path / "modelo.joblib")
+    ruta_json = tmp_path / "modelo.json"
+    datos = json.loads(ruta_json.read_text(encoding="utf-8"))
+    del datos["inferencia"]
+    ruta_json.write_text(json.dumps(datos), encoding="utf-8")
+    return tmp_path / "modelo.joblib"
+
+
+def test_migra_un_modelo_antiguo_y_escribe_el_json(base_sintetica, tmp_path):
+    ruta = _modelo_antiguo(base_sintetica, tmp_path)
+    detector, aviso = Detector.abrir(ruta)
+    assert aviso is None and detector is not None and detector.medicion.aciertos > 0.9
+    assert "inferencia" in json.loads((tmp_path / "modelo.json").read_text(encoding="utf-8"))
+    X = np.zeros((3, len(detector._features)))
+    np.testing.assert_allclose(detector.probabilidades(X), _pipe_guardado(ruta).predict_proba(X)[:, 1], atol=1e-12)
+
+
+def test_migra_sin_json(base_sintetica, tmp_path):
+    ruta = _modelo_antiguo(base_sintetica, tmp_path)
+    (tmp_path / "modelo.json").unlink()
+    detector, aviso = Detector.abrir(ruta)
+    assert detector is not None and aviso is None and (tmp_path / "modelo.json").exists()
+
+
+def test_modelo_ilegible_lo_dice(tmp_path):
+    (tmp_path / "modelo.joblib").write_bytes(b"esto no es un modelo")
+    detector, aviso = Detector.abrir(tmp_path / "modelo.joblib")
+    assert detector is None
+    assert aviso.startswith("Hay que volver a entrenar el detector: el modelo guardado no se puede leer")
+    assert "Entrenar" in aviso
+
+
+def test_json_danado_sin_joblib_lo_dice(base_sintetica, tmp_path):
+    entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    (tmp_path / "modelo.joblib").unlink()
+    ruta_json = tmp_path / "modelo.json"
+    datos = json.loads(ruta_json.read_text(encoding="utf-8"))
+    datos["inferencia"]["coef"] = datos["inferencia"]["coef"][:-1]
+    ruta_json.write_text(json.dumps(datos), encoding="utf-8")
+    detector, aviso = Detector.abrir(tmp_path / "modelo.joblib")
+    assert detector is None and "dañado" in aviso
+
+
+def test_solo_json_basta(base_sintetica, tmp_path):
+    """Sin el joblib (o sin scikit-learn), el JSON sigue sirviendo para predecir."""
+    entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    (tmp_path / "modelo.joblib").unlink()
+    detector, aviso = Detector.abrir(tmp_path / "modelo.joblib")
+    assert detector is not None and aviso is None
+
+
+def test_migrar_sin_sklearn_lo_dice(base_sintetica, tmp_path, monkeypatch):
+    import builtins
+
+    ruta = _modelo_antiguo(base_sintetica, tmp_path)
+    original = builtins.__import__
+
+    def sin_sklearn(nombre, *a, **k):
+        if nombre.split(".")[0] in ("sklearn", "joblib"):
+            raise ImportError(nombre)
+        return original(nombre, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", sin_sklearn)
+    detector, aviso = Detector.abrir(ruta)
+    assert detector is None and "no trae lo necesario" in aviso
+
+
+def test_sin_modelo_no_hay_aviso(tmp_path):
+    assert Detector.abrir(tmp_path / "modelo.joblib") == (None, None)
+
+
 def test_reentreno_tras_crecer(detector_entrenado, base_sintetica, libro_extra):
     assert not detector_entrenado.necesita_reentreno(base_sintetica)
     base_sintetica.alimentar(libro_extra, "X", "Z", 1950, "clasicos")  # +15 %
     assert detector_entrenado.necesita_reentreno(base_sintetica)
+
+
+def _cambiar_inferencia(tmp_path, base, **cambios):
+    entrenar(base, tmp_path / "modelo.joblib")
+    ruta_json = tmp_path / "modelo.json"
+    datos = json.loads(ruta_json.read_text(encoding="utf-8"))
+    for clave, valor in cambios.items():
+        if callable(valor):
+            valor(datos["inferencia"])
+        else:
+            datos["inferencia"][clave] = valor
+    ruta_json.write_text(json.dumps(datos), encoding="utf-8")
+
+
+def test_otra_version_de_medida_obliga_a_reentrenar(base_sintetica, tmp_path):
+    from detectame.referencia import VERSION_MEDIDA
+
+    _cambiar_inferencia(tmp_path, base_sintetica, version_medida="1/40")
+    assert json.loads((tmp_path / "modelo.json").read_text(encoding="utf-8"))["inferencia"]["version_medida"] != VERSION_MEDIDA
+    detector, aviso = Detector.abrir(tmp_path / "modelo.joblib")  # aunque esté el joblib: no se «convierte»
+    assert detector is None
+    assert aviso.startswith("Hay que volver a entrenar el detector: se entrenó con otra forma de medir")
+
+
+def test_columna_que_ya_no_existe_obliga_a_reentrenar(base_sintetica, tmp_path):
+    def renombrar(inf):
+        inf["features"][0] = "metrica_retirada"
+
+    _cambiar_inferencia(tmp_path, base_sintetica, _f=renombrar)
+    (tmp_path / "modelo.joblib").unlink()
+    detector, aviso = Detector.abrir(tmp_path / "modelo.joblib")
+    assert detector is None and "otra forma de medir" in aviso
+
+
+def test_json_guarda_la_version_de_medida(base_sintetica, tmp_path):
+    from detectame.metricas import METRICAS as LISTA
+    from detectame.referencia import VERSION_MEDIDA
+
+    entrenar(base_sintetica, tmp_path / "modelo.joblib")
+    inf = json.loads((tmp_path / "modelo.json").read_text(encoding="utf-8"))["inferencia"]
+    assert inf["version_medida"] == VERSION_MEDIDA and inf["metricas"] == list(LISTA)

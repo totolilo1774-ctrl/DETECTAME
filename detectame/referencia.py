@@ -13,8 +13,10 @@ import os
 import posixpath
 import re
 import sqlite3
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
+from array import array
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -183,13 +185,55 @@ def _medir_en_paralelo(tareas: list, n_procesos: int, guardar: Callable) -> list
 _COLUMNAS_LIBRO = "id, autor, titulo, anio, capa, ruta, palabras, huella"
 
 
+# --- Caché de valores ordenados, compartida por todas las conexiones del proceso -------------
+# Cada petición y cada análisis abre su propia BaseReferencia (SQLite no se comparte entre hilos),
+# pero leer y ordenar cada métrica de toda la base cuesta segundos: las listas ordenadas se guardan
+# aquí, por archivo, con la «firma» del archivo cuando se leyeron. Cualquier escritura cambia la
+# firma (contador de cambios de la cabecera de SQLite, tamaño y fecha), así que una lista vieja no
+# se vuelve a usar; además, las escrituras de BaseReferencia la borran en el acto.
+
+_COMPARTIDA: dict[str, tuple[object, dict]] = {}
+_CERROJO_COMPARTIDA = threading.Lock()
+
+
+def _firma(ruta: Path) -> object | None:
+    """Cambia con cada transacción que escribe en la base. None si no se puede leer (sin caché)."""
+    try:
+        with open(ruta, "rb") as f:
+            f.seek(24)
+            contador = f.read(4)  # «file change counter» de la cabecera de SQLite
+        st = os.stat(ruta)
+        try:
+            w = os.stat(f"{ruta}-wal")
+            wal = (w.st_size, w.st_mtime_ns)
+        except OSError:
+            wal = None
+        return contador, st.st_size, st.st_mtime_ns, wal
+    except OSError:
+        return None
+
+
+def invalidar_cache_compartida(ruta: Path | None = None) -> None:
+    with _CERROJO_COMPARTIDA:
+        if ruta is None:
+            _COMPARTIDA.clear()
+        else:
+            _COMPARTIDA.pop(_clave_ruta(ruta), None)
+
+
+def _clave_ruta(ruta: Path) -> str:
+    return os.path.normcase(os.path.abspath(ruta))
+
+
 class BaseReferencia:
     def __init__(self, ruta: Path):
         self.ruta = Path(ruta)
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
         self._con = sqlite3.connect(self.ruta)
         self._con.execute("PRAGMA foreign_keys = ON")
-        self._cache: dict[tuple[str, tuple[str, ...]], list[float]] = {}
+        # Lo leído por esta conexión: listas ordenadas y consultas pequeñas que el análisis repite miles de
+        # veces (palabras por capa, fuentes de control, frecuencias). Se vacía con cada escritura.
+        self._cache: dict[tuple, object] = {}
         columnas = ", ".join(f"{m} REAL NOT NULL" for m in METRICAS)
         existia = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'libros'").fetchone() is not None
         tenia_tabla = self._con.execute("SELECT 1 FROM sqlite_master WHERE name = 'parrafos_rasgos'").fetchone()
@@ -258,6 +302,8 @@ class BaseReferencia:
                         "INSERT OR IGNORE INTO libros_version (libro_id, version) SELECT id, ? FROM libros",
                         (VERSION_MEDIDA,),
                     )
+        if sin_id:
+            invalidar_cache_compartida(self.ruta)
         if self.hay_pendientes():
             self.avisos_apertura.append(AVISO_METRICAS_ANTIGUAS)
 
@@ -285,6 +331,11 @@ class BaseReferencia:
 
     def cerrar(self) -> None:
         self._con.close()
+
+    def _invalidar(self) -> None:
+        """Tras escribir: lo memorizado (aquí y en la caché compartida) ya no vale."""
+        self._cache.clear()
+        invalidar_cache_compartida(self.ruta)
 
     # --- alimentar -----------------------------------------------------------
 
@@ -339,7 +390,7 @@ class BaseReferencia:
                 (autor, titulo, ANIO_DESCONOCIDO if anio is None else anio, capa, str(ruta_archivo), palabras, huella),
             )
             self._guardar_cifras(cur.lastrowid, texto)
-        self._cache.clear()
+        self._invalidar()
         return Libro(cur.lastrowid, autor, titulo, anio, capa, str(ruta_archivo), palabras, huella)
 
     # --- gestión -------------------------------------------------------------
@@ -355,7 +406,7 @@ class BaseReferencia:
     def quitar(self, libro_id: int) -> None:
         with self._con:
             self._con.execute("DELETE FROM libros WHERE id = ?", (libro_id,))
-        self._cache.clear()
+        self._invalidar()
 
     def pendientes(self) -> list[Libro]:
         """Libros medidos con otra definición de las métricas (o sin versión): los que «Recalcular» rehace."""
@@ -444,7 +495,7 @@ class BaseReferencia:
             self.avisos_apertura.append(AVISO_METRICAS_ANTIGUAS)
         elif not quedan and AVISO_METRICAS_ANTIGUAS in self.avisos_apertura:
             self.avisos_apertura.remove(AVISO_METRICAS_ANTIGUAS)
-        self._cache.clear()
+        self._invalidar()
         return [avisos[n] for n in sorted(avisos)]
 
     # --- consultas -----------------------------------------------------------
@@ -457,19 +508,30 @@ class BaseReferencia:
         capas = tuple(capas)
         if not capas:
             return 0
-        fila = self._con.execute(
-            f"SELECT COALESCE(SUM(palabras), 0) FROM libros WHERE capa IN ({self._marcadores(capas)})", capas
-        ).fetchone()
-        return fila[0]
+        clave = ("palabras", capas)
+        if clave not in self._cache:
+            self._cache[clave] = self._con.execute(
+                f"SELECT COALESCE(SUM(palabras), 0) FROM libros WHERE capa IN ({self._marcadores(capas)})", capas
+            ).fetchone()[0]
+        return self._cache[clave]
 
-    def _valores_ordenados(self, metrica: str, capa: str | None) -> list[float]:
+    def _valores_ordenados(self, metrica: str, capa: str | None) -> array:
         if metrica not in METRICAS:
             raise ValueError(f"Métrica desconocida: {metrica}.")
         capas = CAPAS_ORIGINALES if capa is None else (capa,)
         clave = (metrica, capas)
         valores = self._cache.get(clave)
+        if valores is not None:
+            return valores
+        firma = _firma(self.ruta)
+        archivo = _clave_ruta(self.ruta)
+        with _CERROJO_COMPARTIDA:
+            entrada = _COMPARTIDA.get(archivo)
+            if firma is not None and entrada is not None and entrada[0] == firma:
+                valores = entrada[1].get(clave)
         if valores is None:
-            valores = [
+            # array('d'): la cuarta parte de memoria que una lista de floats; bisect funciona igual.
+            valores = array("d", (
                 f[0]
                 for f in self._con.execute(
                     f"SELECT p.{metrica} FROM parrafos p JOIN libros l ON l.id = p.libro_id "
@@ -477,8 +539,15 @@ class BaseReferencia:
                     f"SELECT 1 FROM parrafos_sin_medir s WHERE s.parrafo_id = p.id AND s.metrica = ?) ORDER BY 1",
                     (*capas, metrica),
                 )
-            ]
-            self._cache[clave] = valores
+            ))
+            if firma is not None and not self._con.in_transaction:
+                with _CERROJO_COMPARTIDA:
+                    entrada = _COMPARTIDA.get(archivo)
+                    if entrada is None or entrada[0] != firma:
+                        entrada = (firma, {})
+                        _COMPARTIDA[archivo] = entrada
+                    entrada[1][clave] = valores
+        self._cache[clave] = valores
         return valores
 
     def percentil(self, metrica: str, valor: float, capa: str | None = None) -> float | None:
@@ -496,16 +565,22 @@ class BaseReferencia:
 
     def frecuencia(self, rasgo_id: str, capa: str | None = None) -> tuple[int, int] | None:
         capas = CAPAS_ORIGINALES if capa is None else (capa,)
+        clave = ("frecuencia", rasgo_id, capas)
+        if clave in self._cache:
+            return self._cache[clave]
         marcas = self._marcadores(capas)
         n_libros = self._con.execute(f"SELECT COUNT(*) FROM libros WHERE capa IN ({marcas})", capas).fetchone()[0]
         if not n_libros:
-            return None
-        apariciones = self._con.execute(
-            f"SELECT COALESCE(SUM(r.apariciones), 0) FROM rasgos r JOIN libros l ON l.id = r.libro_id "
-            f"WHERE r.rasgo_id = ? AND l.capa IN ({marcas})",
-            (rasgo_id, *capas),
-        ).fetchone()[0]
-        return apariciones, self.palabras(capas)
+            resultado = None
+        else:
+            apariciones = self._con.execute(
+                f"SELECT COALESCE(SUM(r.apariciones), 0) FROM rasgos r JOIN libros l ON l.id = r.libro_id "
+                f"WHERE r.rasgo_id = ? AND l.capa IN ({marcas})",
+                (rasgo_id, *capas),
+            ).fetchone()[0]
+            resultado = (apariciones, self.palabras(capas))
+        self._cache[clave] = resultado
+        return resultado
 
     # --- entrenamiento -------------------------------------------------------
 
@@ -514,8 +589,11 @@ class BaseReferencia:
         distinguir mayúsculas («Claude Opus 5.5» y «Claude Haiku» son la misma IA, «claude»), porque
         el detector tiene que aprender de casas distintas (decisión del autor, 29-11-2026).
         «Autor desconocido» no cuenta: no dice qué IA escribió el texto."""
-        filas = self._con.execute("SELECT DISTINCT autor FROM libros WHERE capa = ?", (CAPA_CONTROL,))
-        return {k for (autor,) in filas if (k := _familia_ia(autor))}
+        clave = ("fuentes_control",)
+        if clave not in self._cache:
+            filas = self._con.execute("SELECT DISTINCT autor FROM libros WHERE capa = ?", (CAPA_CONTROL,))
+            self._cache[clave] = frozenset(k for (autor,) in filas if (k := _familia_ia(autor)))
+        return set(self._cache[clave])
 
     def nombres_control(self) -> list[str]:
         """Las mismas IA que `fuentes_control`, con el nombre tal como se escribió la primera vez, en orden alfabético."""
@@ -538,7 +616,7 @@ class BaseReferencia:
                 "UPDATE libros SET autor = ?, titulo = ?, anio = ? WHERE id = ?",
                 (autor, titulo, ANIO_DESCONOCIDO if anio is None else anio, libro_id),
             )
-        self._cache.clear()
+        self._invalidar()
         return next(lb for lb in self.libros() if lb.id == libro_id)
 
     def filas_entrenamiento(self) -> tuple[list[dict[str, float]], list[int], list[int], list[str]]:

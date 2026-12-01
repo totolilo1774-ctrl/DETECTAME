@@ -50,38 +50,67 @@ function avisoError(mensaje) {
   return e;
 }
 
+// --- Accesibilidad ------------------------------------------------------------------------
+
+let esperaAnuncio = null;
+/** Dice `texto` por la región #anuncio (aria-live polite, siempre en la página). Se vacía antes para
+ * que el lector repita un mensaje igual al anterior. */
+function anunciar(texto) {
+  const zona = document.getElementById("anuncio");
+  if (!zona || !texto) return;
+  clearTimeout(esperaAnuncio);
+  zona.textContent = "";
+  esperaAnuncio = setTimeout(() => { zona.textContent = texto; }, 80);
+}
+
+/** «smooth» salvo que el sistema pida menos movimiento. */
+const desplazamiento = () => (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
+/** Teclas j/k: se pueden quitar en Ajustes → Teclado (lo comparten las dos ventanas). */
+const CLAVE_ATAJOS = "detectame-atajos";
+function atajosActivos() {
+  try { return localStorage.getItem(CLAVE_ATAJOS) !== "no"; } catch (_) { return true; }
+}
+
+/** True si el foco está donde se escribe: campos y texto editable (no los atajos de una letra). */
+const enCampoDeTexto = (nodo) => Boolean(nodo && nodo.closest
+  && nodo.closest("textarea, input, select, [contenteditable]:not([contenteditable='false'])"));
+
+/** j/k → 1/-1 según el evento, o 0. */
+const pasoDeTecla = (e) => Nucleo.pasoDeAtajo(e, { activos: atajosActivos(), enCampo: enCampoDeTexto(e.target) });
+
+/** Asocia (o quita) un mensaje de error a un campo. */
+function marcarCampo(campo, idMensaje, invalido) {
+  if (!campo) return;
+  if (invalido) {
+    campo.setAttribute("aria-invalid", "true");
+    const ids = new Set((campo.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean));
+    ids.add(idMensaje);
+    campo.setAttribute("aria-describedby", [...ids].join(" "));
+  } else {
+    campo.removeAttribute("aria-invalid");
+    const ids = (campo.getAttribute("aria-describedby") || "").split(/\s+/).filter((x) => x && x !== idMensaje);
+    if (ids.length) campo.setAttribute("aria-describedby", ids.join(" ")); else campo.removeAttribute("aria-describedby");
+  }
+}
+
+/** Escribe el texto solo si cambia (evita que un aria-live repita lo mismo en cada sondeo). */
+function ponerTexto(nodo, texto) {
+  if (nodo.textContent !== texto) nodo.textContent = texto;
+}
+
+/** True si el nodo se ve (no está dentro de algo con display:none). */
+const visible = (nodo) => Boolean(nodo && nodo.getClientRects().length);
+
 // --- Piezas del informe -------------------------------------------------------------------
 
-function cita(texto, a, b, maximo = 420) {
-  const t = texto.slice(a, b);
-  return t.length > maximo ? `${t.slice(0, maximo).trimEnd()}…` : t;
-}
+// Cuentas puras compartidas con las pruebas de Node (nucleo.js, que se carga antes que este archivo).
+const { cita, listaSospechosos, objetoDe, motivoBreve } = Nucleo;
 
 function seccion(titulo, lineas, clase = null) {
   const lista = lineas.filter(Boolean);
   if (!lista.length) return null;
   return [el("h4", {}, titulo), ...lista.map((l) => el("p", { class: clase }, l))];
-}
-
-/** Fragmentos sospechosos en orden de lectura: marcas y grupos del detector con intensidad ≥ 2. */
-function listaSospechosos(inf) {
-  return [
-    ...inf.marcas.map((m) => ({ tipo: "m", id: m.id, inicio: m.inicio, capitulo: m.capitulo })),
-    ...inf.grupos.filter((g) => g.intensidad >= 2).map((g) => ({ tipo: "g", id: g.id, inicio: g.inicio, capitulo: g.capitulo })),
-  ].sort((a, b) => a.inicio - b.inicio || (a.tipo === "g" ? -1 : 1));
-}
-
-const objetoDe = (inf, sel) => (!inf || !sel ? null : sel.tipo === "m" ? inf.marcas[sel.id] : inf.grupos[sel.id]) || null;
-
-/** Una línea que diga por qué se señala el fragmento, para la lista numerada. */
-function motivoBreve(inf, s) {
-  const obj = objetoDe(inf, s);
-  if (!obj) return "";
-  if (s.tipo === "g") return obj.texto || `Detector propio: ${obj.porcentaje_texto}`;
-  if (obj.tipo === "evidencia") return obj.evidencias_texto[0] || "Cifras fuera de lo normal";
-  const motivo = obj.rasgos.length ? obj.rasgos.join(" · ")
-    : obj.explicacion || obj.predicciones_texto[0] || obj.evidencias_texto[0] || "Hallazgo de Claude";
-  return obj.solo_claude ? `Solo Claude · ${motivo}` : motivo;
 }
 
 /** Qué decir en el panel del fragmento cuando no hay nada elegido. */
@@ -90,9 +119,9 @@ function textoSinSeleccion(inf, haySospechosos) {
   const basePequena = inf.avisos.some((a) => a.startsWith("Base de referencia pequeña"));
   if (basePequena) {
     return "No hay ningún fragmento señalado, pero eso aún no significa nada: con la base de referencia casi vacía no hay con qué comparar. "
-      + "Alimenta la base en «Alimentar» o lanza el análisis completo.";
+      + "Añade libros en «Biblioteca» o lanza el análisis completo.";
   }
-  return "No hay ningún fragmento señalado en este texto.";
+  return "No hay ningún fragmento señalado en este texto. El lápiz rojo se queda en el bote.";
 }
 
 /** Bloque del resumen del libro, o null si no hay nada que resumir. */
@@ -112,28 +141,73 @@ function nodosResumen(inf, alElegirCapitulo) {
   return partes;
 }
 
-function nodosVeredicto(inf, vista) {
+/** Regla de 0 a 100 con la aguja en la cifra (el tipómetro). Es dibujo: la cifra y la categoría van
+ * escritas al lado, así que para los lectores de pantalla queda oculta. `animar`: la aguja se desliza
+ * una vez desde el cero (solo al terminar un análisis; con «reducir movimiento», estilo.css la para). */
+function nodosTipometro(valor, animar) {
+  const aguja = el("span", { class: animar ? "aguja anima" : "aguja" });
+  aguja.style.setProperty("--valor", String(valor)); // CSSOM: lo permite la CSP, a diferencia de style=""
+  return el("div", { class: "tipometro", "aria-hidden": "true" },
+    el("span", { class: "regla" }, el("span", { class: "zona-ia" })),
+    el("span", { class: "numeros" },
+      el("span", { class: "n0" }, "0"), el("span", { class: "n30" }, "30"),
+      el("span", { class: "n70" }, "70"), el("span", { class: "n100" }, "100")),
+    aguja);
+}
+
+/** El veredicto: cifra, categoría y tipómetro arriba; la fiabilidad en letra pequeña; lo demás, en notas. */
+function nodosVeredicto(inf, vista, animar = false) {
   const v = inf.veredicto;
-  const partes = [];
+  const valor = Nucleo.valorAguja(v);
+  const nivel = Nucleo.nivelVeredicto(v.categoria);
+  const lectura = el("div", { class: `lectura-veredicto${nivel ? ` ${nivel}` : ""}` });
   if (v.porcentaje_texto) {
-    partes.push(el("p", { class: "cifra" }, v.porcentaje_texto, el("span", { class: "solo-lector" }, " de IA")));
-    partes.push(el("p", { class: "categoria" }, `de IA · ${v.categoria}`));
+    lectura.append(
+      el("p", { class: "cifra" }, v.porcentaje_texto, el("span", { class: "de-ia" }, " de IA")),
+      el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
   } else {
-    partes.push(el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
+    lectura.append(el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
   }
-  if (v.fuente_texto) partes.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
-  if (v.sin_veredicto_texto) partes.push(el("p", {}, v.sin_veredicto_texto));
-  if (v.segunda_opinion_texto) partes.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
-  if (v.discrepancia) partes.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
-  if (v.aviso) partes.push(el("p", { class: "aviso" }, v.aviso));
-  if (v.fiabilidad) partes.push(el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad del detector propio. "), v.fiabilidad));
-  if (v.lectura_claude_texto) partes.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
+  const cabeza = el("div", { class: `cabeza-veredicto${nivel ? ` ${nivel}` : ""}` }, lectura,
+    v.porcentaje_texto && valor !== null ? nodosTipometro(valor, animar) : null);
+  const notas = [];
+  if (v.fuente_texto) notas.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
+  if (v.sin_veredicto_texto) notas.push(el("p", {}, v.sin_veredicto_texto));
+  if (v.segunda_opinion_texto) notas.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
+  if (v.discrepancia) notas.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
+  if (v.aviso) notas.push(el("p", { class: "aviso" }, v.aviso));
+  if (v.lectura_claude_texto) notas.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
   const avisos = inf.avisos.filter((a) => a !== v.aviso && !(v.aviso || "").includes(a));
-  if (avisos.length) partes.push(el("ul", { class: "avisos" }, avisos.map((a) => el("li", {}, a))));
+  if (avisos.length) notas.push(el("ul", { class: "avisos" }, avisos.map((a) => el("li", {}, a))));
   if (vista === "juez") {
-    partes.push(el("p", { class: "datos-juez" }, `${inf.fecha_texto} · ${inf.palabras_texto} palabras · análisis ${inf.nivel === "rapido" ? "rápido" : "completo"}`));
+    notas.push(el("p", { class: "datos-juez" }, `${inf.fecha_texto}. ${inf.palabras_texto} palabras, análisis ${inf.nivel === "rapido" ? "rápido" : "completo"}.`));
   }
-  return partes;
+  return [
+    cabeza,
+    v.fiabilidad ? el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad del detector propio. "), v.fiabilidad) : null,
+    notas.length ? el("div", { class: "veredicto-notas" }, notas) : null,
+  ];
+}
+
+/** Aviso de las partes del texto que Claude o Pangram no pudo leer, con un botón para ir a cada una.
+ * `irA(inicio)` lleva el texto a esa posición. Devuelve [] si no falló ninguna. */
+function nodosFallidos(inf, irA, nivel = "h3") {
+  const fallidos = inf.bloques_fallidos || [];
+  if (!fallidos.length) return [];
+  return [
+    el(nivel, { id: "titulo-fallidos" }, fallidos.length === 1 ? "Una parte sin leer" : `${fallidos.length} partes sin leer`),
+    el("p", {}, fallidos.length === 1
+      ? "Esta parte del texto no se ha podido leer del todo; el resto del análisis sí está completo:"
+      : "Estas partes del texto no se han podido leer del todo; el resto del análisis sí está completo:"),
+    el("ul", { class: "lista-fallidos" }, fallidos.map((f) => el("li", {},
+      el("p", {}, Nucleo.textoFallido(f)),
+      el("p", { class: "cita-fallido" }, `«${cita(inf.texto, f.inicio, f.fin, 90)}»`),
+      el("button", {
+        type: "button", class: "enlace", "aria-label": `Ir al bloque ${f.bloque} en el texto`,
+        onclick: () => irA(f.inicio),
+      }, "Ir a esta parte")))),
+    el("p", { class: "tenue" }, "Para completarlo, pulsa «Reanalizar» cuando el servicio vuelva a responder."),
+  ];
 }
 
 /** Explicación de un fragmento. `humanizador(obj)` devuelve el bloque de propuestas de reescritura (solo corrector). */
@@ -320,7 +394,8 @@ async function descargarPdf(inf, boton, error) {
   boton.disabled = true;
   boton.textContent = "Generando PDF…";
   try {
-    const respuesta = await fetch("/api/informe.pdf", json({ informe: inf }));
+    // La página cuenta posiciones en UTF-16; el servidor, en puntos de código.
+    const respuesta = await fetch("/api/informe.pdf", json({ informe: Nucleo.informeACodigos(inf) }));
     if (!respuesta.ok) {
       let datos = null;
       try { datos = await respuesta.json(); } catch (_) { /* sin cuerpo JSON */ }

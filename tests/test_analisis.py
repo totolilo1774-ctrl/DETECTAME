@@ -207,15 +207,71 @@ def test_pangram_falla_en_todos_y_deja_de_llamarlo():
 def test_claude_falla_en_un_bloque():
     texto = parrafos(n=6, palabras=60)
     inf = analizar(texto, "corrector", deps_falsas(texto, claude_falla_en_bloque=1))
-    assert any(a.startswith("El bloque 2 no se pudo explicar:") for a in inf.avisos)
+    [aviso] = [a for a in inf.avisos if a.startswith("El bloque 2 de 6")]
+    assert "no lo ha podido leer Claude: Claude ha rechazado analizar este bloque." in aviso
     assert len(inf.hallazgos) == 5
+    [f] = inf.bloques_fallidos
+    assert (f.bloque, f.servicio) == (2, "Claude") and texto[f.inicio:f.fin] == trocear(texto, 100)[1].texto
 
 
 def test_error_de_api_de_claude_no_tumba_el_libro():
     texto = parrafos(n=3, palabras=60)
     inf = analizar(texto, "corrector", deps_falsas(texto, claude_error_api_en_bloque=0))
-    assert any(a.startswith("El bloque 1 no se pudo explicar:") for a in inf.avisos)
+    total = len(trocear(texto, 100))
+    assert any(a.startswith(f"El bloque 1 de {total},") and "no hay conexión con Claude" in a for a in inf.avisos)
     assert len(inf.hallazgos) == 2
+
+
+def test_aviso_dice_por_donde_empieza_el_bloque():
+    texto = parrafos(n=3, palabras=60)
+    inf = analizar(texto, "corrector", deps_falsas(texto, claude_falla_en_bloque=1))
+    segundo = trocear(texto, 100)[1].texto
+    inicio = " ".join(segundo.split()[:6])
+    assert any(f", que empieza por «{inicio.rstrip('.,;:')}…»," in a for a in inf.avisos)
+
+
+def test_fallo_inesperado_de_claude_no_tumba_el_analisis(monkeypatch):
+    texto = parrafos(n=6, palabras=60)
+    original = analisis.verificar
+    segundo = trocear(texto, 100)[1].texto
+
+    def verificar_roto(bloque, *a, **k):
+        if bloque == segundo:
+            raise KeyError("x")
+        return original(bloque, *a, **k)
+
+    monkeypatch.setattr(analisis, "verificar", verificar_roto)
+    inf = analizar(texto, "corrector", deps_falsas(texto))
+    assert len(inf.hallazgos) == 5 and len(inf.ventanas) == 6
+    [aviso] = [a for a in inf.avisos if a.startswith("El bloque 2 de 6")]
+    assert "error interno del programa" in aviso and "KeyError" not in aviso
+    assert [f.bloque for f in inf.bloques_fallidos] == [2]
+
+
+def test_respuesta_rara_de_pangram_en_un_bloque_no_tumba_el_analisis():
+    texto = parrafos(n=4, palabras=60)
+    deps = deps_falsas(texto, fracciones=[0.9, 0.9, 0.9, 0.9])
+    original = deps.pangram.predict
+    tercero = trocear(texto, 100)[2].texto
+
+    def predict(t, model="default"):
+        r = original(t, model)
+        if t == tercero:
+            del r["fraction_ai"]  # respuesta incompleta
+        return r
+
+    deps.pangram.predict = predict
+    inf = analizar(texto, "juez", deps)
+    assert len(inf.hallazgos) == 4 and len(inf.ventanas) == 3
+    assert inf.veredicto.pangram_parcial
+    [aviso] = [a for a in inf.avisos if a.startswith("El bloque 3 de 4")]
+    assert "no lo ha podido leer Pangram" in aviso
+    assert [(f.bloque, f.servicio) for f in inf.bloques_fallidos] == [(3, "Pangram")]
+
+
+def test_sin_fallos_no_hay_bloques_fallidos():
+    texto = parrafos(n=3, palabras=60)
+    assert analizar(texto, "corrector", deps_falsas(texto)).bloques_fallidos == []
 
 
 def test_porcentaje_global_ponderado_por_palabras():

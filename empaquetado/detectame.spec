@@ -22,7 +22,17 @@ hiddenimports = [
     "uvicorn.protocols.websockets.auto",
     "uvicorn.lifespan.on",
     "python_multipart",
+    # Claves en el Administrador de credenciales de Windows (detectame/config.py): keyring busca su
+    # backend por entry points y win32ctypes lo usa sin necesitar pywin32.
+    "keyring.backends.Windows",
+    "win32ctypes.core",
+    "win32ctypes.pywin32.win32cred",
+    "win32ctypes.pywin32.pywintypes",
 ]
+
+# Los paquetes de pruebas de sklearn, scipy y joblib no se usan en tiempo de ejecución.
+def _sin_pruebas(nombre):
+    return ".tests" not in nombre and not nombre.endswith(".tests") and ".conftest" not in nombre
 
 for paquete in (
     "sklearn",
@@ -36,9 +46,11 @@ for paquete in (
     "docx",
     "anthropic",
     "pangram",
+    "keyring",
+    "win32ctypes",
     "webview",  # ventana propia (pywebview + WebView2); sus DLL las añade el hook de pyinstaller-hooks-contrib
 ):
-    hiddenimports.extend(collect_submodules(paquete))
+    hiddenimports.extend(collect_submodules(paquete, filter=_sin_pruebas))
 
 hiddenimports = sorted(set(hiddenimports))
 
@@ -62,7 +74,14 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "tkinter", "matplotlib", "IPython"],
+    # Nada de esto lo importa el código de Detectame (comprobado con grep); solo entra por arrastre.
+    excludes=[
+        "pytest", "_pytest", "pluggy", "iniconfig", "py",
+        "pygments",  # setuptools, distutils, pip y wheel se quedan: el gancho de setuptools los necesita
+        "tkinter", "_tkinter", "matplotlib", "IPython", "jupyter", "notebook",
+        "pandas", "sympy", "numba", "dask",
+        "sklearn.tests", "scipy.tests",
+    ],
     noarchive=False,
     optimize=0,
     # fpdf2 es LGPL 3.0: va en archivos .py sueltos (_internal/fpdf) para que el usuario pueda

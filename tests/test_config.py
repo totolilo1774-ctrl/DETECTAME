@@ -105,3 +105,154 @@ def test_programa_instalado_no_lee_el_env_de_la_carpeta_actual(tmp_path, monkeyp
     assert web._claves_externas(None) == {}
     monkeypatch.setattr(sys, "frozen", False)
     assert cargar_ajustes().clave_anthropic == "del-atacante"  # en desarrollo sí se lee
+
+
+# --- Claves en el Administrador de credenciales (keyring) -----------------------------------------
+
+import keyring
+from keyring.backend import KeyringBackend
+from keyring.backends import fail
+
+from detectame import config
+
+
+class AlmacenFalso(KeyringBackend):
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self.datos: dict[tuple[str, str], str] = {}
+
+    def set_password(self, servicio, usuario, clave):
+        self.datos[(servicio, usuario)] = clave
+
+    def get_password(self, servicio, usuario):
+        return self.datos.get((servicio, usuario))
+
+    def delete_password(self, servicio, usuario):
+        if (servicio, usuario) not in self.datos:
+            raise keyring.errors.PasswordDeleteError("no existe")
+        del self.datos[(servicio, usuario)]
+
+
+@pytest.fixture
+def almacen(monkeypatch, tmp_path):
+    """Un keyring en memoria y un %APPDATA% de usar y tirar: nada toca el almacén real del equipo."""
+    previo = keyring.get_keyring()
+    falso = AlmacenFalso()
+    keyring.set_keyring(falso)
+    monkeypatch.delenv("DETECTAME_DATOS", raising=False)
+    monkeypatch.delenv("DETECTAME_CLAVES_EN_ARCHIVO", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("PANGRAM_API_KEY", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, "_avisado_sin_almacen", False)
+    yield falso
+    keyring.set_keyring(previo)
+
+
+def test_guardar_claves_va_al_almacen_y_no_al_archivo(almacen):
+    ruta = config.guardar_claves("sk-a", "pg-b")
+    assert almacen.datos == {("Detectame", "ANTHROPIC_API_KEY"): "sk-a", ("Detectame", "PANGRAM_API_KEY"): "pg-b"}
+    assert "sk-a" not in ruta.read_text(encoding="utf-8")
+    a = cargar_ajustes()
+    assert (a.clave_anthropic, a.clave_pangram) == ("sk-a", "pg-b")
+    assert leer_env(ruta)["ANTHROPIC_API_KEY"] == "sk-a"
+
+
+def test_borrar_con_texto_vacio_y_actualizacion_parcial(almacen):
+    config.guardar_claves("sk-a", "pg-b")
+    config.guardar_claves(None, "  ")
+    assert list(almacen.datos) == [("Detectame", "ANTHROPIC_API_KEY")]
+    config.guardar_claves("sk-nueva", None)
+    assert cargar_ajustes().clave_anthropic == "sk-nueva"
+    config.guardar_claves("", None)  # borrar una clave que existe y otra que ya no
+    config.guardar_claves("", "")
+    assert almacen.datos == {}
+
+
+def test_migra_las_claves_del_archivo_la_primera_lectura(almacen):
+    ruta = config.ruta_config()
+    ruta.parent.mkdir(parents=True)
+    ruta.write_text('ANTHROPIC_API_KEY="sk-vieja"\nPANGRAM_API_KEY="pg-vieja"\nOTRA="x"\n', encoding="utf-8")
+    assert cargar_ajustes().clave_anthropic == "sk-vieja"
+    assert almacen.datos[("Detectame", "PANGRAM_API_KEY")] == "pg-vieja"
+    texto = ruta.read_text(encoding="utf-8")
+    assert "sk-vieja" not in texto and "pg-vieja" not in texto and 'OTRA="x"' in texto
+    assert cargar_ajustes().clave_anthropic == "sk-vieja"  # segunda lectura, ya desde el almacén
+
+
+def test_el_entorno_manda_sobre_el_almacen(almacen, monkeypatch):
+    config.guardar_claves("sk-almacen", None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-entorno")
+    assert cargar_ajustes().clave_anthropic == "sk-entorno"
+
+
+def test_sin_almacen_usa_config_env_y_avisa(almacen, caplog):
+    keyring.set_keyring(fail.Keyring())
+    with caplog.at_level("WARNING", logger="detectame.config"):
+        ruta = config.guardar_claves("sk-plano", None)
+        assert cargar_ajustes().clave_anthropic == "sk-plano"
+    assert "sk-plano" in ruta.read_text(encoding="utf-8")
+    assert sum("texto plano" in m for m in caplog.messages) == 1  # un solo aviso
+
+
+def test_si_el_almacen_falla_al_guardar_cae_al_archivo(almacen, caplog):
+    def romper(*_):
+        raise RuntimeError("bloqueado")
+
+    almacen.set_password = romper
+    ruta = config.guardar_claves("sk-a", None)
+    assert 'ANTHROPIC_API_KEY="sk-a"' in ruta.read_text(encoding="utf-8")
+    assert any("No pude guardar" in m for m in caplog.messages)
+
+
+def test_carpeta_de_datos_propia_o_forzado_usan_el_archivo(almacen, monkeypatch, tmp_path):
+    monkeypatch.setenv("DETECTAME_DATOS", str(tmp_path / "portatil"))
+    config.guardar_claves("sk-portatil", None)
+    assert almacen.datos == {}
+    assert cargar_ajustes().clave_anthropic == "sk-portatil"
+    monkeypatch.delenv("DETECTAME_DATOS")
+    monkeypatch.setenv("DETECTAME_CLAVES_EN_ARCHIVO", "1")
+    config.guardar_claves("sk-forzada", None)
+    assert almacen.datos == {}
+
+
+def test_ruta_explicita_ajena_no_toca_el_almacen(almacen, tmp_path):
+    config.guardar_claves("sk-x", None, ruta=tmp_path / "otra" / "config.env")
+    assert almacen.datos == {}
+
+
+def test_borrar_claves_quita_almacen_y_archivo_y_conserva_lo_demas(almacen):
+    config.guardar_claves("sk-a", "pg-b")
+    ruta = config.ruta_config()
+    ruta.write_text('PANGRAM_API_KEY="pg-resto"\nOTRA="x"\n', encoding="utf-8")
+    assert config.borrar_claves_cli() == 0
+    assert almacen.datos == {}
+    assert ruta.read_text(encoding="utf-8").strip() == 'OTRA="x"'
+
+
+def test_si_falla_guardar_la_clave_nueva_gana_a_la_vieja_del_almacen(almacen):
+    config.guardar_claves("sk-vieja", None)
+    original = almacen.set_password
+    almacen.set_password = lambda *a: (_ for _ in ()).throw(RuntimeError("bloqueado"))
+    config.guardar_claves("sk-nueva", None)  # falla: va al archivo y se intenta quitar la vieja
+    almacen.set_password = original
+    assert cargar_ajustes().clave_anthropic == "sk-nueva"
+    assert almacen.datos[("Detectame", "ANTHROPIC_API_KEY")] == "sk-nueva"
+    assert "sk-nueva" not in config.ruta_config().read_text(encoding="utf-8")
+
+
+def test_migracion_prefiere_el_archivo_si_no_se_pudo_borrar_la_vieja(almacen):
+    almacen.set_password("Detectame", "ANTHROPIC_API_KEY", "sk-vieja")
+    ruta = config.ruta_config()
+    ruta.parent.mkdir(parents=True)
+    ruta.write_text('ANTHROPIC_API_KEY="sk-nueva"\n', encoding="utf-8")
+    assert cargar_ajustes().clave_anthropic == "sk-nueva"
+    assert almacen.datos[("Detectame", "ANTHROPIC_API_KEY")] == "sk-nueva"
+
+
+def test_borrar_claves_cli_devuelve_2_sin_almacen(almacen):
+    keyring.set_keyring(fail.Keyring())
+    assert config.borrar_claves_cli() == 2

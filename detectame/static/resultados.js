@@ -18,6 +18,7 @@ const P = {
   puntero: -1,
   pendientes: new Map(), // número de petición → {ok, mal}
   numero: 0,
+  animar: false, // la aguja del tipómetro se desliza una vez, cuando acaba de terminar el análisis
 };
 
 const nombreVista = (v) => (v === "juez" ? "Juez" : "Corrector");
@@ -59,10 +60,16 @@ function pintarTodo() {
   }
   $("#espera").hidden = true;
   $("#contenido").hidden = false;
-  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, P.vista));
+  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, P.vista, P.animar));
+  P.animar = false;
+  $("#veredicto").classList.toggle("alto", Nucleo.nivelVeredicto(inf.veredicto.categoria) === "alto");
   const resumen = nodosResumen(inf, (indice) => enviar({ tipo: "capitulo", vista: P.vista, generacion: P.generacion, indice }));
   $("#resumen-libro").hidden = !resumen;
   if (resumen) vaciar($("#resumen-libro"), resumen);
+  // Partes que Claude o Pangram no pudo leer: «Ir a esta parte» lleva allí el texto de la ventana principal.
+  const fallidos = nodosFallidos(inf, (inicio) => enviar({ tipo: "posicion", vista: P.vista, generacion: P.generacion, inicio }), "h2");
+  $("#fallidos").hidden = !fallidos.length;
+  vaciar($("#fallidos"), fallidos);
   P.sospechosos = listaSospechosos(inf);
   pintarLista(inf);
   pintarFragmento();
@@ -76,7 +83,7 @@ function pintarTodo() {
 function pintarLista(inf) {
   const n = P.sospechosos.length;
   $("#sospechosos").hidden = n === 0;
-  $("#titulo-sospechosos").textContent = n ? `Fragmentos señalados · ${n}` : "Fragmentos señalados";
+  $("#titulo-sospechosos").textContent = n ? `Fragmentos señalados (${n})` : "Fragmentos señalados";
   const varios = inf.capitulos.length > 1;
   const partes = [];
   let lista = null;
@@ -127,20 +134,52 @@ function pintarFragmento() {
     vaciar(cuerpo, P.aviso ? el("p", { class: "aviso" }, P.aviso) : el("p", { class: "tenue" }, texto));
   } else {
     const seleccion = { ...P.seleccion };
-    vaciar(cuerpo, nodosFragmento(inf, seleccion.tipo, obj, P.vista, (o) => crearBloqueHumanizador(o, accionesHumanizador(seleccion))));
+    vaciar(cuerpo, P.aviso ? el("p", { class: "aviso" }, P.aviso) : null, nodosFragmento(inf, seleccion.tipo, obj, P.vista, (o) => crearBloqueHumanizador(o, accionesHumanizador(seleccion))));
   }
   const n = P.sospechosos.length;
   $("#boton-anterior").hidden = n === 0;
   $("#boton-siguiente").hidden = n === 0;
-  $("#boton-anterior").disabled = n === 0 || P.puntero === 0;
-  $("#boton-siguiente").disabled = n === 0 || P.puntero >= n - 1;
+  // aria-disabled y no `disabled`: al llegar al final, el foco se queda en el botón en vez de perderse.
+  $("#boton-anterior").setAttribute("aria-disabled", String(n === 0 || P.puntero === 0));
+  $("#boton-siguiente").setAttribute("aria-disabled", String(n === 0 || P.puntero >= n - 1));
 }
 
 /** Que se vea la explicación sin mover la ventana si ya está a la vista. */
 function acercarFragmento() {
   const caja = $("#fragmento");
   const r = caja.getBoundingClientRect();
-  if (r.top < 0 || r.top > window.innerHeight - 80) caja.scrollIntoView({ block: "start", behavior: "smooth" });
+  if (r.top < 0 || r.top > window.innerHeight - 80) caja.scrollIntoView({ block: "start", behavior: desplazamiento() });
+}
+
+/** Dice qué fragmento se explica ahora (el panel no es una región viva: se leería entero). */
+function anunciarFragmento() {
+  if (!P.seleccion || P.puntero < 0) return;
+  const s = P.sospechosos[P.puntero];
+  anunciar(`Fragmento ${P.puntero + 1} de ${P.sospechosos.length}: ${motivoBreve(P.informe, s)}`);
+}
+
+// --- Foco ----------------------------------------------------------------------------------
+// Cada aviso de la ventana principal rehace la lista y el panel: el foco no se puede perder.
+
+function recordarFoco() {
+  const a = document.activeElement;
+  if (!a || a === document.body) return null;
+  const boton = a.closest(".lista-sospechosos button");
+  if (boton) return { tipo: boton.dataset.tipo, id: boton.dataset.id };
+  if (a.id) return { id: a.id };
+  if ($("#fragmento").contains(a)) return { id: "fragmento" };
+  return null;
+}
+
+function devolverFoco(f) {
+  if (!f) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && document.contains(a)) return; // sigue donde estaba
+  let destino = null;
+  if (f.tipo) destino = document.querySelector(`.lista-sospechosos button[data-tipo="${f.tipo}"][data-id="${f.id}"]`);
+  else if (f.id) destino = document.getElementById(f.id);
+  if (!destino || !visible(destino)) destino = visible($("#fragmento")) ? $("#fragmento") : null;
+  if (destino) destino.focus({ preventScroll: true });
 }
 
 // --- Acciones ----------------------------------------------------------------------------
@@ -150,18 +189,30 @@ function elegir(s) {
   const mismo = P.seleccion && P.seleccion.tipo === s.tipo && P.seleccion.id === s.id;
   P.seleccion = { tipo: s.tipo, id: s.id };
   P.aviso = null;
-  if (!mismo) { pintarFragmento(); marcarLista(); }
+  if (!mismo) { pintarFragmento(); marcarLista(); anunciarFragmento(); }
   acercarFragmento();
   enviar({ tipo: "seleccionar", vista: P.vista, generacion: P.generacion, seleccion: P.seleccion });
 }
 
 function mover(paso) {
-  if (P.informe && P.sospechosos.length) enviar({ tipo: "mover", vista: P.vista, generacion: P.generacion, paso });
+  const n = P.sospechosos.length;
+  if (!P.informe || !n) return;
+  if ((paso > 0 && P.puntero >= n - 1) || (paso < 0 && P.puntero === 0)) {
+    anunciar(paso > 0 ? "No hay más fragmentos señalados después de este." : "Este es el primer fragmento señalado.");
+    return;
+  }
+  enviar({ tipo: "mover", vista: P.vista, generacion: P.generacion, paso });
 }
 
 // --- Mensajes de la ventana principal ----------------------------------------------------
 
 function recibirEstado(m) {
+  const foco = recordarFoco();
+  const igual = P.informe && m.informe && m.vista === P.vista && m.generacion === P.generacion
+    && Boolean(m.enCurso) === P.enCurso;
+  const fragmentoIgual = igual && Boolean(m.claude) === P.claude
+    && (m.aviso || null) === P.aviso && JSON.stringify(m.seleccion || null) === JSON.stringify(P.seleccion);
+  P.animar = Boolean(P.enCurso && m.informe && !m.enCurso && m.vista === P.vista);
   P.vista = m.vista;
   P.informe = m.informe || null;
   P.generacion = m.generacion;
@@ -169,7 +220,11 @@ function recibirEstado(m) {
   P.seleccion = m.seleccion || null;
   P.aviso = m.aviso || null;
   P.claude = Boolean(m.claude);
-  pintarTodo();
+  // Mismo análisis: no se rehace la lista (el foco y la posición siguen donde estaban).
+  if (fragmentoIgual) return;
+  if (igual) { pintarFragmento(); marcarLista(); }
+  else pintarTodo();
+  devolverFoco(foco);
 }
 
 function recibirSeleccion(m) {
@@ -180,9 +235,11 @@ function recibirSeleccion(m) {
   P.seleccion = m.seleccion || null;
   P.aviso = m.aviso || null;
   if (mismo && !avisoNuevo) return; // ya está pintado (o lo eligió esta ventana)
+  const foco = recordarFoco();
   pintarFragmento();
   marcarLista();
-  if (P.seleccion) acercarFragmento();
+  devolverFoco(foco);
+  if (P.seleccion) { acercarFragmento(); if (!mismo) anunciarFragmento(); }
 }
 
 function principalCerrada(salir) {
@@ -226,9 +283,8 @@ function arrancar() {
   $("#boton-siguiente").addEventListener("click", () => mover(1));
   $("#boton-pdf").addEventListener("click", () => { if (P.informe) descargarPdf(P.informe, $("#boton-pdf"), $("#error-pdf")); });
   document.addEventListener("keydown", (e) => {
-    if (e.target.closest && e.target.closest("textarea, input, select, [contenteditable='true']")) return;
-    if (e.key === "j") mover(1);
-    if (e.key === "k") mover(-1);
+    const paso = pasoDeTecla(e); // 0 si están desactivadas (Ajustes → Teclado) o se está escribiendo
+    if (paso) mover(paso);
   });
   if (!("BroadcastChannel" in window)) {
     mostrarEspera("Esta ventana no puede hablar con la principal. Cierra esta y usa la columna de la derecha de la ventana principal.");
