@@ -223,7 +223,16 @@
 
     <section class="libros" aria-labelledby="titulo-libros">
       <h3 id="titulo-libros" tabindex="-1">Tus libros <span id="cuenta-libros" class="cuenta tenue"></span></h3>
+      <div id="caja-buscar-libros" class="buscar-libros" hidden>
+        <label for="buscar-libros" class="etiqueta">Buscar en tus libros</label>
+        <input type="search" id="buscar-libros" autocomplete="off" spellcheck="false" placeholder="Título, autor o capa" aria-describedby="cuenta-filtro">
+        <p id="cuenta-filtro" class="tenue cuenta-filtro" aria-live="polite"></p>
+      </div>
       <ul id="lista-libros" class="rejilla-libros"></ul>
+      <p id="sin-coincidencias" class="vacio" hidden>Ningún libro coincide con esa búsqueda. Prueba con otra palabra o borra el campo.</p>
+      <div id="caja-mas-libros" class="fila-controles mas-libros" hidden>
+        <button type="button" id="boton-mas-libros" class="boton secundario">Mostrar más libros</button>
+      </div>
       <div id="sin-libros" class="vacio">
         <p>Aún no hay libros en la biblioteca. Una estantería vacía impresiona poco, incluso a una máquina.</p>
         <label class="boton secundario" for="elegir-archivos">Añadir el primero</label>

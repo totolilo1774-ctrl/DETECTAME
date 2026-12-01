@@ -428,7 +428,30 @@
     return !demo && !cerrada && !claude && libros === 0;
   }
 
+  /** Libros que se pintan de una vez en la biblioteca; «Mostrar más» añade otros tantos. */
+  const LIBROS_POR_TANDA = 24;
+
+  /** Minúsculas y sin tildes, para buscar «galdos» y encontrar «Galdós». */
+  const plegar = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+  /** Los libros cuyo título, autor o capa contienen todas las palabras de `consulta` (sin mirar tildes). */
+  function filtrarLibros(libros, consulta) {
+    const palabras = plegar(consulta).split(/\s+/).filter(Boolean);
+    if (!palabras.length) return libros.slice();
+    return libros.filter((lb) => {
+      const pajar = plegar(`${lb.titulo} ${lb.autor} ${lb.capa_texto || ""} ${lb.anio_texto || ""}`);
+      return palabras.every((p) => pajar.includes(p));
+    });
+  }
+
+  /** Cuántos libros se enseñan: al menos `minimo` (para no esconder el que se acaba de editar) y
+   * nunca más de los que hay. */
+  function librosVisibles(total, limite, minimo = 0) {
+    return Math.min(total, Math.max(limite, minimo));
+  }
+
   return {
+    LIBROS_POR_TANDA, filtrarLibros, librosVisibles,
     MAXIMO_DESHACER, solapa, mapaPosiciones, convertirPosiciones, informeAUtf16, informeACodigos,
     parrafos, trocear, cita, listaSospechosos, objetoDe, motivoDeMarca, motivoBreve, nombreSubrayado,
     anuncioTerminado, avanceQueAnunciar, capituloDePosicion, desplazarRango, contarHallazgos,

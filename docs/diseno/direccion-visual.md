@@ -36,7 +36,7 @@ Fuentes de Windows, sin descargas.
   Interlineado de 1,65 y unos 68 caracteres por línea.
 - **Interfaz:** Segoe UI Variable. Si no está, Segoe UI.
 - **Títulos de pantalla:** Sitka Display (o Sitka Heading) en tamaño grande, redonda y sin mayúsculas forzadas.
-- **Escala:** 13 / 15 / 17 / 21 / 28 / 40, en rem para que funcione el tamaño de texto.
+- **Escala:** 14 / 15 / 17 / 21 / 28 / 40, en rem para que funcione el tamaño de texto (ver `segunda-pasada.md`).
 
 ## Composición
 

@@ -37,3 +37,26 @@ test("la bienvenida sale solo la primera vez: sin libros, sin clave y sin cerrar
   assert.equal(N.debeVerBienvenida({ libros: 0, claude: false, demo: true }), false);
   assert.equal(N.debeVerBienvenida(), true);
 });
+
+const LIBROS = [
+  { titulo: "Fortunata y Jacinta", autor: "Benito Pérez Galdós", capa_texto: "clásicos", anio_texto: "1887" },
+  { titulo: "La Regenta", autor: "Leopoldo Alas Clarín", capa_texto: "clásicos", anio_texto: "1885" },
+  { titulo: "Nada", autor: "Carmen Laforet", capa_texto: "moderna", anio_texto: "1945" },
+];
+
+test("la biblioteca se filtra por título, autor o capa, sin mirar tildes ni mayúsculas", () => {
+  assert.deepEqual(N.filtrarLibros(LIBROS, "galdos").map((l) => l.titulo), ["Fortunata y Jacinta"]);
+  assert.deepEqual(N.filtrarLibros(LIBROS, "CLÁSICOS").length, 2);
+  assert.deepEqual(N.filtrarLibros(LIBROS, "carmen nada").map((l) => l.titulo), ["Nada"]);
+  assert.deepEqual(N.filtrarLibros(LIBROS, "  ").length, 3);
+  assert.deepEqual(N.filtrarLibros(LIBROS, "tolkien"), []);
+  assert.notEqual(N.filtrarLibros(LIBROS, ""), LIBROS, "devuelve una copia");
+});
+
+test("la biblioteca enseña los libros por tandas sin esconder el que se está editando", () => {
+  assert.equal(N.LIBROS_POR_TANDA, 24);
+  assert.equal(N.librosVisibles(366, 24), 24);
+  assert.equal(N.librosVisibles(10, 24), 10);
+  assert.equal(N.librosVisibles(366, 24, 40), 40);
+  assert.equal(N.librosVisibles(30, 24, 40), 30);
+});

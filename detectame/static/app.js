@@ -983,7 +983,8 @@ async function cargarLibros() {
   let d;
   try { d = await api("/api/libros"); } catch (e) { $("#motivo-entrenar").textContent = e.message; return; }
   S.libros = d.libros.length;
-  vaciar($("#lista-libros"), d.libros.map(fichaLibro));
+  S.listaLibros = d.libros;
+  pintarLibros();
   $("#sin-libros").hidden = d.libros.length > 0;
   $("#cuenta-libros").textContent = d.libros.length ? `(${d.libros.length})` : "";
   vaciar($("#palabras-capa"),
@@ -1026,6 +1027,25 @@ function pintarMedicion(m) {
     el("p", { class: "tenue" }, `Entrenado el ${m.fecha_texto}, con ${m.palabras_base_texto} palabras.`));
 }
 
+/** Pinta las fichas que caben en la tanda actual, filtradas por el buscador. Con cientos de libros la
+ * cuadrícula no se hace interminable: «Mostrar más» añade otra tanda. `minimo` garantiza que sigue a la
+ * vista la ficha en la que estaba el foco. */
+function pintarLibros(minimo = 0) {
+  const todos = S.listaLibros || [];
+  const consulta = $("#buscar-libros").value;
+  const hallados = Nucleo.filtrarLibros(todos, consulta);
+  if (!S.limiteLibros) S.limiteLibros = Nucleo.LIBROS_POR_TANDA;
+  const n = Nucleo.librosVisibles(hallados.length, S.limiteLibros, minimo);
+  vaciar($("#lista-libros"), hallados.slice(0, n).map(fichaLibro));
+  $("#caja-buscar-libros").hidden = todos.length <= Nucleo.LIBROS_POR_TANDA;
+  $("#sin-coincidencias").hidden = !todos.length || hallados.length > 0;
+  $("#caja-mas-libros").hidden = n >= hallados.length;
+  $("#boton-mas-libros").textContent = `Mostrar más libros (quedan ${hallados.length - n})`;
+  $("#cuenta-filtro").textContent = consulta.trim()
+    ? `${hallados.length} de ${todos.length} libros`
+    : n < hallados.length ? `Se ven ${n} de ${todos.length}.` : "";
+}
+
 /** Un libro de la biblioteca: ficha con el lomo del color de su capa y el nombre de la capa escrito. */
 function fichaLibro(lb) {
   const li = el("li", { class: `ficha capa-${lb.capa}`, dataset: { libro: String(lb.id) } });
@@ -1053,6 +1073,11 @@ function pintarFicha(lb, li) {
 /** Tras rehacer la lista, el foco vuelve al «Editar» del libro `id`, o al de la ficha `posicion`
  * (la siguiente a la quitada), o al título de la sección si ya no hay libros. */
 function enfocarLibro({ id = null, posicion = null } = {}) {
+  if (id !== null) {
+    // El libro editado sigue a la vista aunque quede más allá de la tanda.
+    const indice = Nucleo.filtrarLibros(S.listaLibros || [], $("#buscar-libros").value).findIndex((l) => l.id === id);
+    if (indice >= document.querySelectorAll("#lista-libros li").length) pintarLibros(indice + 1);
+  }
   const fichas = [...document.querySelectorAll("#lista-libros li")];
   const ficha = id !== null ? fichas.find((f) => f.dataset.libro === String(id))
     : posicion !== null ? fichas[Math.min(posicion, fichas.length - 1)] : null;
@@ -1622,6 +1647,16 @@ function enlazar() {
   });
   $("#boton-alimentar").addEventListener("click", alimentarLote);
   $("#boton-descartar").addEventListener("click", descartarLote);
+  $("#buscar-libros").addEventListener("input", () => { S.limiteLibros = Nucleo.LIBROS_POR_TANDA; pintarLibros(); });
+  $("#boton-mas-libros").addEventListener("click", () => {
+    const antes = document.querySelectorAll("#lista-libros li").length;
+    S.limiteLibros = antes + Nucleo.LIBROS_POR_TANDA;
+    pintarLibros();
+    // El foco pasa a la primera ficha nueva, para seguir leyendo desde donde se estaba.
+    const nueva = document.querySelectorAll("#lista-libros li")[antes];
+    const boton = nueva && nueva.querySelector('button[data-accion="editar"]');
+    if (boton) boton.focus();
+  });
   $("#boton-recalcular").addEventListener("click", () => recalcular(false));
   $("#boton-recalcular-todo").addEventListener("click", () => recalcular(true));
   $("#boton-ia-ejemplo").addEventListener("click", anadirEjemplosIA);
