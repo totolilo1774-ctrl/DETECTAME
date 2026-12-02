@@ -432,3 +432,44 @@ def test_presupuesto_rapido_y_sin_pangram():
 def test_presupuesto_libro_orientativo_menos_de_un_euro():
     texto = parrafos(n=556, palabras=90)  # ≈ 50.000 palabras
     assert presupuestar(texto, Ajustes("x", None, "claude-opus-5-5", 3000)).coste_claude_estimado_eur < 1
+
+
+def _error_401():
+    peticion = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    respuesta = httpx2.Response(401, request=peticion)
+    return anthropic.AuthenticationError("invalid x-api-key", response=respuesta, body=None)
+
+
+class ClaudeSinClave:
+    def __init__(self):
+        self.llamadas = 0
+        self._cerrojo = threading.Lock()
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **kwargs):
+        with self._cerrojo:
+            self.llamadas += 1
+        raise _error_401()
+
+
+def test_clave_de_claude_invalida_corta_el_analisis_con_un_solo_mensaje():
+    texto = parrafos(n=40, palabras=60)
+    d = deps_falsas(texto, sin_pangram=True)
+    d.claude = ClaudeSinClave()
+    total = len(trocear(texto, 100))
+    with pytest.raises(analisis.ClaveInvalida) as error:
+        analizar(texto, "corrector", d)
+    assert str(error.value) == analisis.CLAVE_ANTHROPIC_INVALIDA
+    assert "Ajustes" in str(error.value) and "401" not in str(error.value)
+    assert d.claude.llamadas <= analisis.HILOS < total  # no se insiste bloque a bloque
+
+
+def test_clave_de_pangram_invalida_se_explica_en_espanol():
+    from detectame.pangram_cliente import PangramNoDisponible, analizar_con_pangram
+
+    cliente = SimpleNamespace(predict=lambda *a, **k: (_ for _ in ()).throw(
+        ValueError('Error returned by API: [401] {"detail":"Invalid API key"}')))
+    with pytest.raises(PangramNoDisponible) as error:
+        analizar_con_pangram("hola " * 100, cliente)
+    assert "Invalid" not in str(error.value) and "401" not in str(error.value)
+    assert "clave de Pangram no es válida" in str(error.value) and "Ajustes" in str(error.value)

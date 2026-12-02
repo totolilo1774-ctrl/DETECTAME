@@ -143,6 +143,19 @@ function limpiarError() {
   marcarCampo($("#texto-entrada"), "error-entrada", false);
 }
 
+/** La confirmación del coste va donde está el autor: en la entrada o, al reanalizar, bajo la barra de
+ * los resultados (la entrada está oculta y dentro de ella no se vería). */
+function colocarConfirmacion() {
+  const caja = $("#confirmar");
+  if (visible($("#entrada"))) {
+    const fila = $("#boton-analizar").closest(".fila-controles");
+    if (caja.nextElementSibling !== fila) fila.before(caja);
+  } else {
+    const barra = $("#resultado .barra-herramientas");
+    if (caja.previousElementSibling !== barra) barra.after(caja);
+  }
+}
+
 async function prepararAnalisis(texto, nivel) {
   limpiarError();
   if (nivel === "rapido") return lanzar(texto, nivel);
@@ -150,14 +163,22 @@ async function prepararAnalisis(texto, nivel) {
     const p = await api("/api/presupuesto", json({ texto, nivel }));
     S.pendiente = { texto, nivel };
     $("#confirmar-texto").textContent = `Análisis completo: ${p.resumen}. ${p.aviso}`;
+    colocarConfirmacion();
     $("#confirmar").hidden = false;
     $("#boton-confirmar").focus();
   } catch (e) { mostrarError(e.message); }
 }
 
+/** En el navegador la ventana de resultados no se abre sola (la bloquearía el filtro de emergentes). */
+function invitarAResultados(mostrar) {
+  $("#aviso-resultados").hidden = !mostrar;
+  if (mostrar) anunciar("Pulsa «Ver resultados» para abrir el veredicto y la lista de fragmentos en otra ventana.");
+}
+
 async function lanzar(texto, nivel) {
   const modo = S.vista;
   $("#confirmar").hidden = true;
+  invitarAResultados(false);
   bienvenidaPedida = false;
   try {
     const r = await api("/api/analizar", json({ texto, modo, nivel }));
@@ -219,8 +240,11 @@ function sondear(modo, recienLanzado = false) {
         pintarAnalisis();
         anunciar(Nucleo.anuncioTerminado(t.informe, S.sospechosos.length));
         if (habiaFoco) $("#titulo-resultado").focus();
-        // Los resultados salen en su propia ventana; si ya está abierta en el navegador, le basta el aviso del canal.
-        if (recienLanzado && (!R.abierta || enVentanaPropia())) abrirResultados();
+        // Los resultados salen en su propia ventana. Solo se abre sola en la ventana propia; en el navegador se
+        // invita a pulsar «Ver resultados» y, si ya está abierta, le basta el aviso del canal.
+        const accion = Nucleo.trasTerminar({ recienLanzado, ventanaPropia: enVentanaPropia(), abierta: R.abierta });
+        if (accion === "abrir") abrirResultados();
+        else if (accion === "invitar") invitarAResultados(true);
       }
     } else {
       S.tareas[modo] = null;
@@ -1579,14 +1603,15 @@ function enlazar() {
   $("#boton-cancelar").addEventListener("click", () => {
     $("#confirmar").hidden = true;
     S.pendiente = null;
-    $("#boton-analizar").focus(); // el botón pulsado se acaba de ocultar
+    // El botón pulsado se acaba de ocultar: el foco vuelve al que abrió la confirmación.
+    (visible($("#entrada")) ? $("#boton-analizar") : $("#boton-reanalizar")).focus();
     anunciar("Análisis completo cancelado.");
   });
   $("#boton-reanalizar").addEventListener("click", () => prepararAnalisis(componerTexto(), informe().nivel));
   $("#boton-deshacer").addEventListener("click", deshacerCambio);
   $("#boton-nuevo").addEventListener("click", textoNuevo);
   $("#boton-pdf").addEventListener("click", exportarPdf);
-  $("#boton-ver-resultados").addEventListener("click", abrirResultados);
+  $("#boton-ver-resultados").addEventListener("click", () => { invitarAResultados(false); abrirResultados(); });
   $("#boton-anterior").addEventListener("click", () => mover(-1));
   $("#boton-siguiente").addEventListener("click", () => mover(1));
 

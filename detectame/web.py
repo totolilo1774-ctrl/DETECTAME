@@ -34,10 +34,10 @@ from starlette.exceptions import HTTPException
 
 from detectame import __version__
 from detectame.analisis import (
-    MOTIVO_INTERNO, Dependencias, TextoCorto, analizar, comprobar_longitud, motivo_claude, presupuestar,
+    MOTIVO_INTERNO, ClaveInvalida, Dependencias, TextoCorto, analizar, comprobar_longitud, motivo_claude, presupuestar,
 )
 from detectame.anexo import cargar_anexo
-from detectame.claude_lector import Hallazgo, LecturaClaude, LecturaFallida, leer_con_claude, verificar
+from detectame.claude_lector import Hallazgo, LecturaClaude, leer_con_claude, verificar
 from detectame.comparador import comparar
 from detectame.config import (
     SinClaveAnthropic, cargar_ajustes, env_de_desarrollo, guardar_claves, leer_entorno, leer_env,
@@ -172,8 +172,10 @@ def nombre_seguro(nombre: str | None, carpeta: Path) -> Path:
 
 # --- Tareas en segundo plano ---------------------------------------------------------------
 
-MAX_TAREAS = 6  # análisis que se guardan en memoria a la vez (cada informe de una novela ocupa decenas de MB)
-VIDA_TAREA = 3600.0  # segundos que se guarda un análisis terminado que ya no es el último de su modo
+# Techo de análisis en memoria (cada informe de una novela ocupa decenas de MB). Solo se alcanza con
+# muchos análisis en menos de VIDA_TAREA: entonces se van los terminados más viejos.
+MAX_TAREAS = 20
+VIDA_TAREA = 3600.0  # segundos que se guarda, como mínimo, un análisis terminado
 ESPERA_RECALCULO = "Se está recalculando la base: espera a que termine para entrenar el detector."
 ESPERA_ENTRENAMIENTO = "Se está entrenando el detector: espera a que termine para recalcular la base."
 
@@ -217,8 +219,9 @@ class _Estado:
 
 
 def _podar_tareas(tareas: dict[str, Tarea]) -> None:
-    """Con `estado.cerrojo` tomado. Se queda con las que están en curso, la última de cada modo y las
-    terminadas hace menos de VIDA_TAREA; y, como mucho, con MAX_TAREAS (se van primero las más viejas)."""
+    """Con `estado.cerrojo` tomado. Nunca se borran las que están en curso ni la última de cada modo.
+    Las terminadas hace más de VIDA_TAREA se van; las recientes solo si se pasa del techo MAX_TAREAS,
+    empezando por las que terminaron antes."""
     ahora = _ahora()
     ultimas = {}
     for id_tarea, t in tareas.items():  # los dict guardan el orden de inserción: la última gana
@@ -228,8 +231,10 @@ def _podar_tareas(tareas: dict[str, Tarea]) -> None:
         if id_tarea not in protegidas and ahora - t.terminada > VIDA_TAREA:
             del tareas[id_tarea]
     sobran = len(tareas) - MAX_TAREAS
-    for id_tarea in [i for i in tareas if i not in protegidas][:max(sobran, 0)]:
-        del tareas[id_tarea]
+    if sobran > 0:
+        candidatas = sorted((i for i in tareas if i not in protegidas), key=lambda i: tareas[i].terminada)
+        for id_tarea in candidatas[:sobran]:
+            del tareas[id_tarea]
 
 
 class _Error(Exception):
@@ -666,6 +671,10 @@ def crear_app(
                 vista["palabras_por_capa"] = {capa: base.palabras((capa,)) for capa in CAPAS}
             with estado.cerrojo:
                 tarea.informe, tarea.estado, tarea.terminada = vista, "hecho", _ahora()
+        except ClaveInvalida as e:
+            log.warning("El análisis %s se ha cortado: Claude rechaza la clave", id_tarea)
+            with estado.cerrojo:
+                tarea.error, tarea.estado, tarea.terminada = str(e), "error", _ahora()
         except Exception as e:  # cualquier fallo llega a la página como mensaje, no como traza
             log.exception("El análisis %s (%s, %s) no ha podido terminar", id_tarea, modo, nivel)
             motivo = str(e) or type(e).__name__
@@ -773,12 +782,13 @@ def crear_app(
 
         try:
             return await run_in_threadpool(ejecutar)
-        except LecturaFallida as e:
-            log.warning("Claude no ha podido proponer alternativas: %s", e)
-            raise _Error(f"No se han podido proponer alternativas: {e}.")
-        except Exception as e:
-            log.exception("Fallo no previsto al proponer alternativas")
-            raise _Error(f"No se han podido proponer alternativas: {e or type(e).__name__}.")
+        except Exception as e:  # el texto en bruto del SDK (en inglés, con request_id) solo va al registro
+            motivo = motivo_claude(e)
+            if motivo == MOTIVO_INTERNO:
+                log.exception("Fallo no previsto al proponer alternativas")
+            else:
+                log.warning("Claude no ha podido proponer alternativas: %s (%r)", motivo, e)
+            raise _Error(f"No se han podido proponer alternativas: {motivo}.")
 
     @app.post("/api/reanalizar_bloque")
     async def reanalizar_bloque(p: PeticionReanalizarBloque):
@@ -823,8 +833,11 @@ def crear_app(
                     hallazgos = _conservar_hallazgos(p.texto, p.hallazgos_previos, evidencias, d_actual.rasgos, p.modo)
                     if hallazgos:
                         aviso = (
-                            f"Claude no ha podido releer el tramo cambiado ({motivo}): se conservan "
-                            f"{_n_explicaciones(len(hallazgos))} de antes que siguen en el texto. Las cifras sí están al día."
+                            f"Claude no ha podido releer el tramo cambiado ({motivo}): "
+                            f"{'se conserva' if len(hallazgos) == 1 else 'se conservan'} "
+                            f"{_n_explicaciones(len(hallazgos))} de antes "
+                            f"{'que sigue' if len(hallazgos) == 1 else 'que siguen'} en el texto. "
+                            "Las cifras sí están al día."
                         )
                     else:
                         aviso = (

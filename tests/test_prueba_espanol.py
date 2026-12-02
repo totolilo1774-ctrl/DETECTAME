@@ -46,7 +46,20 @@ def test_umbral_listas_vacias():
                                    TimeoutError("sin saldo"), requests.ConnectionError("sin saldo")])
 def test_error_del_sdk_se_convierte(error):
     cliente = Mock(predict=Mock(side_effect=error))
-    with pytest.raises(PangramNoDisponible, match="sin saldo"):
+    with pytest.raises(PangramNoDisponible, match="^Pangram no está disponible") as e:
+        analizar_con_pangram("hola " * 100, cliente)
+    assert "sin saldo" not in str(e.value)  # el texto en bruto del SDK va al registro, no a la página
+
+
+@pytest.mark.parametrize("error, esperado", [
+    (ValueError("Error returned by API: [402] {}"), "no tiene saldo"),
+    (PangramRequestError("x", status_code=429), "límite de uso"),
+    (requests.ConnectionError("x"), "no hay conexión"),
+    (ValueError("Error returned by API: [500] boom"), "error 500"),
+])
+def test_motivos_de_pangram_en_espanol(error, esperado):
+    cliente = Mock(predict=Mock(side_effect=error))
+    with pytest.raises(PangramNoDisponible, match=esperado):
         analizar_con_pangram("hola " * 100, cliente)
 
 

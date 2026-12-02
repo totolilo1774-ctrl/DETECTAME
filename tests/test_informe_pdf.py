@@ -1,4 +1,5 @@
 import io
+import re
 
 from pypdf import PdfReader
 
@@ -682,3 +683,36 @@ def test_pdf_fiabilidad_va_en_el_recuadro_del_veredicto():
     inf = informe_ejemplo(fuente="propio", porcentaje=0.9, fiabilidad="Este detector confunde el 4 % de los párrafos humanos con IA.")
     texto = _texto_pdf(generar_pdf(inf))
     assert texto.index("Veredicto") < texto.index("confunde el 4 %") < texto.index("Pruebas")
+
+
+def test_pdf_con_emojis_no_falla_ni_pierde_el_texto(caplog):
+    import logging
+
+    texto = (
+        "—No me lo creo 😂 —dijo ella, y puso los ojos en blanco 🙄 mientras miraba 👀 la puerta. "
+        "El pueblo permanecía tranquilo aquella mañana de otoño, con niebla y silencio."
+    )
+    with caplog.at_level(logging.WARNING):
+        pdf = generar_pdf(informe_ejemplo(texto=texto))
+    assert not [r for r in caplog.records if "missing the following glyphs" in r.getMessage()]
+    extraido = extraer_texto_pdf(pdf)
+    assert "No me lo creo" in extraido and "dijo ella" in extraido
+    assert "👀" not in extraido and "□" in extraido  # el emoji sin glifo se cambia por un símbolo neutro
+
+
+def test_pdf_rapido_no_pone_hallazgos_0_en_los_capitulos():
+    cap1 = "Capítulo 1\n\nEl tren llegó tarde aquella tarde gris."
+    cap2 = "Capítulo 2\n\nNadie abrió la puerta principal."
+    texto = f"{cap1}\n\n{cap2}"
+    ini2 = texto.index(cap2)
+    inf = informe_ejemplo(
+        porcentaje=0.4, fuente="propio", texto=texto, hallazgos=[], evidencias=[], ventanas=[], nivel="rapido",
+        capitulos=[
+            ResumenCapitulo(Tramo(0, ini2, cap1), "Capítulo 1", 0.41, 0),
+            ResumenCapitulo(Tramo(ini2, len(texto), cap2), "Capítulo 2", 0.39, 0),
+        ],
+    )
+    extraido = extraer_texto_pdf(generar_pdf(inf))
+    tabla = extraido.split("Capítulos", 1)[1].split("Pruebas", 1)[0]
+    assert "41 %" in tabla and "Hallazgos" in tabla
+    assert re.search(r"41 %\s*—", tabla) and not re.search(r"41 %\s*0\b", tabla)

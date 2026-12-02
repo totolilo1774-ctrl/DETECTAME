@@ -1159,7 +1159,7 @@ def test_reanalizar_con_claude_caido_conserva_los_hallazgos(rutas):
     assert (h["tramo"]["inicio"], h["tramo"]["fin"]) == (ini, ini + len("Nadie dijo una palabra"))
     assert h["explicacion"] == "Suena plano." and h["intensidad"] == 2
     assert d["claude_fallo"] is True and any(m["tipo"] == "hallazgo" for m in d["marcas"])
-    assert "se conservan" in d["aviso"] and "no hay conexión con Claude" in d["aviso"]
+    assert "se conserva la explicación" in d["aviso"] and "no hay conexión con Claude" in d["aviso"]
 
 
 def test_reanalizar_con_claude_caido_sin_previos_lo_dice(rutas):
@@ -1246,3 +1246,68 @@ def test_reanalizar_conserva_la_opinion_del_modelo(rutas):
     assert por_explicacion["b"]["opinion_del_modelo"] is True
     assert por_explicacion["c"]["opinion_del_modelo"] is True and por_explicacion["c"]["rasgos"] == []
     assert [h["tramo"]["inicio"] for h in r["hallazgos"]] == sorted(h["tramo"]["inicio"] for h in r["hallazgos"])
+
+# --- Revisión 2 · errores de funcionamiento ------------------------------------------------
+
+def _error_anthropic(codigo):
+    import anthropic
+    import httpx2
+
+    peticion = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    respuesta = httpx2.Response(codigo, request=peticion, headers={"request-id": "req_secreto"})
+    clase = {401: anthropic.AuthenticationError, 429: anthropic.RateLimitError}.get(codigo, anthropic.InternalServerError)
+    return clase(f"Error code: {codigo} - {{'type': 'error', 'request_id': 'req_secreto'}}", response=respuesta, body=None)
+
+
+def test_analisis_completo_con_clave_mala_acaba_en_error_claro(rutas):
+    cliente = TestClient(app_prueba(deps(claude=ClaudeRoto(_error_anthropic(401))), rutas))
+    estado = esperar(cliente, analizar(cliente, nivel="completo").json()["tarea"])
+    assert estado["estado"] == "error"
+    assert estado["error"] == "La clave de Anthropic no es válida: revísala en Ajustes."
+
+
+@pytest.mark.parametrize("error, esperado", [
+    (lambda: _error_anthropic(401), "la clave de Anthropic no es válida: revísala en Ajustes"),
+    (lambda: _error_anthropic(429), "límite de uso de Claude"),
+    (lambda: _error_anthropic(529), "saturado"),
+    (lambda: ConnectionError("sin red"), "no hay conexión con Claude"),
+    (lambda: KeyError("interno"), "error interno del programa"),
+])
+def test_humanizar_explica_los_errores_de_claude_en_espanol(rutas, error, esperado):
+    cliente = TestClient(app_prueba(deps(claude=ClaudeRoto(error())), rutas))
+    texto = parrafos(3, 60)
+    r = cliente.post("/api/humanizar", json={"texto": texto, "inicio": 0, "fin": 50, "modo": "corrector"})
+    assert r.status_code == 422
+    mensaje = r.json()["error"]
+    assert mensaje.startswith("No se han podido proponer alternativas: ") and esperado in mensaje
+    assert "req_" not in mensaje and "Error code" not in mensaje and "KeyError" not in mensaje
+
+
+def test_aviso_de_reanalizar_concuerda_en_singular_y_plural(rutas):
+    cliente = TestClient(app_prueba(deps(claude=ClaudeRoto()), rutas))
+    uno = [{"cita": "Nadie dijo una palabra", "explicacion": "a"}]
+    dos = uno + [{"cita": "el pueblo permanecía tranquilo", "explicacion": "b"}]
+    cuerpo = {"texto": BLOQUE_REANALIZAR, "modo": "corrector", "nivel": "completo"}
+    singular = cliente.post("/api/reanalizar_bloque", json={**cuerpo, "hallazgos_previos": uno}).json()["aviso"]
+    plural = cliente.post("/api/reanalizar_bloque", json={**cuerpo, "hallazgos_previos": dos}).json()["aviso"]
+    assert "se conserva la explicación de antes que sigue en el texto" in singular
+    assert "se conservan las 2 explicaciones de antes que siguen en el texto" in plural
+
+
+def test_poda_no_borra_completos_recien_terminados(rutas, monkeypatch):
+    reloj = [1000.0]
+    monkeypatch.setattr(web, "_ahora", lambda: reloj[0])
+    app = app_prueba(deps(), rutas)
+    cliente = TestClient(app)
+    completo_corrector = esperar_id(cliente, analizar(cliente, nivel="completo", modo="corrector").json()["tarea"])
+    completo_juez = esperar_id(cliente, analizar(cliente, nivel="completo", modo="juez").json()["tarea"])
+    reloj[0] += 5
+    for _ in range(8):
+        _lanzar(cliente, "juez")
+    assert cliente.get(f"/api/tareas/{completo_corrector}").status_code == 200
+    assert cliente.get(f"/api/tareas/{completo_juez}").status_code == 200
+
+
+def esperar_id(cliente, tarea):
+    esperar(cliente, tarea)
+    return tarea

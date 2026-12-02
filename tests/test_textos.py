@@ -333,3 +333,23 @@ def test_docx_bomba_se_rechaza_antes_de_abrirlo(monkeypatch, docx_sencillo):
 def test_contar_palabras_con_tildes_y_enes():
     assert contar_palabras("canción también pequeño") == 3
     assert contar_palabras("¿Qué?—dijo— año 2026, sí.") == 5
+
+
+def test_txt_en_cp1252_conserva_rayas_comillas_y_euro():
+    original = "“Comillas” y raya — y euro € y apóstrofo ’ año"
+    assert leer_archivo("a.txt", original.encode("cp1252")) == original
+
+
+@pytest.mark.parametrize("codificacion", ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be"])
+def test_txt_detecta_utf8_y_utf16_con_bom(codificacion):
+    original = "—Hola —dijo—. “Año” 😂 €"
+    datos = original.encode(codificacion)
+    if codificacion == "utf-16-le":
+        datos = b"\xff\xfe" + datos
+    elif codificacion == "utf-16-be":
+        datos = b"\xfe\xff" + datos
+    assert leer_archivo("a.txt", datos) == original
+
+
+def test_txt_con_bytes_sin_definir_en_cp1252_no_falla():
+    assert leer_archivo("a.txt", b"a\x81b \xf1") == "a\x81b ñ"

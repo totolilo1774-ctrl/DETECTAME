@@ -6,6 +6,7 @@ comillas latinas «», rayas —, tildes, ñ y símbolos (€, →, ·).
 
 import math
 import re
+import unicodedata
 from collections.abc import Mapping
 from types import SimpleNamespace
 
@@ -34,6 +35,7 @@ from detectame.vista import (
 
 CARPETA_FUENTES = ruta_paquete("fuentes")
 FAMILIA = "DejaVu"
+_SIN_GLIFO = "□"  # □: sustituye a lo que DejaVu no sabe dibujar (emojis)
 MAX_MARCAS_PDF = 5000
 TITULO_BASE_UTILIZADA = "Base de referencia utilizada"
 TITULO_BASE_ACTUAL = "Base de referencia actual (al exportar)"
@@ -428,6 +430,18 @@ class _DocumentoPDF(FPDF):
         self.set_title("Detectame · Informe de análisis")
         self.set_creator(f"Detectame {__version__}")
 
+    def normalize_text(self, text: str) -> str:
+        """DejaVu no trae emojis: cada carácter sin glifo en la fuente actual se cambia por un cuadro
+        neutro (los que no ocupan sitio, como el ZWJ, se quitan) y el resto del texto queda igual."""
+        texto = super().normalize_text(text)
+        cmap = getattr(getattr(self, "current_font", None), "cmap", None)
+        if not cmap:
+            return texto
+        return "".join(
+            c if c == "\n" or ord(c) in cmap else ("" if unicodedata.category(c) in ("Mn", "Cf") else _SIN_GLIFO)
+            for c in texto
+        )
+
     def footer(self) -> None:
         self.set_y(-14)
         self.set_draw_color(*_BORDE)
@@ -635,7 +649,8 @@ def _pintar_base_referencia(
     pdf.ln(2)
 
 
-def _pintar_tabla_capitulos(pdf: _DocumentoPDF, capitulos: list[dict]) -> None:
+def _pintar_tabla_capitulos(pdf: _DocumentoPDF, capitulos: list[dict], con_claude: bool = True) -> None:
+    """Sin Claude (nivel rápido) no hay hallazgos que contar: la columna lleva «—», no un 0 engañoso."""
     pdf.asegurar_espacio(28)
     pdf.titulo_seccion("Capítulos")
     w_ia, w_hal = 28.0, 26.0
@@ -667,7 +682,7 @@ def _pintar_tabla_capitulos(pdf: _DocumentoPDF, capitulos: list[dict]) -> None:
         pdf.multi_cell(w_cap - 2, 5.2, titulo, align="L")
         pdf.set_xy(pdf.l_margin + w_cap, y0 + 0.6)
         pdf.cell(w_ia, 5.2, _limpiar(cap["porcentaje_texto"]), align="R")
-        pdf.cell(w_hal, 5.2, _limpiar(num(cap["hallazgos"])), align="R")
+        pdf.cell(w_hal, 5.2, _limpiar(num(cap["hallazgos"])) if con_claude else "—", align="R")
         pdf.set_draw_color(*_BORDE)
         pdf.line(pdf.l_margin, y0 + alto_fila, pdf.w - pdf.r_margin, y0 + alto_fila)
         pdf.set_y(y0 + alto_fila)
@@ -889,7 +904,7 @@ def generar_pdf(
     if capas is not None:
         _pintar_base_referencia(pdf, capas, titulo=titulo_base or TITULO_BASE_UTILIZADA)
     if len(inf["capitulos"]) > 1:
-        _pintar_tabla_capitulos(pdf, inf["capitulos"])
+        _pintar_tabla_capitulos(pdf, inf["capitulos"], con_claude=inf["nivel"] != "rapido")
     _pintar_pruebas_e_indicios(pdf, inf)
     _pintar_nota_limites(pdf)
     _pintar_anexo(pdf, rasgos_ids, metricas_ids)

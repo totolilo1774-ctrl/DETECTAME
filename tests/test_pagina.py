@@ -331,3 +331,24 @@ def test_el_icono_existe_y_se_enlaza_en_las_dos_paginas():
     assert (ESTATICOS / "icono.svg").read_text(encoding="utf-8").startswith("<svg")
     for nombre in ("index.html", "resultados.html"):
         assert '<link rel="icon" href="/static/icono.svg" type="image/svg+xml">' in _leer(nombre)
+
+
+def test_la_confirmacion_del_coste_se_ve_al_reanalizar():
+    """«Reanalizar» en nivel completo: #confirmar vive en #entrada, que está oculta con los resultados."""
+    app = _leer("app.js")
+    trozo = app[app.index("async function prepararAnalisis"):app.index("async function lanzar")]
+    assert trozo.index("colocarConfirmacion();") < trozo.index('$("#confirmar").hidden = false')
+    colocar = app[app.index("function colocarConfirmacion"):app.index("async function prepararAnalisis")]
+    assert 'visible($("#entrada"))' in colocar and "barra-herramientas" in colocar
+
+
+def test_en_el_navegador_los_resultados_no_se_abren_solos():
+    app = _leer("app.js")
+    sondeo = app[app.index("function sondear"):app.index("// --- Resultado")]
+    assert "Nucleo.trasTerminar(" in sondeo and "invitarAResultados(true)" in sondeo
+    assert "(!R.abierta || enVentanaPropia())" not in sondeo
+    assert 'id="aviso-resultados"' in _leer("index.html") and "«Ver resultados»" in _leer("index.html")
+
+
+def test_en_el_rapido_la_tabla_de_capitulos_no_cuenta_hallazgos():
+    assert 'inf.nivel === "rapido" ? "—" : String(c.hallazgos)' in _leer("comun.js")

@@ -384,12 +384,18 @@ class BaseReferencia:
         huella = _huella(texto)
         if self._con.execute("SELECT 1 FROM libros WHERE huella = ?", (huella,)).fetchone():
             raise LibroRechazado("Ese libro ya está en la base.")
-        with self._con:
-            cur = self._con.execute(
-                "INSERT INTO libros (autor, titulo, anio, capa, ruta, palabras, huella) VALUES (?,?,?,?,?,?,?)",
-                (autor, titulo, ANIO_DESCONOCIDO if anio is None else anio, capa, str(ruta_archivo), palabras, huella),
-            )
-            self._guardar_cifras(cur.lastrowid, texto)
+        try:
+            with self._con:
+                cur = self._con.execute(
+                    "INSERT INTO libros (autor, titulo, anio, capa, ruta, palabras, huella) VALUES (?,?,?,?,?,?,?)",
+                    (autor, titulo, ANIO_DESCONOCIDO if anio is None else anio, capa, str(ruta_archivo), palabras, huella),
+                )
+                self._guardar_cifras(cur.lastrowid, texto)
+        except sqlite3.IntegrityError as error:
+            # Otra subida del mismo libro se ha colado entre la comprobación y la inserción.
+            if "huella" in str(error):
+                raise LibroRechazado("Ese libro ya está en la base.") from error
+            raise
         self._invalidar()
         return Libro(cur.lastrowid, autor, titulo, anio, capa, str(ruta_archivo), palabras, huella)
 

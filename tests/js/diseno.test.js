@@ -60,3 +60,12 @@ test("la biblioteca enseña los libros por tandas sin esconder el que se está e
   assert.equal(N.librosVisibles(366, 24, 40), 40);
   assert.equal(N.librosVisibles(30, 24, 40), 30);
 });
+
+test("al terminar, la ventana de resultados solo se abre sola en la ventana propia", () => {
+  // En el navegador, window.open sin un clic del autor lo bloquea el filtro de ventanas emergentes.
+  assert.equal(N.trasTerminar({ recienLanzado: true, ventanaPropia: true, abierta: false }), "abrir");
+  assert.equal(N.trasTerminar({ recienLanzado: true, ventanaPropia: true, abierta: true }), "abrir");
+  assert.equal(N.trasTerminar({ recienLanzado: true, ventanaPropia: false, abierta: false }), "invitar");
+  assert.equal(N.trasTerminar({ recienLanzado: true, ventanaPropia: false, abierta: true }), "nada");
+  assert.equal(N.trasTerminar({ recienLanzado: false, ventanaPropia: true, abierta: false }), "nada");
+});

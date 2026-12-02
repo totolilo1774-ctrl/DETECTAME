@@ -364,7 +364,7 @@ function nodosPruebas(inf, verEnTexto) {
   if (inf.capitulos.length > 1) {
     partes.push(el("h3", {}, "Capítulos"), el("div", { class: "tabla-envoltorio" }, el("table", { class: "tabla" },
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Capítulo"), el("th", { scope: "col", class: "num" }, "IA"), el("th", { scope: "col", class: "num" }, "Hallazgos"))),
-      el("tbody", {}, inf.capitulos.map((c) => el("tr", {}, el("td", {}, c.titulo), el("td", { class: "num" }, c.porcentaje_texto), el("td", { class: "num" }, String(c.hallazgos))))))));
+      el("tbody", {}, inf.capitulos.map((c) => el("tr", {}, el("td", {}, c.titulo), el("td", { class: "num" }, c.porcentaje_texto), el("td", { class: "num" }, inf.nivel === "rapido" ? "—" : String(c.hallazgos))))))));
   }
   partes.push(el("h3", {}, "Pruebas"));
   if (confirmadas.length) partes.push(...porCapitulo(inf, confirmadas, prueba));

@@ -428,6 +428,16 @@
     return !demo && !cerrada && !claude && libros === 0;
   }
 
+  /** Qué hacer con la ventana de resultados cuando acaba un análisis que acaba de pedir el autor.
+   * Solo se abre sola en la ventana propia (WebView2): en el navegador, un window.open que llega segundos
+   * después del clic lo bloquea el filtro de ventanas emergentes, así que se invita a pulsar «Ver resultados»
+   * (salvo que esa ventana ya esté abierta: el canal ya la avisa). */
+  function trasTerminar({ recienLanzado = false, ventanaPropia = false, abierta = false } = {}) {
+    if (!recienLanzado) return "nada";
+    if (ventanaPropia) return "abrir";
+    return abierta ? "nada" : "invitar";
+  }
+
   /** Libros que se pintan de una vez en la biblioteca; «Mostrar más» añade otros tantos. */
   const LIBROS_POR_TANDA = 24;
 
@@ -456,6 +466,6 @@
     parrafos, trocear, cita, listaSospechosos, objetoDe, motivoDeMarca, motivoBreve, nombreSubrayado,
     anuncioTerminado, avanceQueAnunciar, capituloDePosicion, desplazarRango, contarHallazgos,
     encontrarBloque, hallazgosPrevios, sustituirTramo, fusionarBloque, textoFallido, parrafoDePosicion, apilarDeshacer, edicionesTrasDeshacer,
-    componerTexto, normalizarPintado, textoDeNodos, pasoDeAtajo, valorAguja, nivelVeredicto, debeVerBienvenida,
+    componerTexto, normalizarPintado, textoDeNodos, pasoDeAtajo, valorAguja, nivelVeredicto, debeVerBienvenida, trasTerminar,
   };
 });

@@ -58,8 +58,16 @@ AVISO_PRESUPUESTO = "Coste aproximado: depende del texto, del tipo de cambio y d
 AVISO_RAPIDO = "Análisis rápido sin detector entrenado: solo hay cifras de comparación."
 AVISO_SIN_LECTURAS = "Sin detector entrenado ni Pangram, y Claude no pudo leer ningún bloque: solo hay cifras de comparación."
 AVISO_REENTRENO = "La base ha crecido más de un 10 % desde el último entrenamiento: conviene reentrenar el detector."
+CLAVE_ANTHROPIC_INVALIDA = "La clave de Anthropic no es válida: revísala en Ajustes."
 TITULO_SIN_CAPITULOS = "Texto completo"
 TITULO_INICIO = "Inicio"
+
+
+class ClaveInvalida(Exception):
+    """Claude rechaza la clave (401/403): no tiene sentido seguir bloque a bloque."""
+
+    def __init__(self, mensaje: str = CLAVE_ANTHROPIC_INVALIDA):
+        super().__init__(mensaje)
 
 
 class TextoCorto(ValueError):
@@ -181,13 +189,26 @@ def _local(numero: int, tramo: Tramo, deps: Dependencias) -> _Bloque:
     return bloque
 
 
+def es_error_de_clave(error: Exception) -> bool:
+    """Claude ha rechazado la clave (401 o 403)."""
+    if not _de_modulo(error, "anthropic"):
+        return False
+    import anthropic  # ya está cargado: el error viene de él
+
+    return isinstance(error, anthropic.APIStatusError) and error.status_code in (401, 403)
+
+
 def _motivo_api(error: Exception) -> str:
     import anthropic  # ya está cargado: el error viene de él
 
+    if es_error_de_clave(error):
+        return "la clave de Anthropic no es válida: revísala en Ajustes"
     if isinstance(error, anthropic.APIConnectionError):
         return "no hay conexión con Claude"
     if isinstance(error, anthropic.RateLimitError):
         return "se ha alcanzado el límite de uso de Claude"
+    if isinstance(error, anthropic.APIStatusError) and error.status_code == 529:
+        return "Claude está saturado en este momento: prueba dentro de unos minutos"
     if isinstance(error, anthropic.APIStatusError):
         return f"la API de Claude ha respondido con un error {error.status_code}"
     return "error de la API de Claude"
@@ -215,9 +236,13 @@ def _inicio(texto: str) -> str:
 
 
 def _remoto(
-    bloque: _Bloque, modo: str, deps: Dependencias, sin_pangram: threading.Event, total: int = 0
+    bloque: _Bloque, modo: str, deps: Dependencias, sin_pangram: threading.Event, total: int = 0,
+    clave_mala: threading.Event | None = None,
 ) -> _Bloque:
-    """Pangram y Claude para un bloque. Nunca lanza: un fallo deja el bloque marcado y el resto sigue."""
+    """Pangram y Claude para un bloque. Nunca lanza: un fallo deja el bloque marcado y el resto sigue.
+    Si Claude rechaza la clave, se marca `clave_mala` y los bloques que quedan ya no llaman a nadie."""
+    if clave_mala is not None and clave_mala.is_set():
+        return bloque
     texto = bloque.tramo.texto
     datos = {"n": bloque.numero, "total": total or bloque.numero, "inicio": _inicio(texto)}
 
@@ -246,6 +271,10 @@ def _remoto(
             ventanas=[Tramo(v.inicio, v.fin, texto[v.inicio:v.fin]) for v in ventanas],
         )
     except Exception as error:
+        if clave_mala is not None and es_error_de_clave(error):
+            log.warning("Claude ha rechazado la clave en el bloque %s: se corta el análisis", bloque.numero)
+            clave_mala.set()
+            return bloque
         motivo = motivo_claude(error)
         if motivo == MOTIVO_INTERNO:
             log.exception("Fallo no previsto al leer con Claude el bloque %s", bloque.numero)
@@ -367,10 +396,13 @@ def analizar(
             avisar(n, total)
     if nivel == "completo":
         sin_pangram = threading.Event()
+        clave_mala = threading.Event()
         with ThreadPoolExecutor(max_workers=HILOS) as hilos:
-            futuros = [hilos.submit(_remoto, b, modo, deps, sin_pangram, total) for b in bloques]
+            futuros = [hilos.submit(_remoto, b, modo, deps, sin_pangram, total, clave_mala) for b in bloques]
             for hechos, _ in enumerate(as_completed(futuros), start=1):
                 avisar(hechos, total)
+        if clave_mala.is_set():
+            raise ClaveInvalida()
         bloques = [f.result() for f in futuros]  # orden del texto, acaben como acaben
     for b in bloques:
         _desplazar(b)

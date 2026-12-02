@@ -494,3 +494,33 @@ def test_palabras_y_fuentes_se_consultan_una_vez(base, libro_txt, otro_txt):
     assert base.fuentes_control() == {"chatgpt"}
     base.alimentar(otro_txt, "Gemini", "B", 2024, CAPA_CONTROL)  # cambia la base: se vuelve a consultar
     assert base.fuentes_control() == {"chatgpt", "gemini"}
+
+def test_duplicado_a_la_vez_se_rechaza_como_duplicado(base, libro_txt, tmp_path):
+    """Dos subidas simultáneas: las dos pasan la comprobación de la huella y la segunda choca con UNIQUE."""
+    base.alimentar(libro_txt, "Galdós", "Miau", 1888, "clasicos")
+    real = base._con
+
+    class SinVerDuplicados:
+        def __getattr__(self, nombre):
+            return getattr(real, nombre)
+
+        def __enter__(self):
+            return real.__enter__()
+
+        def __exit__(self, *a):
+            return real.__exit__(*a)
+
+        def execute(self, sql, *a):
+            if sql.startswith("SELECT 1 FROM libros WHERE huella"):
+                return real.execute("SELECT 1 WHERE 0")
+            return real.execute(sql, *a)
+
+    base._con = SinVerDuplicados()
+    copia = tmp_path / "copia.txt"
+    copia.write_bytes(libro_txt.read_bytes())
+    try:
+        with pytest.raises(LibroRechazado, match="^Ese libro ya está en la base.$"):
+            base.alimentar(copia, "Galdós", "Miau", 1888, "clasicos")
+    finally:
+        base._con = real
+    assert len(base.libros()) == 1

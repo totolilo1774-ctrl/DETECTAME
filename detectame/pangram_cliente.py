@@ -1,6 +1,7 @@
 """Envoltorio del SDK de Pangram: segunda opinión opcional sobre un texto."""
 
 import bisect
+import logging
 import re
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -15,6 +16,8 @@ if TYPE_CHECKING:  # el SDK de Pangram (y requests) solo se importan al llamarlo
 UMBRAL_HUMANO_MAXIMO = 0.30
 UMBRAL_IA_MINIMO = 0.70
 PROPORCION_IA_MINIMA = 0.80
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -250,6 +253,30 @@ def recolocar(original: str, devuelto: str, ventanas: list[VentanaPangram]) -> l
     return resultado
 
 
+CLAVE_PANGRAM_INVALIDA = "La clave de Pangram no es válida: revísala en Ajustes"
+_CODIGO = re.compile(r"\[(\d{3})\]")
+
+
+def motivo_pangram(error: Exception, requests=None) -> str:
+    """Por qué falló Pangram, en español y sin el texto en bruto de su API (que va al registro)."""
+    codigo = getattr(error, "status_code", None)
+    if codigo is None and (m := _CODIGO.search(str(error))):
+        codigo = int(m.group(1))
+    if codigo in (401, 403):
+        return CLAVE_PANGRAM_INVALIDA
+    if codigo == 402:
+        return "Pangram no está disponible: la cuenta no tiene saldo"
+    if codigo == 429:
+        return "Pangram no está disponible: se ha alcanzado el límite de uso"
+    if isinstance(error, (TimeoutError, ConnectionError)) or (
+        requests is not None and isinstance(error, requests.RequestException)
+    ):
+        return "Pangram no está disponible: no hay conexión"
+    if codigo is not None:
+        return f"Pangram no está disponible: ha respondido con un error {codigo}"
+    return "Pangram no está disponible: su respuesta no es la esperada (los detalles quedan en el archivo detectame.log)"
+
+
 def analizar_con_pangram(texto: str, cliente: "PangramText") -> ResultadoPangram:
     pangram, requests = cargar_sdk()
     PangramRequestError = pangram.PangramRequestError
@@ -257,7 +284,8 @@ def analizar_con_pangram(texto: str, cliente: "PangramText") -> ResultadoPangram
     try:
         r = cliente.predict(texto, model="default")
     except (PangramRequestError, ValueError, TimeoutError, requests.RequestException) as error:
-        raise PangramNoDisponible(f"Pangram no está disponible: {error}") from error
+        log.warning("Pangram no ha podido analizar un bloque: %s", error)
+        raise PangramNoDisponible(motivo_pangram(error, requests)) from error
     ventanas = [
         VentanaPangram(
             inicio=v["start_index"],

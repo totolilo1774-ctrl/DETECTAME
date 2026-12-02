@@ -4,6 +4,7 @@ Todos los `Tramo` apuntan al texto original: `texto[t.inicio:t.fin] == t.texto`,
 y `texto` nunca tiene espacios al principio ni al final.
 """
 
+import codecs
 import io
 import posixpath
 import re
@@ -112,11 +113,35 @@ def leer_archivo(nombre: str, datos: bytes) -> str:
     raise ValueError(f"Formato no admitido: {extension or nombre}")
 
 
-def _leer_texto_plano(datos: bytes) -> str:
+def decodificar_bytes(datos: bytes) -> str:
+    """UTF-8 (con o sin BOM), UTF-16 con BOM y, si no, Windows-1252.
+
+    CP1252 es lo que guarda el Bloc de notas en «ANSI» y contiene Latin-1
+    salvo en 0x80-0x9F, donde están las rayas, las comillas y el euro.
+    Los pocos bytes que CP1252 deja sin definir se leen como en Latin-1.
+    """
+    if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            return datos.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
     try:
-        texto = datos.decode("utf-8-sig")
+        return datos.decode("utf-8-sig")
     except UnicodeDecodeError:
-        texto = datos.decode("latin-1")
+        pass
+    return datos.decode("cp1252", errors="detectame_latin1")
+
+
+def _como_latin1(error: UnicodeDecodeError) -> tuple[str, int]:
+    trozo = error.object[error.start:error.end]
+    return bytes(trozo).decode("latin-1"), error.end
+
+
+codecs.register_error("detectame_latin1", _como_latin1)
+
+
+def _leer_texto_plano(datos: bytes) -> str:
+    texto = decodificar_bytes(datos)
     return texto.replace("\r\n", "\n").replace("\r", "\n")
 
 
@@ -204,10 +229,7 @@ def _buscar_en_zip(nombres: dict[str, str], minusculas: dict[str, str], ruta: st
 
 
 def _decodificar_html(datos: bytes) -> str:
-    try:
-        return datos.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return datos.decode("latin-1")
+    return decodificar_bytes(datos)
 
 
 def _es_item_html(item: ET.Element) -> bool:
