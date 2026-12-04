@@ -141,17 +141,22 @@ function nodosResumen(inf, alElegirCapitulo) {
   return partes;
 }
 
-/** Regla de 0 a 100 con la aguja en la cifra (el tipómetro). Es dibujo: la cifra y la categoría van
- * escritas al lado, así que para los lectores de pantalla queda oculta. `animar`: la aguja se desliza
- * una vez desde el cero (solo al terminar un análisis; con «reducir movimiento», estilo.css la para). */
+/** Pista de 0 a 100 en tres tramos («Suena humano», «Zona gris», «Suena a máquina») con la aguja en la
+ * cifra (el tipómetro). Es dibujo: la cifra y la etiqueta van escritas al lado, así que para los lectores
+ * de pantalla queda oculta. `animar`: la aguja se desliza una vez desde el cero (estilo.css la para si
+ * el sistema pide reducir movimiento). */
 function nodosTipometro(valor, animar) {
   const aguja = el("span", { class: animar ? "aguja anima" : "aguja" });
   aguja.style.setProperty("--valor", String(valor)); // CSSOM: lo permite la CSP, a diferencia de style=""
   return el("div", { class: "tipometro", "aria-hidden": "true" },
-    el("span", { class: "regla" }, el("span", { class: "zona-ia" })),
+    el("span", { class: "regla" },
+      el("span", { class: "zona-humano" }),
+      el("span", { class: "zona-gris-tramo" }),
+      el("span", { class: "zona-ia" })),
     el("span", { class: "numeros" },
-      el("span", { class: "n0" }, "0"), el("span", { class: "n30" }, "30"),
-      el("span", { class: "n70" }, "70"), el("span", { class: "n100" }, "100")),
+      el("span", { class: "n0" }, "Suena humano"),
+      el("span", { class: "n50" }, "Zona gris"),
+      el("span", { class: "n100" }, "Suena a máquina")),
     aguja);
 }
 
