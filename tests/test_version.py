@@ -11,7 +11,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 
 
 def test_version_unica_y_con_formato():
-    assert detectame.__version__ == "3.0.0"
+    assert detectame.__version__ == "3.1.0"
     assert re.fullmatch(r"\d+\.\d+\.\d+", detectame.__version__)
 
 

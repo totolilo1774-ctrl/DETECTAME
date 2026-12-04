@@ -17,6 +17,7 @@ const S = {
   vista: "corrector",
   servidor: { demo: false, claude: true, pangram: false, detector: false },
   informes: { corrector: null, juez: null },
+  archivoDocx: { corrector: null, juez: null }, // último .docx subido en cada modo, para exportar con comentarios
   tareas: { corrector: null, juez: null },
   sondeos: { corrector: null, juez: null },
   sondeoRecalculo: null,
@@ -61,6 +62,7 @@ function mostrarVista(vista, recordar = true) {
   const esAnalisis = vista === "corrector" || vista === "juez";
   if (esAnalisis) {
     $("#vista-analisis").setAttribute("aria-labelledby", `tab-${vista}`);
+    $("#vista-analisis").classList.toggle("modo-juez", vista === "juez");
     $("#titulo-analisis").textContent = TITULOS_ANALISIS[vista][0];
     $("#subtitulo-analisis").textContent = TITULOS_ANALISIS[vista][1];
   }
@@ -80,6 +82,7 @@ function mostrarVista(vista, recordar = true) {
 function pintarAnalisis() {
   const enCurso = S.tareas[S.vista] && !S.informes[S.vista];
   $("#entrada").hidden = Boolean(enCurso || informe());
+  $("#panel-lote-juez").hidden = !(S.vista === "juez" && !$("#entrada").hidden);
   $("#bienvenida").hidden = !(S.vista === "corrector" && !$("#entrada").hidden && verBienvenida());
   $("#progreso").hidden = !enCurso;
   $("#resultado").hidden = !informe();
@@ -115,6 +118,7 @@ async function subirArchivo(archivo) {
     const r = await api("/api/leer", { method: "POST", body: datos });
     $("#texto-entrada").value = r.texto;
     $("#nombre-archivo").textContent = archivo.name;
+    S.archivoDocx[S.vista] = archivo.name.toLowerCase().endsWith(".docx") ? archivo : null;
     pedirPresupuesto();
   } catch (e) {
     $("#nombre-archivo").textContent = "";
@@ -263,6 +267,7 @@ function pintarResultado() {
   const juez = S.vista === "juez";
   if (S.capitulo >= inf.capitulos.length) S.capitulo = 0;
   $("#hueco-pdf").hidden = !juez;
+  $("#boton-docx").hidden = !S.archivoDocx[S.vista];
   $("#error-pdf").hidden = true;
   $("#error-pdf").textContent = "";
   const botonDeshacer = $("#boton-deshacer");
@@ -677,6 +682,137 @@ async function exportarPdf(para = "jurado") {
   await descargarPdf(inf, $(para === "autor" ? "#boton-pdf-autor" : "#boton-pdf"), $("#error-pdf"), para);
 }
 
+async function exportarDocx() {
+  const inf = informe();
+  const archivo = S.archivoDocx[S.vista];
+  if (!inf || !archivo) return;
+  const boton = $("#boton-docx");
+  const error = $("#error-pdf");
+  const textoOrig = boton.textContent;
+  boton.disabled = true;
+  boton.textContent = "Preparando Word…";
+  error.hidden = true;
+  try {
+    const datos = new FormData();
+    datos.append("archivo", archivo, archivo.name);
+    datos.append("informe", JSON.stringify(Nucleo.informeACodigos(inf)));
+    const r = await fetch("/api/exportar_docx", { method: "POST", body: datos });
+    if (!r.ok) {
+      let msg = "No se ha podido crear el archivo Word con comentarios.";
+      try { const j = await r.json(); if (j && j.error) msg = j.error; } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await r.blob();
+    const nombre = `${archivo.name.replace(/\.docx$/i, "")}-comentarios.docx`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    error.textContent = e.message;
+    error.hidden = false;
+  } finally {
+    boton.disabled = false;
+    boton.textContent = textoOrig;
+  }
+}
+
+// --- Modo Juez por lotes (cribado local de carpetas de manuscritos) ----------------------
+
+const LOTE_JUEZ = { filas: [], cancelado: false, enCurso: false };
+const EXTENSIONES_MANUSCRITO = /\.(txt|md|docx|epub|pdf)$/i;
+
+function pintarTablaLoteJuez() {
+  const filas = LOTE_JUEZ.filas;
+  $("#resultados-lote-juez").hidden = filas.length === 0;
+  if (!filas.length) return;
+  // Detección de manuscritos duplicados por huella del texto.
+  const porHuella = new Map();
+  for (const f of filas) {
+    if (f.huella) porHuella.set(f.huella, (porHuella.get(f.huella) || 0) + 1);
+  }
+  const ordenadas = [...filas].sort((a, b) => (b.porcentaje_ia ?? -1) - (a.porcentaje_ia ?? -1));
+  const duplicados = [...porHuella.values()].filter((n) => n > 1).length;
+  $("#resumen-lote-juez").textContent = `${filas.length} ${filas.length === 1 ? "manuscrito" : "manuscritos"}`
+    + (duplicados ? ` · ${duplicados} ${duplicados === 1 ? "texto repetido" : "textos repetidos"}` : "");
+  const cuerpo = $("#tabla-lote-juez tbody");
+  vaciar(cuerpo, ordenadas.map((f) => {
+    const esDup = f.huella && porHuella.get(f.huella) > 1;
+    const aviso = f.error || (esDup ? "Posible duplicado" : "");
+    const cap = f.capitulo_peor ? `${f.capitulo_peor.titulo} (${f.capitulo_peor.porcentaje_texto})` : "—";
+    const botonAbrir = f.file && !f.error
+      ? el("button", {
+        type: "button", class: "enlace",
+        onclick: async () => { await subirArchivo(f.file); prepararAnalisis($("#texto-entrada").value, "rapido"); },
+      }, "Ver")
+      : el("span", { class: "tenue" }, "—");
+    return el("tr", { class: aviso ? "con-aviso" : "" },
+      el("td", { class: "archivo" }, f.archivo),
+      el("td", { class: "num" }, f.palabras_texto || "—"),
+      el("td", {}, f.etiqueta || "—"),
+      el("td", { class: `num ${f.nivel === "alto" ? "estado-error" : ""}` }, f.porcentaje_texto || "—"),
+      el("td", { class: "num" }, f.indicios_por_mil ?? "—"),
+      el("td", {}, cap),
+      el("td", { class: aviso ? "estado-error" : "tenue" }, aviso || "—"),
+      el("td", {}, botonAbrir));
+  }));
+}
+
+async function lanzarLoteJuez(listaArchivos) {
+  const validos = [...listaArchivos].filter((f) => EXTENSIONES_MANUSCRITO.test(f.name));
+  if (!validos.length) {
+    mostrarError("No se ha encontrado ningún manuscrito admitido (.txt, .md, .docx, .epub o .pdf).");
+    return;
+  }
+  limpiarError();
+  LOTE_JUEZ.cancelado = false;
+  LOTE_JUEZ.enCurso = true;
+  const caja = $("#progreso-lote-juez");
+  const barra = $("#barra-lote-juez");
+  const texto = $("#texto-lote-juez");
+  caja.hidden = false;
+  barra.max = validos.length;
+  barra.value = 0;
+  for (let i = 0; i < validos.length; i++) {
+    if (LOTE_JUEZ.cancelado) break;
+    const f = validos[i];
+    texto.textContent = `Analizando ${i + 1} de ${validos.length}: ${f.name}…`;
+    const datos = new FormData();
+    datos.append("archivo", f, f.name);
+    try {
+      const r = await api("/api/juez_lote", { method: "POST", body: datos });
+      LOTE_JUEZ.filas.push({ ...r, file: f });
+    } catch (e) {
+      LOTE_JUEZ.filas.push({ archivo: f.name, error: e.message, porcentaje_ia: null });
+    }
+    barra.value = i + 1;
+    pintarTablaLoteJuez();
+  }
+  LOTE_JUEZ.enCurso = false;
+  caja.hidden = true;
+  anunciar(`Cribado por lotes terminado: ${LOTE_JUEZ.filas.length} manuscritos en la tabla.`);
+}
+
+function exportarCsvLoteJuez() {
+  if (!LOTE_JUEZ.filas.length) return;
+  const porHuella = new Map();
+  for (const f of LOTE_JUEZ.filas) if (f.huella) porHuella.set(f.huella, (porHuella.get(f.huella) || 0) + 1);
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const cab = ["Manuscrito", "Palabras", "Veredicto", "% IA", "Margen", "Indicios / 1000 palabras", "Capítulo más alto", "Aviso"];
+  const ordenadas = [...LOTE_JUEZ.filas].sort((a, b) => (b.porcentaje_ia ?? -1) - (a.porcentaje_ia ?? -1));
+  const lineas = [cab.map(esc).join(";")];
+  for (const f of ordenadas) {
+    const aviso = f.error || (f.huella && porHuella.get(f.huella) > 1 ? "Posible duplicado" : "");
+    const cap = f.capitulo_peor ? `${f.capitulo_peor.titulo} (${f.capitulo_peor.porcentaje_texto})` : "";
+    lineas.push([f.archivo, f.palabras ?? "", f.etiqueta ?? "", f.porcentaje_texto ?? "", f.margen_texto ?? "", f.indicios_por_mil ?? "", cap, aviso].map(esc).join(";"));
+  }
+  const blob = new Blob(["\uFEFF" + lineas.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = "juez-lote-detectame.csv"; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 // --- Ventana de resultados ---------------------------------------------------------------
 // «Detectame · Resultados» (resultados.html) enseña veredicto, resumen, fragmento y lista. Esta ventana
 // le manda por un BroadcastChannel el informe ya preparado y atiende sus clics; el humanizador de allí
@@ -1069,8 +1205,35 @@ async function accionBaseInicial(boton, peticion) {
 
 const importarBaseInicial = () => accionBaseInicial($("#boton-base-inicial"), { method: "POST" });
 
-function quitarBaseInicial() {
-  if (!window.confirm("¿Quitar de tu biblioteca los clásicos que trae el programa? Tus libros no se tocan y puedes volver a añadirlos cuando quieras.")) return;
+/** Diálogo propio de confirmación (sustituye window.confirm). */
+function confirmarPropio(titulo, texto, aceptar = "Continuar") {
+  const dlg = $("#dialogo-confirmar");
+  if (!dlg || typeof dlg.showModal !== "function") return Promise.resolve(window.confirm(texto));
+  $("#dialogo-titulo").textContent = titulo;
+  $("#dialogo-texto").textContent = texto;
+  $("#dialogo-aceptar").textContent = aceptar;
+  return new Promise((resolve) => {
+    const cerrar = (ok) => {
+      dlg.removeEventListener("cancel", alCancelar);
+      $("#dialogo-cancelar").onclick = null;
+      $("#dialogo-aceptar").onclick = null;
+      if (dlg.open) dlg.close();
+      resolve(ok);
+    };
+    const alCancelar = (e) => { e.preventDefault(); cerrar(false); };
+    dlg.addEventListener("cancel", alCancelar);
+    $("#dialogo-cancelar").onclick = () => cerrar(false);
+    $("#dialogo-aceptar").onclick = () => cerrar(true);
+    dlg.showModal();
+  });
+}
+
+async function quitarBaseInicial() {
+  if (!await confirmarPropio(
+    "Quitar los clásicos de serie",
+    "Tus libros no se tocan y puedes volver a añadir los clásicos cuando quieras.",
+    "Quitar clásicos",
+  )) return;
   accionBaseInicial($("#boton-quitar-base-inicial"), { method: "DELETE" });
 }
 
@@ -1198,7 +1361,7 @@ async function quitarLibro(lb, li) {
   const aviso = lb.de_serie
     ? "Es uno de los clásicos de serie; puedes volver a añadirlo cuando quieras."
     : "También se borra su copia de la carpeta biblioteca.";
-  if (!window.confirm(`¿Quitar «${lb.titulo}» de la biblioteca? ${aviso}`)) return;
+  if (!await confirmarPropio(`¿Quitar «${lb.titulo}»?`, aviso, "Quitar libro")) return;
   const posicion = [...document.querySelectorAll("#lista-libros li")].indexOf(li);
   let quitado = true;
   try { await api(`/api/libros/${lb.id}`, { method: "DELETE" }); } catch (e) { quitado = false; window.alert(e.message); }
@@ -1533,7 +1696,7 @@ async function guardarClavesFormulario(e) {
 
 async function quitarClave(cual) {
   const nombre = cual === "anthropic" ? "Anthropic" : "Pangram";
-  if (!window.confirm(`¿Quitar la clave de ${nombre}?`)) return;
+  if (!await confirmarPropio(`¿Quitar la clave de ${nombre}?`, "Podrás volver a ponerla cuando quieras en Ajustes.", "Quitar clave")) return;
   const mensaje = $("#mensaje-claves");
   const boton = $(`#quitar-${cual}`);
   boton.disabled = true;
@@ -1552,7 +1715,7 @@ async function quitarClave(cual) {
 }
 
 async function salirAplicacion() {
-  if (!window.confirm("¿Cerrar Detectame?")) return;
+  if (!await confirmarPropio("¿Cerrar Detectame?", "Se cerrará la aplicación en este ordenador.", "Cerrar")) return;
   for (const modo of ["corrector", "juez"]) clearInterval(S.sondeos[modo]);
   try { await api("/api/salir", { method: "POST" }); } catch (_) { /* el servidor puede haberse apagado ya */ }
   enviar({ tipo: "principal-cerrada", salir: true });
@@ -1709,6 +1872,14 @@ function enlazar() {
   $("#quitar-anthropic").addEventListener("click", () => quitarClave("anthropic"));
   $("#quitar-pangram").addEventListener("click", () => quitarClave("pangram"));
   $("#texto-entrada").addEventListener("input", () => { limpiarError(); pedirPresupuesto(); });
+  const hojaEntrada = $("#texto-entrada");
+  hojaEntrada.addEventListener("dragover", (e) => { e.preventDefault(); hojaEntrada.classList.add("encima"); });
+  hojaEntrada.addEventListener("dragleave", () => hojaEntrada.classList.remove("encima"));
+  hojaEntrada.addEventListener("drop", (e) => {
+    hojaEntrada.classList.remove("encima");
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) { e.preventDefault(); subirArchivo(f); }
+  });
   for (const r of document.querySelectorAll('input[name="nivel"]')) r.addEventListener("change", pedirPresupuesto);
   $("#archivo-entrada").addEventListener("change", (e) => { if (e.target.files[0]) subirArchivo(e.target.files[0]); e.target.value = ""; });
   $("#boton-analizar").addEventListener("click", () => prepararAnalisis($("#texto-entrada").value, nivelElegido()));
@@ -1723,6 +1894,12 @@ function enlazar() {
   $("#boton-reanalizar").addEventListener("click", () => prepararAnalisis(componerTexto(), informe().nivel));
   $("#boton-deshacer").addEventListener("click", deshacerCambio);
   $("#boton-nuevo").addEventListener("click", textoNuevo);
+  $("#boton-docx").addEventListener("click", exportarDocx);
+  $("#carpeta-juez").addEventListener("change", (e) => { if (e.target.files.length) lanzarLoteJuez(e.target.files); e.target.value = ""; });
+  $("#archivos-juez").addEventListener("change", (e) => { if (e.target.files.length) lanzarLoteJuez(e.target.files); e.target.value = ""; });
+  $("#cancelar-lote-juez").addEventListener("click", () => { LOTE_JUEZ.cancelado = true; });
+  $("#exportar-csv-juez").addEventListener("click", exportarCsvLoteJuez);
+  $("#limpiar-lote-juez").addEventListener("click", () => { LOTE_JUEZ.filas = []; pintarTablaLoteJuez(); });
   $("#boton-pdf").addEventListener("click", () => exportarPdf());
   $("#boton-pdf-autor").addEventListener("click", () => exportarPdf("autor"));
   $("#sin-conexion").addEventListener("change", (e) => cambiarPreferencia({ sin_conexion: e.target.checked }));

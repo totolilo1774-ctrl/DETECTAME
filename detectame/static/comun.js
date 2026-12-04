@@ -180,29 +180,33 @@ function nodosVeredicto(inf, vista, animar = false) {
   }
   const cabeza = el("div", { class: `cabeza-veredicto${nivel ? ` ${nivel}` : ""}` }, lectura,
     v.porcentaje_texto && valor !== null ? nodosTipometro(valor, animar) : null);
-  const notas = [];
-  if (v.zona_gris_nota) notas.push(el("p", { class: "aviso zona-gris" }, v.zona_gris_nota));
-  if (v.margen_nota) notas.push(el("p", { class: "tenue margen-nota" }, v.margen_nota));
-  if (v.fuente_texto) notas.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
-  if (v.sin_veredicto_texto) notas.push(el("p", {}, v.sin_veredicto_texto));
-  if (v.segunda_opinion_texto) notas.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
-  if (v.discrepancia) notas.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
-  if (v.aviso) notas.push(el("p", { class: "aviso" }, v.aviso));
-  if (v.lectura_claude_texto) notas.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
+  const alertas = [];
+  if (v.zona_gris_nota) alertas.push(el("p", { class: "aviso zona-gris" }, v.zona_gris_nota));
+  if (v.discrepancia) alertas.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
+  const detalles = [];
+  if (v.fiabilidad) detalles.push(el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad del detector propio. "), v.fiabilidad));
+  if (v.margen_nota) detalles.push(el("p", { class: "tenue margen-nota" }, v.margen_nota));
+  if (v.fuente_texto) detalles.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
+  if (v.sin_veredicto_texto) detalles.push(el("p", {}, v.sin_veredicto_texto));
+  if (v.segunda_opinion_texto) detalles.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
+  if (v.aviso) detalles.push(el("p", { class: "aviso" }, v.aviso));
+  if (v.lectura_claude_texto) detalles.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
   const avisos = inf.avisos.filter((a) => a !== v.aviso && !(v.aviso || "").includes(a));
-  if (avisos.length) notas.push(el("ul", { class: "avisos" }, avisos.map((a) => el("li", {}, a))));
+  if (avisos.length) detalles.push(el("ul", { class: "avisos" }, avisos.map((a) => el("li", {}, a))));
   if (inf.marcas_ocultas) {
-    notas.push(el("p", { class: "tenue" }, inf.marcas_ocultas === 1
-      ? "1 marca oculta porque la has marcado como tu estilo (Ajustes, «Tu estilo»). Las cifras no cambian."
-      : `${inf.marcas_ocultas} marcas ocultas porque las has marcado como tu estilo (Ajustes, «Tu estilo»). Las cifras no cambian.`));
+    detalles.push(el("p", { class: "tenue" }, inf.marcas_ocultas === 1
+      ? "1 marca oculta por «Tu estilo» (Ajustes). Las cifras no cambian."
+      : `${inf.marcas_ocultas} marcas ocultas por «Tu estilo» (Ajustes). Las cifras no cambian.`));
   }
   if (vista === "juez") {
-    notas.push(el("p", { class: "datos-juez" }, `${inf.fecha_texto}. ${inf.palabras_texto} palabras, análisis ${inf.nivel === "rapido" ? "rápido" : "completo"}.`));
+    detalles.push(el("p", { class: "datos-juez" }, `${inf.fecha_texto}. ${inf.palabras_texto} palabras, análisis ${inf.nivel === "rapido" ? "rápido" : "completo"}.`));
   }
   return [
     cabeza,
-    v.fiabilidad ? el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad del detector propio. "), v.fiabilidad) : null,
-    notas.length ? el("div", { class: "veredicto-notas" }, notas) : null,
+    ...alertas,
+    detalles.length ? el("details", { class: "veredicto-detalles" },
+      el("summary", {}, "Cómo se ha calculado"),
+      el("div", { class: "veredicto-notas" }, detalles)) : null,
   ];
 }
 

@@ -83,6 +83,50 @@
       <p class="pie-bienvenida"><button type="button" id="cerrar-bienvenida" class="boton secundario pequeno">Cerrar la bienvenida</button> <span class="tenue">Vuelve cuando quieras desde Ajustes.</span></p>
     </section>
 
+    <section id="panel-lote-juez" class="caja panel-lote-juez" aria-labelledby="titulo-lote-juez" hidden>
+      <div class="cabecera-lote-juez">
+        <div>
+          <h3 id="titulo-lote-juez">Cribar una carpeta de manuscritos</h3>
+          <p class="tenue">Analiza varios archivos a la vez en tu ordenador (modo rápido y gratis), ordena los resultados y avisa si hay manuscritos repetidos.</p>
+        </div>
+        <div class="fila-controles">
+          <label class="boton secundario" for="carpeta-juez">Elegir carpeta</label>
+          <input type="file" id="carpeta-juez" class="oculto-visual" webkitdirectory multiple>
+          <label class="boton secundario" for="archivos-juez">Elegir varios archivos</label>
+          <input type="file" id="archivos-juez" class="oculto-visual" multiple accept=".txt,.md,.docx,.epub,.pdf">
+        </div>
+      </div>
+      <div id="progreso-lote-juez" class="progreso-lote-juez" hidden>
+        <p id="texto-lote-juez" class="tenue" aria-live="polite"></p>
+        <progress id="barra-lote-juez" max="1" value="0"></progress>
+        <button type="button" id="cancelar-lote-juez" class="boton secundario pequeno">Cancelar</button>
+      </div>
+      <div id="resultados-lote-juez" hidden>
+        <div class="fila-controles">
+          <button type="button" id="exportar-csv-juez" class="boton secundario pequeno">Exportar tabla (CSV)</button>
+          <button type="button" id="limpiar-lote-juez" class="boton secundario pequeno">Limpiar tabla</button>
+          <span id="resumen-lote-juez" class="tenue"></span>
+        </div>
+        <div class="tabla-envoltorio">
+          <table class="tabla" id="tabla-lote-juez">
+            <thead>
+              <tr>
+                <th scope="col">Manuscrito</th>
+                <th scope="col" class="num">Palabras</th>
+                <th scope="col">Veredicto</th>
+                <th scope="col" class="num">% IA</th>
+                <th scope="col" class="num">Indicios / 1000</th>
+                <th scope="col">Capítulo más alto</th>
+                <th scope="col">Aviso</th>
+                <th scope="col">Abrir</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <div id="entrada" class="entrada">
       <label for="texto-entrada" class="etiqueta">Tu texto</label>
       <textarea id="texto-entrada" class="hoja-entrada" rows="7" spellcheck="false" placeholder="Pega aquí el texto o sube un archivo: un capítulo o el libro entero."></textarea>
@@ -121,6 +165,7 @@
         <button type="button" id="boton-deshacer" class="boton secundario" disabled hidden title="Deshacer el último cambio aplicado">Deshacer</button>
         <button type="button" id="boton-nuevo" class="boton secundario">Texto nuevo</button>
         <button type="button" id="boton-ver-resultados" class="boton secundario" title="Abrir la ventana con el veredicto y la lista de fragmentos">Ver resultados</button>
+        <button type="button" id="boton-docx" class="boton secundario" hidden title="Descargar una copia de tu archivo Word con cada señal puesta como comentario al margen">Word con comentarios</button>
         <span id="hueco-pdf"><button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button> <button type="button" id="boton-pdf-autor" class="boton secundario" title="Un informe para mandar al autor del texto: qué se ha señalado y por qué, sin tono de sentencia">Informe para el autor</button></span>
         <span class="separador"></span>
         <button type="button" id="boton-anterior" class="boton secundario" title="Fragmento señalado anterior (tecla k)"><svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Anterior</button>
@@ -480,6 +525,14 @@
     <p>Ya puedes cerrar esta pestaña. Para volver a abrirlo, usa su acceso directo.</p>
   </section>
 </main>
+<dialog id="dialogo-confirmar" class="dialogo-propio" aria-labelledby="dialogo-titulo" aria-describedby="dialogo-texto">
+  <h3 id="dialogo-titulo"></h3>
+  <p id="dialogo-texto"></p>
+  <div class="fila-controles dialogo-acciones">
+    <button type="button" id="dialogo-cancelar" class="boton secundario">Cancelar</button>
+    <button type="button" id="dialogo-aceptar" class="boton">Continuar</button>
+  </div>
+</dialog>
 <script src="/static/nucleo.js"></script>
 <script src="/static/comun.js"></script>
 <script src="/static/app.js"></script>

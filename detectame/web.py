@@ -10,6 +10,8 @@ La base SQLite no se comparte entre hilos, así que cada petición (y cada anál
 plano) abre su propia conexión a `rutas.base` y la cierra al terminar.
 """
 
+import hashlib
+import json
 import logging
 import os
 import sqlite3
@@ -44,6 +46,7 @@ from detectame.config import (
     SinClaveAnthropic, cargar_ajustes, env_de_desarrollo, guardar_claves, leer_entorno, leer_env,
 )
 from detectame.detector import FUENTES_CONTROL_MIN, PALABRAS_CONTROL_MIN, Detector, Medicion, entrenar, puede_entrenar
+from detectame.docx_anotado import anotar_docx
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
 from detectame.legal import DOCUMENTOS as DOCUMENTOS_LEGALES, DocumentoNoEncontrado, documento as documento_legal
@@ -920,6 +923,88 @@ def crear_app(
             media_type="application/pdf",
             headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
         )
+
+    @app.post("/api/exportar_docx")
+    async def exportar_docx(archivo: UploadFile = File(...), informe: str = Form(...)):
+        """Devuelve una copia del .docx original con cada señal añadida como comentario de Word."""
+        nombre_orig = Path(archivo.filename or "manuscrito.docx").name
+        if Path(nombre_orig).suffix.lower() != ".docx":
+            raise _Error("Para exportar con comentarios hace falta un archivo .docx.")
+        datos = await _leer_limitado(archivo)
+        try:
+            inf = json.loads(informe)
+        except ValueError:
+            raise _Error("El informe enviado no es válido.")
+        if not isinstance(inf, dict) or not isinstance(inf.get("texto"), str):
+            raise _Error("El informe no es válido: falta el texto.")
+        _comprobar_texto(inf["texto"])
+        try:
+            validar_informe_dict(inf, exigir_texto=True)
+        except ValueError as e:
+            raise _Error(str(e))
+        try:
+            salida, _ = await run_in_threadpool(anotar_docx, datos, inf)
+        except ValueError as e:
+            raise _Error(str(e))
+        except Exception:
+            log.exception("No se ha podido generar el Word con comentarios")
+            raise _Error("No se ha podido generar el Word con comentarios.", 500)
+        base_segura = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(nombre_orig).stem).strip("-") or "manuscrito"
+        nombre_salida = f"{base_segura}-comentarios.docx"
+        return Response(
+            salida,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f'attachment; filename="{nombre_salida}"'},
+        )
+
+    @app.post("/api/juez_lote")
+    async def juez_lote_uno(archivo: UploadFile = File(...)):
+        """Analiza un manuscrito en modo rápido local para el cribado por lotes del modo Juez."""
+        nombre = Path(archivo.filename or "manuscrito.txt").name
+        datos = await _leer_limitado(archivo)
+        try:
+            texto = await run_in_threadpool(leer_archivo, nombre, datos)
+        except Exception as e:
+            raise _Error(f"No he podido leer {nombre}: {e}")
+        _comprobar_texto(texto)
+
+        def ejecutar() -> dict:
+            huella = hashlib.sha256(" ".join(texto.split()).casefold().encode("utf-8")).hexdigest()[:16]
+            with abrir_base() as base:
+                d_rapido = replace(estado.deps, base=base, claude=None, pangram=None)
+                inf = analizar(texto, "juez", d_rapido, nivel="rapido")
+                vista = vista_informe(inf, d_rapido.rasgos)
+            v = inf.veredicto
+            vv = vista["veredicto"]
+            palabras = vista.get("palabras") or 0
+            indicios = len(vista["marcas"]) + sum(1 for g in vista["grupos"] if g["intensidad"] >= 2)
+            por_mil = (indicios * 1000 / palabras) if palabras else 0.0
+            peor = None
+            caps_sos = vista.get("resumen_libro", {}).get("capitulos_sospechosos") or []
+            if caps_sos:
+                peor = {"titulo": caps_sos[0]["titulo"], "porcentaje_texto": caps_sos[0]["porcentaje_texto"]}
+            return {
+                "archivo": nombre,
+                "palabras": palabras,
+                "palabras_texto": num(palabras),
+                "porcentaje_ia": v.porcentaje_ia,
+                "porcentaje_texto": vv.get("porcentaje_texto") or "—",
+                "margen_texto": vv.get("margen_texto") or "",
+                "etiqueta": vv.get("etiqueta") or (vv.get("categoria") or "Sin veredicto").capitalize(),
+                "nivel": vv.get("nivel") or "",
+                "zona_gris": bool(vv.get("zona_gris")),
+                "indicios_por_mil": num(por_mil, 1),
+                "capitulo_peor": peor,
+                "huella": huella,
+            }
+
+        try:
+            return await run_in_threadpool(ejecutar)
+        except _Error:
+            raise
+        except Exception:
+            log.exception("Error analizando %s en lote", nombre)
+            raise _Error(f"No he podido analizar {nombre}.", 500)
 
     @app.post("/api/humanizar")
     async def humanizar(p: PeticionHumanizar):
