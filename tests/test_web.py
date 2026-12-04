@@ -130,7 +130,8 @@ def test_estado(cliente):
     import detectame
 
     assert e == {"demo": False, "claude": True, "pangram": False, "detector": False,
-                 "version": detectame.__version__, "version_texto": f"Detectame {detectame.__version__}"}
+                 "version": detectame.__version__, "version_texto": f"Detectame {detectame.__version__}",
+                 "sin_conexion": False, "variedad": "es", "variedad_texto": "España"}
 
 
 def test_escucha_solo_en_local():
@@ -1311,3 +1312,9 @@ def test_poda_no_borra_completos_recien_terminados(rutas, monkeypatch):
 def esperar_id(cliente, tarea):
     esperar(cliente, tarea)
     return tarea
+
+
+def test_la_pagina_y_sus_scripts_se_revalidan_tras_actualizar(cliente):
+    """Sin Cache-Control, la ventana podía seguir con los scripts de la versión anterior tras actualizar."""
+    assert cliente.get("/static/comun.js").headers["cache-control"] == "no-cache"
+    assert cliente.get("/").headers["cache-control"] == "no-cache"

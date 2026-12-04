@@ -139,7 +139,7 @@ def test_resumen_del_libro():
     assert [(c["titulo"], c["porcentaje_texto"], c["indice"]) for c in r["capitulos_sospechosos"]] == [
         ("Dos", "90 %", 1), ("Cinco", "70 %", 4), ("Cuatro", "50 %", 3)]
     assert r["rasgos_frecuentes"] == ["B nunca", "A x40", "D x3"]
-    assert r["veredicto_texto"] == "82 % de IA · probablemente IA · Pangram"
+    assert r["veredicto_texto"] == "Muchas señales de IA · 82 % de IA, margen sin medir · Pangram"
 
 
 def test_resumen_sin_porcentaje():
@@ -196,9 +196,11 @@ def test_recomponer_cuenta_palabras_con_tildes_como_el_servidor():
     v = {"fuente": "propio", "porcentaje_ia": 0.9, "categoria": "probablemente IA", "fuente_texto": "detector propio"}
     r = recomponer(LIBRO, capitulos, grupos, v)
     # 4 palabras al 95 % y 5 al 30 %: 59 %. Contando «canción» como dos palabras saldría 70 % («probablemente IA»).
-    assert r["veredicto"] == {"porcentaje_ia": (0.95 * 4 + 0.3 * 5) / 9, "porcentaje_texto": "59 %", "categoria": "mixto"}
+    nuevo = {k: r["veredicto"][k] for k in ("porcentaje_ia", "porcentaje_texto", "categoria", "etiqueta", "zona_gris")}
+    assert nuevo == {"porcentaje_ia": (0.95 * 4 + 0.3 * 5) / 9, "porcentaje_texto": "59 %", "categoria": "mixto",
+                     "etiqueta": "Sin conclusión clara", "zona_gris": True}
     assert [(c["porcentaje_texto"], c["intensidad"]) for c in r["capitulos"]] == [("95 %", 3), ("30 %", 0)]
-    assert r["resumen_libro"]["veredicto_texto"] == "59 % de IA · mixto · detector propio"
+    assert r["resumen_libro"]["veredicto_texto"] == "Sin conclusión clara · 59 % de IA, margen sin medir · detector propio"
     assert r["resumen_libro"]["capitulos_sospechosos"] == [
         {"indice": 0, "titulo": "Capítulo 1", "porcentaje_texto": "95 %"},
         {"indice": 1, "titulo": "Capítulo 2", "porcentaje_texto": "30 %"},
@@ -213,7 +215,7 @@ def test_recomponer_sin_grupos_y_con_otra_fuente():
     r = recomponer(LIBRO, capitulos, [], v)
     assert r["veredicto"] is None  # el de Pangram no depende de los grupos: no se toca
     assert all(c == {"porcentaje_ia": None, "porcentaje_texto": SIN_CIFRA, "intensidad": 0} for c in r["capitulos"])
-    assert r["resumen_libro"]["veredicto_texto"] == "82 % de IA · probablemente IA · Pangram"
+    assert r["resumen_libro"]["veredicto_texto"] == "Muchas señales de IA · 82 % de IA, margen sin medir · Pangram"
     assert r["resumen_libro"]["capitulos_sospechosos"] == []
 
 

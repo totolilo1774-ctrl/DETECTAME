@@ -11,8 +11,9 @@ from types import SimpleNamespace
 from detectame.analisis import Informe, Presupuesto, _media_ponderada
 from detectame.formato import num, pct
 from detectame.metricas import Rasgo
+from detectame.preferencias import claves_y_expresiones, normalizar_expresion
 from detectame.textos import Tramo, contar_palabras
-from detectame.veredicto import AVISO_RESPALDO, SIN_VEREDICTO, _categoria
+from detectame.veredicto import AVISO_RESPALDO, SIN_VEREDICTO, UMBRAL_ALTO, UMBRAL_BAJO, _categoria, _entero
 
 UMBRAL_SOPORTE = 0.5
 FUENTES = {"propio": "detector propio", "pangram": "Pangram", "respaldo": "lectura de Claude"}
@@ -27,6 +28,18 @@ LECTURAS_CLAUDE = {
     "probablemente humano": "Claude, por su parte, lo ve probablemente humano.",
     "mixto": "Claude, por su parte, lo ve mixto.",
 }
+ETIQUETA_POCAS = "Pocas señales de IA"
+ETIQUETA_GRIS = "Sin conclusión clara"
+ETIQUETA_MUCHAS = "Muchas señales de IA"
+NOTA_ZONA_GRIS = (
+    "Sin conclusión clara: la cifra cae entre el 30 % y el 70 %, o su margen de error no deja claro de qué "
+    "lado de la mitad está. Con esta cifra no se puede concluir nada sobre el texto."
+)
+NOTA_MARGEN_PROPIO_SIN_MEDIR = (
+    "Margen sin medir: el detector se entrenó con una versión anterior del programa o sin textos de prueba "
+    "bastantes. Vuelve a entrenar el detector en «Biblioteca» para medirlo."
+)
+NOTA_MARGEN_PANGRAM = "Margen sin medir: Detectame no puede medir el error de la cifra de Pangram."
 _MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
           "septiembre", "octubre", "noviembre", "diciembre")
 
@@ -53,6 +66,54 @@ def _sin_repetir(textos: list[str]) -> list[str]:
     return list(dict.fromkeys(t for t in textos if t))
 
 
+def _margen_texto(m: float | None) -> str:
+    if m is None:
+        return "margen sin medir"
+    return "± menos de 1 punto" if m < 0.5 else f"± {num(m)} {'punto' if num(m) == '1' else 'puntos'}"
+
+
+def zona_y_margen(v: dict) -> dict:
+    """Lo que se lee primero: la etiqueta en palabras, si cae en la zona gris, el color (`nivel`) y el
+    margen de error al lado de la cifra. Sale de la cifra y del margen; la página no lo calcula."""
+    p = v.get("porcentaje_ia")
+    m = v.get("margen")
+    m = float(m) if isinstance(m, (int, float)) and not isinstance(m, bool) else None
+    if p is None:
+        return {"zona_gris": False, "etiqueta": None, "nivel": None, "margen_texto": None, "margen_nota": None,
+                "zona_gris_nota": None}
+    e = _entero(p)
+    gris = 100 * UMBRAL_BAJO < e < 100 * UMBRAL_ALTO or (m is not None and e - m <= 50 <= e + m)
+    if gris:
+        etiqueta, nivel = ETIQUETA_GRIS, "medio"
+    elif e >= 100 * UMBRAL_ALTO:
+        etiqueta, nivel = ETIQUETA_MUCHAS, "alto"
+    else:
+        etiqueta, nivel = ETIQUETA_POCAS, "bajo"
+    if m is not None:
+        w = v.get("margen_palabras")
+        tamano = f" de unas {num(w)} palabras" if isinstance(w, int) and not isinstance(w, bool) else ""
+        cota = num(max(m, 1))
+        unidad = "punto" if cota == "1" else "puntos"
+        nota = (f"Margen de error medido al entrenar el detector: en 9 de cada 10 textos de prueba{tamano}, "
+                f"la cifra se alejó de la realidad menos de {cota} {unidad}.")
+    elif v.get("fuente") == "pangram":
+        nota = NOTA_MARGEN_PANGRAM
+    else:
+        nota = NOTA_MARGEN_PROPIO_SIN_MEDIR
+    return {"zona_gris": gris, "etiqueta": etiqueta, "nivel": nivel, "margen_texto": _margen_texto(m),
+            "margen_nota": nota, "zona_gris_nota": NOTA_ZONA_GRIS if gris else None}
+
+
+def cabeza_veredicto(v: dict) -> list[str]:
+    """«Sin conclusión clara», «50 % de IA, ± 5 puntos»; sin cifra, la categoría con mayúscula."""
+    cifra = v.get("porcentaje_texto") or _porcentaje(v.get("porcentaje_ia"))
+    cat = str(v.get("categoria") or "")
+    if not cifra:
+        return [cat[:1].upper() + cat[1:]]
+    z = zona_y_margen(v)
+    return [z["etiqueta"], f"{cifra} de IA, {z['margen_texto']}"]
+
+
 def _veredicto(v: dict) -> dict:
     v = dict(v)
     fuente = str(v.get("fuente") or "respaldo")
@@ -75,19 +136,19 @@ def _veredicto(v: dict) -> dict:
     v["lectura_claude_texto"] = LECTURAS_CLAUDE.get(lectura, f"Claude, por su parte, lo ve {lectura}.") if lectura else None
     if fuente == "respaldo" and not v.get("aviso") and categoria != SIN_VEREDICTO:
         v["aviso"] = AVISO_RESPALDO
+    v.update(zona_y_margen(v))
     return v
 
 
-def _resumen_libro(inf: Informe, v: dict) -> dict:
+def _resumen_libro(inf: Informe, v: dict, claves_estilo: set[str] | None = None) -> dict:
     """Lo de arriba del todo (spec §7.7): veredicto en una línea, capítulos más sospechosos y
     rasgos más frecuentes frente a la base (por cociente frecuencia en el texto / en la base)."""
-    cat = v["categoria"]
-    cabeza = [v["porcentaje_texto"] + " de IA", cat] if v["porcentaje_texto"] else [cat[:1].upper() + cat[1:]]
+    cabeza = cabeza_veredicto(v)
     con_cifra = [(i, c) for i, c in enumerate(inf.capitulos) if c.porcentaje_ia is not None]
     con_cifra.sort(key=lambda par: -par[1].porcentaje_ia)
     mejores: dict[str, tuple[float, str]] = {}
     for e in inf.evidencias:
-        if e.tipo != "rasgo" or e.frecuencia_texto is None or e.frecuencia_base is None:
+        if e.tipo != "rasgo" or e.frecuencia_texto is None or e.frecuencia_base is None or e.clave in (claves_estilo or ()):
             continue
         cociente = e.frecuencia_texto / e.frecuencia_base if e.frecuencia_base else float("inf")
         if e.clave not in mejores or cociente > mejores[e.clave][0]:
@@ -102,7 +163,19 @@ def _resumen_libro(inf: Informe, v: dict) -> dict:
     }
 
 
-def _marcas(inf: Informe, nombres: dict[str, str]) -> list[dict]:
+def _oculta_por_estilo(m: dict, texto: str, claves: set[str], expresiones: set[str]) -> bool:
+    """Una marca se oculta si todos sus motivos (rasgos y medidas) son estilo del autor, o si su texto es
+    una expresión que el autor ha marcado como suya."""
+    if m["claves"] and set(m["claves"]) <= claves:
+        return True
+    return bool(expresiones) and normalizar_expresion(texto[m["inicio"]:m["fin"]]) in expresiones
+
+
+def _marcas(inf: Informe, nombres: dict[str, str], estilo: list[dict] | None = None) -> list[dict]:
+    return _marcas_y_ocultas(inf, nombres, estilo)[0]
+
+
+def _marcas_y_ocultas(inf: Informe, nombres: dict[str, str], estilo: list[dict] | None = None) -> tuple[list[dict], int]:
     def respaldo(a: int, b: int) -> tuple[float | None, float | None, list[str]]:
         ventanas = [v.puntuacion for v in inf.ventanas if _solapa(a, b, v.inicio, v.fin)]
         preds = [p for p in inf.predicciones if _solapa(a, b, p.tramo.inicio, p.tramo.fin)]
@@ -126,14 +199,17 @@ def _marcas(inf: Informe, nombres: dict[str, str]) -> list[dict]:
             "predicciones_texto": textos_pred,
             "evidencias_texto": _sin_repetir([e.texto for e in h.evidencias]),
             "rasgos": [nombres.get(r, r) for r in h.rasgos],
+            "claves": _sin_repetir([*h.rasgos, *(e.clave for e in h.evidencias)]),
             "opinion_del_modelo": h.opinion_del_modelo,
             "explicacion": h.explicacion, "sugerencia": h.sugerencia,
             "pangram_texto": _porcentaje(pv),
         })
     sueltas: dict[tuple[int, int], list[str]] = {}
+    claves_sueltas: dict[tuple[int, int], list[str]] = {}
     for e in inf.evidencias:
         if (e.tramo.inicio, e.tramo.fin, e.clave) not in usadas:
             sueltas.setdefault((e.tramo.inicio, e.tramo.fin), []).append(e.texto)
+            claves_sueltas.setdefault((e.tramo.inicio, e.tramo.fin), []).append(e.clave)
     for (a, b), textos in sueltas.items():
         pv, pp, textos_pred = respaldo(a, b)
         apoyos = [x for x in (pv, pp) if x is not None]
@@ -142,14 +218,22 @@ def _marcas(inf: Informe, nombres: dict[str, str]) -> list[dict]:
             "intensidad": intensidad(max(apoyos)) if apoyos else 1,
             "solo_claude": False, "estilo": "punteado",
             "predicciones_texto": textos_pred, "evidencias_texto": _sin_repetir(textos),
-            "rasgos": [], "opinion_del_modelo": False, "explicacion": None, "sugerencia": None,
+            "rasgos": [], "claves": _sin_repetir(claves_sueltas[(a, b)]),
+            "opinion_del_modelo": False, "explicacion": None, "sugerencia": None,
             "pangram_texto": _porcentaje(pv),
         })
+    ocultas = 0
+    if estilo:
+        claves, expresiones = claves_y_expresiones(estilo)
+        texto = getattr(inf, "texto", "") or ""
+        visibles = [m for m in marcas if not _oculta_por_estilo(m, texto, claves, expresiones)]
+        ocultas = len(marcas) - len(visibles)
+        marcas = visibles
     marcas.sort(key=lambda m: (m["inicio"], -m["fin"]))
     for i, m in enumerate(marcas):
         m["id"] = i
         m["capitulo"] = _capitulo(inf, m["inicio"])
-    return marcas
+    return marcas, ocultas
 
 
 def _capitulo(inf: Informe, posicion: int) -> int:
@@ -192,14 +276,16 @@ def _aligerar(d: dict) -> None:
         _sin_texto_de_tramo(h.get("evidencias") or [])
 
 
-def vista_informe(inf: Informe, rasgos: list[Rasgo]) -> dict:
+def vista_informe(inf: Informe, rasgos: list[Rasgo], estilo: list[dict] | None = None) -> dict:
+    """`estilo`: lo marcado como «Esto es mi estilo» (solo en el corrector). Sus marcas se ocultan y se
+    cuentan en `marcas_ocultas`; las cifras (veredicto, grupos, capítulos) no cambian."""
     d = inf.a_dict()
     _aligerar(d)
     d["veredicto"] = _veredicto(d["veredicto"])
-    d["resumen_libro"] = _resumen_libro(inf, d["veredicto"])
+    d["resumen_libro"] = _resumen_libro(inf, d["veredicto"], claves_y_expresiones(estilo)[0])
     d["palabras_texto"] = num(inf.palabras)
     d["fecha_texto"] = fecha_texto(inf.fecha)
-    d["marcas"] = _marcas(inf, {r.id: r.nombre for r in rasgos})
+    d["marcas"], d["marcas_ocultas"] = _marcas_y_ocultas(inf, {r.id: r.nombre for r in rasgos}, estilo)
     d["grupos"] = _grupos(inf)
     for c, cap in zip(d["capitulos"], inf.capitulos):
         c["porcentaje_texto"] = _porcentaje(cap.porcentaje_ia) or SIN_CIFRA
@@ -233,10 +319,9 @@ def recomponer(texto: str, capitulos: list[dict], grupos: list[dict], veredicto:
         p = _media_ponderada([(g["probabilidad"], contar_palabras(texto[g["inicio"]:g["fin"]])) for g in grupos])
         nuevo = {"porcentaje_ia": p, "porcentaje_texto": _porcentaje(p), "categoria": _categoria(p)}
         v.update(nuevo)
+        nuevo.update(zona_y_margen(v))  # el margen no cambia; la zona gris y la etiqueta, sí
 
-    cat = str(v.get("categoria") or "")
-    cifra = v.get("porcentaje_texto") or _porcentaje(v.get("porcentaje_ia"))
-    cabeza = [f"{cifra} de IA", cat] if cifra else [cat[:1].upper() + cat[1:]]
+    cabeza = cabeza_veredicto(v)
     fuente_texto = v.get("fuente_texto")
     con_cifra = [(i, c) for i, c in enumerate(caps) if c["porcentaje_ia"] is not None]
     con_cifra.sort(key=lambda par: -par[1]["porcentaje_ia"])
@@ -274,6 +359,7 @@ def vista_bloque(
     predicciones: list,
     ventanas: list,
     rasgos: list[Rasgo],
+    estilo: list[dict] | None = None,
 ) -> dict:
     """Marcas y grupos con posiciones relativas a un bloque reanalizado."""
     falso = SimpleNamespace(
@@ -284,8 +370,10 @@ def vista_bloque(
         ventanas=ventanas,
         capitulos=[SimpleNamespace(tramo=Tramo(0, len(texto), texto))],
     )
+    marcas, ocultas = _marcas_y_ocultas(falso, {r.id: r.nombre for r in rasgos}, estilo)
     d = {
-        "marcas": _marcas(falso, {r.id: r.nombre for r in rasgos}),
+        "marcas": marcas,
+        "marcas_ocultas": ocultas,
         "grupos": _grupos(falso),
         "evidencias": [asdict(e) for e in evidencias],
         "predicciones": [asdict(p) for p in predicciones],

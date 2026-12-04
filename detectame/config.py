@@ -36,6 +36,7 @@ class Ajustes:
     clave_pangram: str | None
     modelo: str
     palabras_bloque: int
+    variedad: str = "es"  # variedad del español del autor (preferencias.VARIEDADES); la fija web.py
 
 
 def _valor(entorno: Mapping[str, str], nombre: str) -> str | None:

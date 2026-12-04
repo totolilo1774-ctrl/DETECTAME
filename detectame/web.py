@@ -12,6 +12,7 @@ plano) abre su propia conexión a `rutas.base` y la cierra al terminar.
 
 import logging
 import os
+import sqlite3
 import re
 import secrets
 import threading
@@ -48,9 +49,15 @@ from detectame.humanizador import proponer as proponer_alternativas
 from detectame.legal import DOCUMENTOS as DOCUMENTOS_LEGALES, DocumentoNoEncontrado, documento as documento_legal
 from detectame.informe_pdf import TITULO_BASE_ACTUAL, generar_pdf, validar_informe_dict
 from detectame.metricas import buscar_rasgos, calcular_metricas, cargar_rasgos
+from detectame.metricas import METRICAS
+from detectame.preferencias import (
+    VARIEDADES, EstiloRechazado, Preferencias, anadir_estilo, cargar_preferencias, guardar_preferencias,
+    nombre_variedad, quitar_estilo, ruta_preferencias,
+)
 from detectame.referencia import (
-    AUTOR_DESCONOCIDO, CAPA_CONTROL, CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, BaseReferencia, Libro, LibroRechazado,
-    _desde_nombre, proponer_metadatos,
+    AVISO_BASE_INICIAL_ANTIGUA,
+    AUTOR_DESCONOCIDO, CAPA_CONTROL, CAPAS, CAPAS_ORIGINALES, PALABRAS_MINIMAS, RUTA_BASE_INICIAL, BaseInicialAntigua,
+    BaseReferencia, Libro, LibroRechazado, _desde_nombre, es_de_serie, proponer_metadatos, resumen_base_inicial,
 )
 from detectame.rutas import carpeta_datos, ruta_biblioteca, ruta_paquete
 from detectame.textos import Tramo, contar_palabras, leer_archivo, trocear
@@ -66,6 +73,14 @@ MIN_PALABRAS_PEGADO = 150  # un texto de IA pegado más corto no sirve de muestr
 MODOS = ("corrector", "juez")
 NIVELES = ("rapido", "completo")
 SIN_CLAVE = "Falta la clave de Anthropic: el análisis completo necesita a Claude. El rápido funciona sin ella."
+SIN_CONEXION = (
+    "Estás trabajando sin conexión: Detectame no envía nada a Anthropic ni a Pangram, así que el análisis completo "
+    "y las propuestas de reescritura no están disponibles. El análisis rápido funciona igual. Puedes cambiarlo "
+    "en Ajustes, «Trabajar sin conexión»."
+)
+AVISO_SIN_CONEXION_BLOQUE = (
+    "Sin conexión: el tramo se ha reanalizado solo con las cifras, sin enviar nada a Claude."
+)
 NOMBRES_CAPA = {
     "clasicos": "clásicos", "moderna": "moderna", "propia": "tus libros",
     "traducida": "traducciones", "ia_control": "IA de control",
@@ -216,6 +231,7 @@ class _Estado:
     recalculo: dict | None = None  # {"hecho", "total", "titulo"} mientras se recalcula la base
     entrenando: bool = False
     aviso_detector: str | None = None  # el modelo guardado no se pudo usar: por qué y qué hacer
+    pref: Preferencias = field(default_factory=Preferencias)  # preferencias.json de la carpeta de datos
 
 
 def _podar_tareas(tareas: dict[str, Tarea]) -> None:
@@ -235,6 +251,26 @@ def _podar_tareas(tareas: dict[str, Tarea]) -> None:
         candidatas = sorted((i for i in tareas if i not in protegidas), key=lambda i: tareas[i].terminada)
         for id_tarea in candidatas[:sobran]:
             del tareas[id_tarea]
+
+
+class SinConexion(ConnectionError):
+    """Se ha intentado llamar a Anthropic o a Pangram con «Trabajar sin conexión» encendido."""
+
+
+class _Vigilado:
+    """Envuelve el cliente de Claude o de Pangram: con «Trabajar sin conexión» encendido, cualquier uso
+    lanza `SinConexion` antes de que salga nada del ordenador (también a mitad de un análisis)."""
+
+    __slots__ = ("_real", "_apagado")
+
+    def __init__(self, real, apagado):
+        object.__setattr__(self, "_real", real)
+        object.__setattr__(self, "_apagado", apagado)
+
+    def __getattr__(self, nombre: str):
+        if self._apagado():
+            raise SinConexion(SIN_CONEXION)
+        return getattr(self._real, nombre)
 
 
 class _Error(Exception):
@@ -295,6 +331,17 @@ class PeticionPegarIA(BaseModel):
 
 class PeticionInformePDF(BaseModel):
     informe: dict[str, Any]
+    para: str = "jurado"  # «jurado» (el del juez) o «autor» (el informe para el autor)
+
+
+class PeticionPreferencias(BaseModel):
+    sin_conexion: bool | None = None
+    variedad: str | None = None
+
+
+class PeticionEstilo(BaseModel):
+    clave: str | None = None  # id de un rasgo o de una medida
+    expresion: str | None = None  # o una expresión literal
 
 
 class TramoInforme(BaseModel):
@@ -357,6 +404,7 @@ def _libro(lb: Libro) -> dict:
     d["palabras_texto"] = num(lb.palabras)
     d["capa_texto"] = NOMBRES_CAPA.get(lb.capa, lb.capa)
     d["anio_texto"] = "—" if lb.anio is None else str(lb.anio)
+    d["de_serie"] = es_de_serie(lb.ruta)  # viene con el programa (base de partida): no tiene archivo
     return d
 
 
@@ -419,6 +467,27 @@ def _comprobar_texto(texto: str) -> None:
         raise _Error(f"El texto es demasiado largo: el máximo son {num(LIMITE_CARACTERES)} caracteres.", 413)
 
 
+NOTA_BASE_INICIAL = (
+    "Son novelas y cuentos de los siglos XIX y XX en dominio público: de la base solo vienen sus cifras, no "
+    "sus textos. Es una base de época: añade también novela moderna y tus propios libros para que las "
+    "comparaciones se parezcan más a lo que escribes."
+)
+
+
+def _poner_al_dia_base_inicial(ruta_base: Path, origen: Path) -> None:
+    """Crea la base si no existe y, si sus clásicos de serie se midieron con otra versión y el programa
+    trae unos al día, los cambia por los nuevos (así «se recalculan al actualizar el programa»)."""
+    base = BaseReferencia(ruta_base)
+    try:
+        if base.obras_de_serie() and base.hay_pendientes() and resumen_base_inicial(origen)["version_al_dia"]:
+            if any(es_de_serie(lb.ruta) for lb in base.pendientes()):
+                base.importar_base_inicial(origen)
+    except Exception:  # nunca impide arrancar
+        log.exception("No se han podido poner al día los clásicos de serie")
+    finally:
+        base.cerrar()
+
+
 def crear_app(
     deps: Dependencias,
     rutas: Rutas,
@@ -428,6 +497,7 @@ def crear_app(
     claves_externas: Mapping[str, str] | None = None,
     token: str | None = None,
     aviso_detector: str | None = None,
+    base_inicial: Path | None = None,
 ) -> FastAPI:
     """`deps.base` no se usa: cada hilo abre la suya en `rutas.base`.
     `hosts`: cabeceras Host admitidas; por defecto 127.0.0.1 y localhost en `puerto` (contra el
@@ -436,12 +506,16 @@ def crear_app(
     Sin ella, la página y la API responden 401 (salvo /api/salud y /entrar).
     `aviso_detector`: por qué no se pudo cargar el detector guardado (se muestra en «Biblioteca»)."""
     estado = _Estado(deps, rutas, demo, deps.detector, dict(claves_externas or {}), aviso_detector=aviso_detector)
+    origen_inicial = Path(base_inicial or RUTA_BASE_INICIAL)
+    archivo_pref = ruta_preferencias(rutas.datos)
+    estado.pref = cargar_preferencias(archivo_pref)
+    estado.deps = replace(deps, ajustes=replace(deps.ajustes, variedad=estado.pref.variedad))
     admitidos = set(hosts) if hosts is not None else {f"{HOST}:{puerto}", f"localhost:{puerto}"}
     token = token or secrets.token_urlsafe(32)
     cookie = f"detectame_sesion_{puerto}"  # las cookies no distinguen puertos: el nombre sí
     rutas.datos.mkdir(parents=True, exist_ok=True)
     rutas.biblioteca.mkdir(parents=True, exist_ok=True)
-    BaseReferencia(rutas.base).cerrar()  # crea la base vacía si no existe
+    _poner_al_dia_base_inicial(rutas.base, origen_inicial)  # crea la base vacía si no existe
 
     app = FastAPI(title="Detectame", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.detectame = estado
@@ -461,6 +535,32 @@ def crear_app(
             yield base
         finally:
             base.cerrar()
+
+    def sin_conexion() -> bool:
+        return estado.pref.sin_conexion
+
+    def deps_ahora() -> Dependencias:
+        """Las dependencias de ahora, con Claude y Pangram vigilados por «Trabajar sin conexión»."""
+        d = estado.deps
+        return replace(
+            d,
+            claude=None if d.claude is None else _Vigilado(d.claude, sin_conexion),
+            pangram=None if d.pangram is None else _Vigilado(d.pangram, sin_conexion),
+        )
+
+    def guardar_pref(nueva: Preferencias) -> None:
+        guardar_preferencias(archivo_pref, nueva)
+        estado.pref = nueva
+
+    def vista_pref() -> dict:
+        p = estado.pref
+        return {
+            "sin_conexion": p.sin_conexion,
+            "variedad": p.variedad,
+            "variedad_texto": nombre_variedad(p.variedad),
+            "variedades": [{"clave": k, "nombre": v["nombre"]} for k, v in VARIEDADES.items()],
+            "estilo": p.estilo,
+        }
 
     async def _filtrar(request: Request, siguiente) -> Response:
         host = request.headers.get("host", "")
@@ -494,6 +594,11 @@ def crear_app(
         respuesta = await _filtrar(request, siguiente)
         for nombre, valor in CABECERAS_SEGURIDAD.items():
             respuesta.headers.setdefault(nombre, valor)
+        if request.url.path.startswith("/static/") or request.url.path in ("/", "/resultados"):
+            # Sin esto el navegador adivina cuánto guardar la página y sus scripts: tras actualizar el
+            # programa, la ventana podía seguir con los de la versión anterior. «no-cache» los guarda,
+            # pero pregunta antes de usarlos (con la etag, en local no cuesta nada).
+            respuesta.headers.setdefault("Cache-Control", "no-cache")
         return respuesta
 
     @app.exception_handler(_Error)
@@ -564,6 +669,9 @@ def crear_app(
                 "claude": d_actual.claude is not None,
                 "pangram": d_actual.pangram is not None,
                 "detector": estado.detector is not None,
+                "sin_conexion": estado.pref.sin_conexion,
+                "variedad": estado.pref.variedad,
+                "variedad_texto": nombre_variedad(estado.pref.variedad),
             }
             if estado.claves_externas_origen:
                 en_archivo = leer_env(rutas.config)
@@ -626,6 +734,63 @@ def crear_app(
                 estado.deps = replace(d_actual, claude=claude, pangram=pangram, ajustes=ajustes)
             return _estado_claves()
 
+    @app.get("/api/preferencias")
+    def ver_preferencias():
+        with estado.cerrojo:
+            return vista_pref()
+
+    @app.post("/api/preferencias")
+    def cambiar_preferencias(p: PeticionPreferencias):
+        """«Trabajar sin conexión» y «Variedad del español». Se guardan en preferencias.json."""
+        with estado.cerrojo:
+            nueva = estado.pref
+            if p.variedad is not None:
+                if p.variedad not in VARIEDADES:
+                    raise _Error("Esa variedad del español no está en la lista.")
+                nueva = replace(nueva, variedad=p.variedad)
+            if p.sin_conexion is not None:
+                nueva = replace(nueva, sin_conexion=bool(p.sin_conexion))
+            guardar_pref(nueva)
+            estado.deps = replace(estado.deps, ajustes=replace(estado.deps.ajustes, variedad=nueva.variedad))
+            return vista_pref()
+
+    def _claves_validas() -> dict[str, str]:
+        nombres = {r.id: r.nombre for r in estado.deps.rasgos}
+        anexo_metricas = {m["id"]: m["nombre"] for m in cargar_anexo()["metricas"]}
+        return {**{m: anexo_metricas.get(m, m) for m in METRICAS}, **nombres}
+
+    @app.get("/api/estilo")
+    def ver_estilo():
+        with estado.cerrojo:
+            return {"estilo": estado.pref.estilo}
+
+    @app.post("/api/estilo")
+    def anadir_a_mi_estilo(p: PeticionEstilo):
+        """«Esto es mi estilo»: un rasgo (o medida) o una expresión deja de marcarse en el corrector."""
+        clave = (p.clave or "").strip()
+        nombres = _claves_validas()
+        if clave and clave not in nombres:
+            raise _Error("Ese rasgo no existe.")
+        with estado.cerrojo:
+            try:
+                nueva, entrada = anadir_estilo(
+                    estado.pref, clave=clave or None, nombre=nombres.get(clave), expresion=p.expresion,
+                )
+            except EstiloRechazado as e:
+                raise _Error(str(e))
+            guardar_pref(nueva)
+            return {"entrada": entrada, "estilo": nueva.estilo}
+
+    @app.delete("/api/estilo/{id_entrada}")
+    def quitar_de_mi_estilo(id_entrada: str):
+        with estado.cerrojo:
+            try:
+                nueva = quitar_estilo(estado.pref, id_entrada)
+            except EstiloRechazado as e:
+                raise _Error(str(e), 404)
+            guardar_pref(nueva)
+            return {"estilo": nueva.estilo}
+
     @app.post("/api/salir")
     def salir():
         _apagar()
@@ -664,11 +829,14 @@ def crear_app(
 
         try:
             with abrir_base() as base:
-                d_actual = estado.deps
+                d_actual = deps_ahora()
                 d = replace(d_actual, base=base, detector=estado.detector)
                 informe = analizar(texto, modo, d, nivel=nivel, progreso=progreso)
-                vista = vista_informe(informe, d_actual.rasgos)
+                # «Esto es mi estilo» solo vale para los textos propios (corrector), no para juzgar los ajenos.
+                estilo = list(estado.pref.estilo) if modo == "corrector" else None
+                vista = vista_informe(informe, d_actual.rasgos, estilo)
                 vista["palabras_por_capa"] = {capa: base.palabras((capa,)) for capa in CAPAS}
+                vista["variedad"] = d_actual.ajustes.variedad
             with estado.cerrojo:
                 tarea.informe, tarea.estado, tarea.terminada = vista, "hecho", _ahora()
         except ClaveInvalida as e:
@@ -693,6 +861,8 @@ def crear_app(
         except TextoCorto as e:
             raise _Error(str(e))
         d_actual = estado.deps
+        if nivel == "completo" and sin_conexion():
+            raise _Error(SIN_CONEXION, 409)
         if nivel == "completo" and d_actual.claude is None:
             raise _Error(SIN_CLAVE)
         id_tarea = uuid.uuid4().hex
@@ -720,6 +890,8 @@ def crear_app(
         if not isinstance(texto, str):
             raise _Error("El informe no es válido: falta el texto.")
         _comprobar_texto(texto)
+        if p.para not in ("jurado", "autor"):
+            raise _Error("Ese tipo de informe no existe: elige el informe del juez o el informe para el autor.")
         try:
             validar_informe_dict(p.informe, exigir_texto=True)
         except ValueError as e:
@@ -728,10 +900,10 @@ def crear_app(
         def ejecutar() -> bytes:
             por_capa = p.informe.get("palabras_por_capa")
             if por_capa is not None:
-                return generar_pdf(p.informe, por_capa, estado.deps.rasgos)
+                return generar_pdf(p.informe, por_capa, estado.deps.rasgos, para=p.para)
             with abrir_base() as base:
                 actual = {capa: base.palabras((capa,)) for capa in CAPAS}
-            return generar_pdf(p.informe, actual, estado.deps.rasgos, titulo_base=TITULO_BASE_ACTUAL)
+            return generar_pdf(p.informe, actual, estado.deps.rasgos, titulo_base=TITULO_BASE_ACTUAL, para=p.para)
 
         try:
             pdf = await run_in_threadpool(ejecutar)
@@ -742,17 +914,20 @@ def crear_app(
         except Exception:
             log.exception("No se ha podido generar el PDF")
             raise _Error("No se ha podido generar el PDF.", 500)
+        nombre = "informe-para-el-autor.pdf" if p.para == "autor" else "informe-detectame.pdf"
         return Response(
             pdf,
             media_type="application/pdf",
-            headers={"Content-Disposition": 'attachment; filename="informe-detectame.pdf"'},
+            headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
         )
 
     @app.post("/api/humanizar")
     async def humanizar(p: PeticionHumanizar):
         if p.modo != "corrector":
             raise _Error("Las propuestas de reescritura solo están disponibles en el modo corrector.")
-        d_actual = estado.deps
+        if sin_conexion():
+            raise _Error(SIN_CONEXION, 409)
+        d_actual = deps_ahora()
         if d_actual.claude is None:
             raise _Error(SIN_CLAVE)
         _comprobar_texto(p.texto)
@@ -798,7 +973,9 @@ def crear_app(
         _comprobar_texto(p.texto)
         if len(p.hallazgos_previos) > MAX_HALLAZGOS_PREVIOS:
             raise _Error("La petición trae demasiados hallazgos anteriores.", 413)
-        d_actual = estado.deps
+        d_actual = deps_ahora()
+        apagado = sin_conexion()
+        estilo = list(estado.pref.estilo) if p.modo == "corrector" else None
         if not p.texto.strip():
             return {**vista_bloque(p.texto, [], [], [], [], d_actual.rasgos), "claude_fallo": False}
 
@@ -815,10 +992,11 @@ def crear_app(
             hallazgos = []
             aviso = None
             fallo = False
-            if nivel == "completo" and d_actual.claude is not None:
+            if nivel == "completo" and d_actual.claude is not None and not apagado:
                 try:
                     lectura = leer_con_claude(
-                        p.texto, evidencias, [], p.modo, d_actual.rasgos, d_actual.claude, d_actual.ajustes.modelo
+                        p.texto, evidencias, [], p.modo, d_actual.rasgos, d_actual.claude, d_actual.ajustes.modelo,
+                        variedad=d_actual.ajustes.variedad,
                     )
                     hallazgos = verificar(
                         p.texto, lectura, {r.id for r in d_actual.rasgos}, evidencias, p.modo
@@ -844,7 +1022,11 @@ def crear_app(
                             f"Claude no ha podido releer el tramo cambiado ({motivo}): "
                             "solo se ven las cifras, sin sus explicaciones."
                         )
-            vista = vista_bloque(p.texto, hallazgos, evidencias, predicciones, [], d_actual.rasgos)
+            if nivel == "completo" and apagado:
+                # Sin conexión no se llama a Claude: se conservan las explicaciones de antes que sigan ahí.
+                hallazgos = _conservar_hallazgos(p.texto, p.hallazgos_previos, evidencias, d_actual.rasgos, p.modo)
+                aviso = AVISO_SIN_CONEXION_BLOQUE
+            vista = vista_bloque(p.texto, hallazgos, evidencias, predicciones, [], d_actual.rasgos, estilo)
             vista["claude_fallo"] = fallo
             if aviso:
                 vista["aviso"] = aviso
@@ -901,7 +1083,54 @@ def crear_app(
                 "necesita_reentreno": reentreno,
                 "medicion": _medicion(getattr(detector, "medicion", None)),
                 "aviso_detector": estado.aviso_detector,
+                "base_inicial": _info_base_inicial(base),
             }
+
+    def _info_base_inicial(base: BaseReferencia) -> dict:
+        r = resumen_base_inicial(origen_inicial)
+        return {
+            "disponible": r["disponible"],
+            "oferta": r["oferta"],
+            "obras": r["obras"],
+            "palabras_texto": r["palabras_texto"],
+            "al_dia": r["version_al_dia"],
+            "aviso": None if r["version_al_dia"] or not r["disponible"] else AVISO_BASE_INICIAL_ANTIGUA,
+            "en_tu_base": base.obras_de_serie(),
+            "nota": NOTA_BASE_INICIAL,
+        }
+
+    @app.post("/api/base_inicial")
+    def importar_base_inicial():
+        """Añade a la base los clásicos de dominio público que trae el programa (solo sus cifras)."""
+        with estado.cerrojo:
+            if estado.recalculo is not None or estado.entrenando:
+                raise _Error("Espera a que termine el recálculo o el entrenamiento.", 409)
+        with abrir_base() as base:
+            try:
+                r = base.importar_base_inicial(origen_inicial)
+            except BaseInicialAntigua as e:
+                raise _Error(str(e), 409)
+            except (OSError, sqlite3.Error):
+                log.exception("No se ha podido leer la base de partida")
+                raise _Error("No encuentro los clásicos que trae el programa: puede que la instalación esté incompleta.", 500)
+            if r.anadidos:
+                mensaje = (f"Añadidos {num(r.anadidos)} clásicos ({num(r.palabras)} palabras)."
+                           if r.anadidos > 1 else f"Añadido 1 clásico ({num(r.palabras)} palabras).")
+            else:
+                mensaje = "Los clásicos ya estaban en tu biblioteca."
+            if r.ya_estaban and r.anadidos:
+                mensaje += f" {num(r.ya_estaban)} ya estaban."
+            return {**asdict(r), "palabras_texto": num(r.palabras), "mensaje": mensaje}
+
+    @app.delete("/api/base_inicial")
+    def quitar_base_inicial():
+        """Quita de la base todos los clásicos que trae el programa (los tuyos no se tocan)."""
+        with estado.cerrojo:
+            if estado.recalculo is not None or estado.entrenando:
+                raise _Error("Espera a que termine el recálculo o el entrenamiento.", 409)
+        with abrir_base() as base:
+            n = base.quitar_base_inicial()
+        return {"quitados": n, "mensaje": f"Quitados {num(n)} clásicos de serie." if n else "No había clásicos de serie."}
 
     @app.post("/api/proponer")
     async def proponer(archivos: list[UploadFile] = File(...)):
@@ -1033,9 +1262,10 @@ def crear_app(
             if libro is None:
                 raise _Error("Ese libro ya no está en la base.", 404)
             base.quitar(libro_id)
-        copia = Path(libro.ruta).resolve()
-        if copia.is_relative_to(rutas.biblioteca.resolve()):
-            copia.unlink(missing_ok=True)
+        if not es_de_serie(libro.ruta):
+            copia = Path(libro.ruta).resolve()
+            if copia.is_relative_to(rutas.biblioteca.resolve()):
+                copia.unlink(missing_ok=True)
         return Response(status_code=204)
 
     @app.post("/api/recalcular")
@@ -1057,7 +1287,8 @@ def crear_app(
             with abrir_base() as base:
                 if not todo and not base.hay_pendientes():
                     return {"avisos": [], "al_dia": True, "recalculados": 0}
-                total = len(base.libros()) if todo else len(base.pendientes())
+                lista = base.libros() if todo else base.pendientes()
+                total = sum(1 for lb in lista if not es_de_serie(lb.ruta))
                 avisos = base.recalcular(avanzar, todo=todo)
                 return {"avisos": avisos, "al_dia": False, "recalculados": total}
         finally:

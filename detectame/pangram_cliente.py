@@ -283,7 +283,7 @@ def analizar_con_pangram(texto: str, cliente: "PangramText") -> ResultadoPangram
 
     try:
         r = cliente.predict(texto, model="default")
-    except (PangramRequestError, ValueError, TimeoutError, requests.RequestException) as error:
+    except (PangramRequestError, ValueError, TimeoutError, ConnectionError, requests.RequestException) as error:
         log.warning("Pangram no ha podido analizar un bloque: %s", error)
         raise PangramNoDisponible(motivo_pangram(error, requests)) from error
     ventanas = [

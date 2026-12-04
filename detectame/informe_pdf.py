@@ -17,6 +17,7 @@ from detectame.analisis import Informe
 from detectame.anexo import cargar_anexo
 from detectame.formato import num, pct
 from detectame.metricas import METRICAS, Rasgo, cargar_rasgos
+from detectame.preferencias import VARIEDADES, nombre_variedad
 from detectame.referencia import CAPAS, CAPAS_ORIGINALES
 from detectame.rutas import ruta_paquete
 from detectame.textos import Tramo, contar_palabras
@@ -175,6 +176,12 @@ def validar_informe_dict(d: Mapping, *, exigir_texto: bool = False) -> None:
         _a_numero_finito(veredicto["porcentaje_ia"], "porcentaje_ia")
     if veredicto.get("segunda_opinion") is not None:
         _a_numero_finito(veredicto["segunda_opinion"], "segunda_opinion")
+    if veredicto.get("margen") is not None:
+        _a_numero_finito(veredicto["margen"], "margen")
+    if veredicto.get("margen_palabras") is not None:
+        _a_entero(veredicto["margen_palabras"], "margen_palabras")
+    if d.get("variedad") is not None and not isinstance(d["variedad"], str):
+        raise ValueError("El campo «variedad» del informe debe ser una cadena de texto.")
     bloques = veredicto.get("pangram_bloques")
     if bloques is not None:
         if (
@@ -215,6 +222,8 @@ def _normalizar_veredicto(raw: Mapping) -> dict:
         "fiabilidad": None if raw.get("fiabilidad") is None else str(raw["fiabilidad"]),
         "pangram_parcial": bool(raw.get("pangram_parcial")),
         "pangram_bloques": (bloques[0], bloques[1]) if bloques is not None else None,
+        "margen": _a_numero_finito(raw["margen"], "margen") if raw.get("margen") is not None else None,
+        "margen_palabras": _a_entero(raw["margen_palabras"], "margen_palabras") if raw.get("margen_palabras") is not None else None,
     }
     return _veredicto(crudo)
 
@@ -297,11 +306,17 @@ def _construir_crudo(d: Mapping, capitulos: list[dict]) -> SimpleNamespace:
     )
 
 
+def _variedad(valor: object) -> str | None:
+    """El nombre de la variedad del español para el PDF; un valor desconocido no se pinta."""
+    return nombre_variedad(valor) if isinstance(valor, str) and valor in VARIEDADES else None
+
+
 def _normalizar_informe(informe: Informe | Mapping, rasgos: list[Rasgo] | None) -> dict:
     if isinstance(informe, Informe):
         d = vista_informe(informe, rasgos if rasgos is not None else cargar_rasgos())
         aviso_v = d["veredicto"].get("aviso") or ""
         d["avisos"] = _sin_repetir([a for a in d.get("avisos") or [] if a and a != aviso_v and a not in aviso_v])
+        d["variedad_texto"] = None
         return d
     if not isinstance(informe, Mapping):
         raise ValueError("El informe debe ser un objeto Informe o un diccionario.")
@@ -392,6 +407,7 @@ def _normalizar_informe(informe: Informe | Mapping, rasgos: list[Rasgo] | None) 
         "grupos": grupos,
         "avisos": avisos,
         "palabras_por_capa": d.get("palabras_por_capa"),
+        "variedad_texto": _variedad(d.get("variedad")),
     }
 
 
@@ -427,6 +443,7 @@ class _DocumentoPDF(FPDF):
         self.add_font(FAMILIA, "", str(CARPETA_FUENTES / "DejaVuSans.ttf"))
         self.add_font(FAMILIA, "B", str(CARPETA_FUENTES / "DejaVuSans-Bold.ttf"))
         self.add_font(FAMILIA, "I", str(CARPETA_FUENTES / "DejaVuSans-Oblique.ttf"))
+        self.pie = "Informe de análisis"
         self.set_title("Detectame · Informe de análisis")
         self.set_creator(f"Detectame {__version__}")
 
@@ -451,7 +468,7 @@ class _DocumentoPDF(FPDF):
         self.set_font(FAMILIA, "", 8)
         self.set_text_color(*_TENUE)
         mitad = self.epw / 2
-        self.cell(mitad, 4.5, f"Detectame {__version__} · Informe de análisis", align="L")
+        self.cell(mitad, 4.5, f"Detectame {__version__} · {self.pie}", align="L")
         self.cell(mitad, 4.5, f"Página {self.page_no()} de {{nb}}", align="R")
 
     def asegurar_espacio(self, minimo_mm: float) -> None:
@@ -561,13 +578,29 @@ class _DocumentoPDF(FPDF):
 # --- Secciones del informe -----------------------------------------------------------------
 
 
+def _meta(inf: dict) -> list[str]:
+    nivel_txt = "análisis rápido" if inf["nivel"] == "rapido" else "análisis completo"
+    variedad = f"Variedad del español: {inf['variedad_texto']}" if inf.get("variedad_texto") else ""
+    return [t for t in (inf["fecha_texto"], f"{inf['palabras_texto']} palabras", nivel_txt, variedad) if t]
+
+
+def _pintar_cifra(pdf: _DocumentoPDF, v: dict) -> None:
+    """Palabras primero, la cifra con su margen al lado y, debajo, de dónde sale el margen y la zona gris."""
+    if v.get("porcentaje_texto"):
+        pdf.parrafo(v.get("etiqueta") or "", estilo="B", tamano=14, alto=7.0, color=_TINTA, espacio_despues=1.0)
+        pdf.parrafo(f"{v['porcentaje_texto']} de IA, {v.get('margen_texto') or 'margen sin medir'}",
+                    estilo="B", tamano=11, alto=5.8, color=_CIFRAS, espacio_despues=1.2)
+        if v.get("margen_nota"):
+            pdf.parrafo(v["margen_nota"], tamano=8.9, alto=4.6, color=_TENUE, espacio_despues=1.5)
+        if v.get("zona_gris_nota"):
+            pdf.caja(v["zona_gris_nota"], fondo=_AVISO_FONDO, borde=_AVISO_BORDE, estilo="B", tamano=9.3, alto=4.9)
+
+
 def _pintar_cabecera(pdf: _DocumentoPDF, inf: dict) -> None:
     pdf.set_font(FAMILIA, "B", 16)
     pdf.set_text_color(*_TINTA)
     pdf.cell(pdf.epw, 8, "Detectame · Informe de análisis", align="L", new_x="LMARGIN", new_y="NEXT")
-    nivel_txt = "análisis rápido" if inf["nivel"] == "rapido" else "análisis completo"
-    meta = [t for t in (inf["fecha_texto"], f"{inf['palabras_texto']} palabras", nivel_txt) if t]
-    pdf.parrafo(" · ".join(meta), tamano=9, alto=4.6, color=_TENUE, espacio_despues=2.5)
+    pdf.parrafo(" · ".join(_meta(inf)), tamano=9, alto=4.6, color=_TENUE, espacio_despues=2.5)
     pdf.set_draw_color(*_ACENTO)
     pdf.set_line_width(0.6)
     pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
@@ -579,13 +612,13 @@ def _pintar_veredicto(pdf: _DocumentoPDF, inf: dict) -> None:
     v = inf["veredicto"]
     pdf.titulo_seccion("Veredicto")
     if v["porcentaje_texto"]:
-        titular = f"{v['porcentaje_texto']} de IA"
-        if v["categoria"]:
-            titular += f" · {v['categoria']}"
+        _pintar_cifra(pdf, v)
+        if v["categoria"] and not v.get("etiqueta"):
+            pdf.parrafo(f"Categoría: {v['categoria']}", tamano=9.5, alto=5.0, color=_TENUE, espacio_despues=1.0)
     else:
         cat = v["categoria"]
         titular = cat[:1].upper() + cat[1:] if cat else "Sin veredicto"
-    pdf.parrafo(titular, estilo="B", tamano=14, alto=7.0, color=_TINTA, espacio_despues=1.5)
+        pdf.parrafo(titular, estilo="B", tamano=14, alto=7.0, color=_TINTA, espacio_despues=1.5)
     if v.get("fuente_texto"):
         pdf.parrafo(f"Fuente: {v['fuente_texto']}", tamano=9.5, alto=5.0, color=_TENUE, espacio_despues=2.0)
 
@@ -851,12 +884,14 @@ def _entre_comillas_o_aparte(texto: str) -> str:
     return texto if texto.startswith("(") else f"«{texto}»"
 
 
-def _pintar_anexo(pdf: _DocumentoPDF, rasgos_ids: set[str], metricas_ids: set[str]) -> None:
+def _pintar_anexo(
+    pdf: _DocumentoPDF, rasgos_ids: set[str], metricas_ids: set[str], titulo: str = TITULO_ANEXO,
+) -> None:
     anexo = cargar_anexo()
     de_rasgos = [r for r in anexo["rasgos"] if r["id"] in rasgos_ids]
     # «Inicios repetidos» es a la vez rasgo y métrica: si ya sale como rasgo, no se repite.
     de_metricas = [m for m in anexo["metricas"] if m["id"] in metricas_ids and m["id"] not in rasgos_ids]
-    pdf.titulo_seccion(TITULO_ANEXO)
+    pdf.titulo_seccion(titulo)
     if not (de_rasgos or de_metricas):
         pdf.parrafo(NOTA_ANEXO_VACIO, tamano=9.2, alto=4.8, color=_TENUE, espacio_despues=2.0)
         return
@@ -885,17 +920,159 @@ def _pintar_anexo(pdf: _DocumentoPDF, rasgos_ids: set[str], metricas_ids: set[st
         ])
 
 
+# --- Informe para el autor ------------------------------------------------------------------
+# La misma información, escrita para la persona cuyo texto se ha analizado: tono neutro, qué se midió,
+# por qué se señala cada pasaje (con sus cifras), los límites y cómo puede responder.
+
+DESTINATARIOS = ("jurado", "autor")
+TITULO_AUTOR = "Informe para el autor"
+INTRO_AUTOR = (
+    "Este informe explica qué ha medido Detectame en tu texto y por qué señala algunos pasajes. Detectame "
+    "compara la forma de escribir con libros escritos por personas y con textos generados por inteligencia "
+    "artificial. Es un análisis automático y se equivoca a veces: no es una acusación ni demuestra nada por sí "
+    "solo. Te lo enviamos para que conozcas el resultado y puedas explicar cómo trabajas."
+)
+NOTA_AUTOR_SIN_CIFRA = (
+    "Este análisis no da una cifra: solo hay medidas sueltas de algunos pasajes, que se explican más abajo."
+)
+LIMITES_AUTOR = (
+    "La cifra es una estimación hecha a partir de medidas del texto (la longitud de las frases, la variedad "
+    "del vocabulario, cómo empiezan las frases y ciertas expresiones). No dice quién escribió el texto ni "
+    "cómo.",
+    "Muchas personas escriben con frases regulares o con giros que también usan las máquinas. Los textos muy "
+    "corregidos, los escritos en una lengua que no es la propia y los de estilo sencillo se confunden más a "
+    "menudo.",
+    "Una expresión señalada no es un error: puede ser tu estilo. Lo que cuenta es la acumulación, y ni aun "
+    "así basta para saber cómo se escribió un texto.",
+    "El margen de error y la fiabilidad que aparecen arriba dicen cuánto se equivoca el programa con textos "
+    "escritos por personas.",
+)
+RESPUESTA_AUTOR = (
+    "Si quieres explicar tu proceso, estas cosas suelen ayudar:",
+    "borradores y versiones anteriores del texto, con sus fechas;",
+    "el historial de versiones de tu procesador de textos (Word, Google Docs, Scrivener…), copias de seguridad "
+    "o correos en los que enviaste capítulos;",
+    "notas, esquemas, fichas de personajes o documentación que usaste al escribir;",
+    "una explicación de cómo trabajas: si alguien corrigió el texto, si usaste un corrector automático o "
+    "cualquier otra herramienta, y en qué partes.",
+    "Tienes derecho a saber que se ha usado esta herramienta y a que una persona revise el texto contigo "
+    "antes de que se tome ninguna decisión.",
+)
+TITULO_ANEXO_AUTOR = "Qué significa cada señal"
+NOTA_SIN_PASAJES = "No se ha señalado ningún pasaje concreto en este análisis."
+NOTA_SOLO_CLAUDE_AUTOR = "Este pasaje lo señala la lectura de Claude; ninguna cifra lo respalda."
+DISCREPANCIA_AUTOR = "Los dos programas que han medido el texto dan cifras muy distintas: ninguna de las dos es concluyente."
+
+
+def _pintar_cabecera_autor(pdf: _DocumentoPDF, inf: dict) -> None:
+    pdf.set_font(FAMILIA, "B", 16)
+    pdf.set_text_color(*_TINTA)
+    pdf.cell(pdf.epw, 8, f"Detectame · {TITULO_AUTOR}", align="L", new_x="LMARGIN", new_y="NEXT")
+    pdf.parrafo(" · ".join(_meta(inf)), tamano=9, alto=4.6, color=_TENUE, espacio_despues=2.5)
+    pdf.set_draw_color(*_ACENTO)
+    pdf.set_line_width(0.6)
+    pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
+    pdf.ln(3)
+    pdf.caja(INTRO_AUTOR, fondo=_FONDO_SUAVE, borde=_ACENTO, tamano=9.6, alto=5.0)
+
+
+def _pintar_medido_autor(pdf: _DocumentoPDF, inf: dict, capas: Mapping[str, int] | None) -> None:
+    v = inf["veredicto"]
+    pdf.titulo_seccion("Qué se ha medido")
+    if v["porcentaje_texto"]:
+        _pintar_cifra(pdf, v)
+    else:
+        pdf.parrafo(NOTA_AUTOR_SIN_CIFRA, tamano=9.5, alto=5.0, espacio_despues=2.0)
+    if v.get("fuente_texto"):
+        pdf.parrafo(f"Programa que da la cifra: {v['fuente_texto']}", tamano=9.3, alto=4.9, color=_TENUE, espacio_despues=1.5)
+    if v.get("segunda_opinion_texto"):
+        pdf.parrafo(f"Segunda medida. {v['segunda_opinion_texto']}", tamano=9.3, alto=4.9, espacio_despues=1.5)
+    if v.get("discrepancia"):
+        pdf.parrafo(DISCREPANCIA_AUTOR, tamano=9.3, alto=4.9, espacio_despues=1.5)
+    pdf.caja(f"{TITULO_FIABILIDAD}. {v.get('fiabilidad') or FIABILIDAD_SIN_MEDIR}",
+             fondo=_FONDO_SUAVE, borde=_ACENTO, tamano=9.4, alto=5.0)
+    if v.get("aviso"):
+        pdf.caja(v["aviso"], fondo=_AVISO_FONDO, borde=_AVISO_BORDE, estilo="B", tamano=9.3, alto=4.9)
+    for aviso in inf["avisos"]:
+        if aviso != v.get("aviso") and aviso not in (v.get("aviso") or ""):
+            pdf.caja(aviso, fondo=_AVISO_FONDO, borde=_AVISO_BORDE, tamano=9.2, alto=4.8)
+    if capas is not None:
+        _pintar_base_referencia(pdf, capas, titulo="Con qué libros se ha comparado")
+
+
+def _pintar_pasajes_autor(pdf: _DocumentoPDF, inf: dict) -> None:
+    pdf.titulo_seccion("Pasajes señalados y por qué")
+    hallazgos = [m for m in inf["marcas"] if m["tipo"] == "hallazgo"]
+    sueltas = [m for m in inf["marcas"] if m["tipo"] == "evidencia"]
+    grupos = [g for g in inf["grupos"] if g["intensidad"] >= 2]
+
+    def pasaje(pdf_: _DocumentoPDF, numero: int, texto: str, m: dict) -> None:
+        _pintar_item_prueba(pdf_, numero, texto, m)
+        if m["solo_claude"]:
+            pdf_.parrafo(NOTA_SOLO_CLAUDE_AUTOR, estilo="I", tamano=8.8, alto=4.6, color=_TENUE, sangria=5.0)
+
+    if hallazgos:
+        _pintar_agrupado(pdf, inf, hallazgos, pasaje)
+    elif grupos:
+        pdf.parrafo("Partes del texto en las que la cifra del programa es más alta:", tamano=9.2, alto=4.8,
+                    color=_TENUE, espacio_despues=2.0)
+        _pintar_agrupado(pdf, inf, grupos, _pintar_item_grupo)
+        ev_en_grupos = {t for g in grupos for t in g["evidencias_texto"]}
+        sueltas = [
+            {**m, "evidencias_texto": restantes}
+            for m in sueltas
+            if (restantes := [t for t in m["evidencias_texto"] if t not in ev_en_grupos])
+        ]
+    if sueltas:
+        pdf.parrafo("Otras medidas fuera de lo habitual:", estilo="B", tamano=9.4, alto=5.0, espacio_despues=1.5)
+        _pintar_agrupado(pdf, inf, sueltas, _pintar_item_evidencia)
+    if not (hallazgos or grupos or sueltas):
+        pdf.parrafo(NOTA_SIN_PASAJES, tamano=9.2, alto=4.8, color=_TENUE, espacio_despues=2.0)
+
+
+def _pintar_lista(pdf: _DocumentoPDF, titulo: str, lineas: tuple[str, ...], con_cabeza: bool = False) -> None:
+    """Viñetas; con `con_cabeza`, la primera y la última línea van como párrafos sueltos."""
+    pdf.titulo_seccion(titulo)
+    for i, linea in enumerate(lineas):
+        if con_cabeza and i in (0, len(lineas) - 1):
+            pdf.parrafo(linea, tamano=9.4, alto=5.0, espacio_despues=1.5)
+        else:
+            pdf.parrafo(f"• {linea}", tamano=9.4, alto=5.0, sangria=2.5, espacio_despues=1.2)
+
+
+def _generar_para_autor(
+    inf: dict, capas: Mapping[str, int] | None, rasgos_ids: set[str], metricas_ids: set[str],
+) -> bytes:
+    pdf = _DocumentoPDF()
+    pdf.pie = TITULO_AUTOR
+    pdf.set_title(f"Detectame · {TITULO_AUTOR}")
+    pdf.add_page()
+    _pintar_cabecera_autor(pdf, inf)
+    _pintar_medido_autor(pdf, inf, capas)
+    _pintar_pasajes_autor(pdf, inf)
+    _pintar_lista(pdf, "Qué significa y qué no", LIMITES_AUTOR)
+    _pintar_lista(pdf, "Cómo puedes responder", RESPUESTA_AUTOR, con_cabeza=True)
+    _pintar_anexo(pdf, rasgos_ids, metricas_ids, titulo=TITULO_ANEXO_AUTOR)
+    return bytes(pdf.output())
+
+
 def generar_pdf(
     informe: Informe | dict,
     palabras_por_capa: Mapping[str, int] | None = None,
     rasgos: list[Rasgo] | None = None,
     *,
     titulo_base: str | None = None,
+    para: str = "jurado",
 ) -> bytes:
-    """Genera el informe PDF del modo juez como bytes."""
+    """Genera el informe PDF del modo juez como bytes. Con `para="autor"`, la versión para la persona cuyo
+    texto se ha analizado: tono neutro, qué se midió, los pasajes con sus motivos, límites y cómo responder."""
+    if para not in DESTINATARIOS:
+        raise ValueError("Ese tipo de informe no existe: elige el informe del juez o el informe para el autor.")
     inf = _normalizar_informe(informe, rasgos)
     rasgos_ids, metricas_ids = claves_del_anexo(informe, rasgos)
     capas = palabras_por_capa if palabras_por_capa is not None else inf.get("palabras_por_capa")
+    if para == "autor":
+        return _generar_para_autor(inf, capas, rasgos_ids, metricas_ids)
 
     pdf = _DocumentoPDF()
     pdf.add_page()

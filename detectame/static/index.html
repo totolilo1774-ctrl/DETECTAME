@@ -49,6 +49,7 @@
 
 <main>
   <p id="aviso-demo" class="banda-demo" hidden>Modo demostración: las explicaciones son de prueba.</p>
+  <p id="aviso-sin-conexion" class="aviso" hidden>Trabajas sin conexión: ningún texto sale del ordenador. Solo está disponible el análisis rápido.</p>
   <!-- Avisos para lectores de pantalla (inicio y fin del análisis, fragmento elegido…): siempre en la página. -->
   <p id="anuncio" class="solo-lector" role="status" aria-live="polite"></p>
 
@@ -120,7 +121,7 @@
         <button type="button" id="boton-deshacer" class="boton secundario" disabled hidden title="Deshacer el último cambio aplicado">Deshacer</button>
         <button type="button" id="boton-nuevo" class="boton secundario">Texto nuevo</button>
         <button type="button" id="boton-ver-resultados" class="boton secundario" title="Abrir la ventana con el veredicto y la lista de fragmentos">Ver resultados</button>
-        <span id="hueco-pdf"><button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button></span>
+        <span id="hueco-pdf"><button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button> <button type="button" id="boton-pdf-autor" class="boton secundario" title="Un informe para mandar al autor del texto: qué se ha señalado y por qué, sin tono de sentencia">Informe para el autor</button></span>
         <span class="separador"></span>
         <button type="button" id="boton-anterior" class="boton secundario" title="Fragmento señalado anterior (tecla k)"><svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Anterior</button>
         <button type="button" id="boton-siguiente" class="boton secundario" title="Fragmento señalado siguiente (tecla j)">Siguiente<svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg></button>
@@ -184,6 +185,18 @@
       <h2 id="titulo-alimentar" class="titulo-vista">Biblioteca</h2>
       <p class="subtitulo">Los libros de personas con los que el programa compara tu texto. No guarda lo que dicen, solo cifras por párrafo; el archivo se copia a la carpeta <code>biblioteca</code> de este ordenador para poder recalcular.</p>
     </div>
+
+    <section id="base-inicial" class="caja base-inicial" aria-labelledby="titulo-base-inicial" hidden>
+      <h3 id="titulo-base-inicial">Base de partida</h3>
+      <p id="base-inicial-texto"></p>
+      <p id="base-inicial-nota" class="tenue"></p>
+      <p id="base-inicial-aviso" class="aviso" hidden></p>
+      <div class="fila-controles">
+        <button type="button" id="boton-base-inicial" class="boton secundario">Añadir los clásicos</button>
+        <button type="button" id="boton-quitar-base-inicial" class="boton secundario" hidden>Quitar los clásicos de serie</button>
+      </div>
+      <p id="mensaje-base-inicial" class="mensaje-claves" aria-live="polite"></p>
+    </section>
 
     <section class="anadir-libros" aria-labelledby="titulo-anadir">
       <h3 id="titulo-anadir" class="solo-lector">Añadir libros</h3>
@@ -370,6 +383,33 @@
         <p id="mensaje-claves" class="mensaje-claves" aria-live="polite"></p>
       </div>
     </form>
+
+    <section class="ajuste panel-trabajo" aria-labelledby="titulo-trabajo">
+      <div class="ajuste-titulo">
+        <h3 id="titulo-trabajo">Cómo trabajas</h3>
+        <p class="tenue">Se guarda en este ordenador y vale para los dos modos.</p>
+      </div>
+      <div class="ajuste-cuerpo">
+        <label class="tema-opcion"><input type="checkbox" id="sin-conexion" aria-describedby="ayuda-sin-conexion"> Trabajar sin conexión</label>
+        <p id="ayuda-sin-conexion" class="tenue">Con esto encendido, ningún texto sale del ordenador: ni a Anthropic ni a Pangram. Solo funciona el análisis rápido, con tu detector y tu biblioteca; no hay explicaciones con palabras ni propuestas de reescritura.</p>
+        <label for="variedad" class="etiqueta">Variedad del español</label>
+        <select id="variedad" aria-describedby="ayuda-variedad"></select>
+        <p id="ayuda-variedad" class="tenue">El español que escribes. Claude la tiene en cuenta al leer y al proponer reescrituras, para no tomar por raro lo que es normal donde tú escribes, y sale en el informe PDF.</p>
+        <p id="mensaje-preferencias" class="mensaje-claves" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="ajuste panel-estilo" aria-labelledby="titulo-estilo">
+      <div class="ajuste-titulo">
+        <h3 id="titulo-estilo">Tu estilo</h3>
+        <p class="tenue">Lo que has marcado en el Corrector con «Esto es mi estilo». Sus marcas se ocultan en tus análisis; las cifras de la base no cambian.</p>
+      </div>
+      <div class="ajuste-cuerpo">
+        <p id="estilo-vacio" class="tenue">Todavía no has marcado nada como tu estilo.</p>
+        <ul id="lista-estilo" class="lista-estilo"></ul>
+        <p id="mensaje-estilo" class="mensaje-claves" aria-live="polite"></p>
+      </div>
+    </section>
 
     <section class="ajuste panel-apariencia" aria-labelledby="titulo-apariencia">
       <div class="ajuste-titulo">

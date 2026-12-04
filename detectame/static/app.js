@@ -272,7 +272,7 @@ function pintarResultado() {
   pintarResumen(inf);
   vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, S.vista, S.animarAguja));
   S.animarAguja = false;
-  const nivel = Nucleo.nivelVeredicto(inf.veredicto.categoria);
+  const nivel = Nucleo.nivelDe(inf.veredicto);
   $("#veredicto").classList.toggle("alto", nivel === "alto");
   pintarIndice(inf);
   S.sospechosos = listaSospechosos(inf);
@@ -423,6 +423,7 @@ function marcarActiva() {
 /** Lo que el humanizador hace en esta ventana; la de resultados lo pide por el canal (ver «Ventana de resultados»). */
 const accionesHumanizador = () => ({
   claude: Boolean(S.servidor.claude),
+  sinConexion: Boolean(S.servidor.sin_conexion),
   pedir: pedirAlternativas,
   aplicar: aplicarAlternativa,
 });
@@ -670,10 +671,10 @@ function textoNuevo() {
   $("#texto-entrada").focus();
 }
 
-async function exportarPdf() {
+async function exportarPdf(para = "jurado") {
   const inf = informe();
   if (!inf || S.vista !== "juez") return;
-  await descargarPdf(inf, $("#boton-pdf"), $("#error-pdf"));
+  await descargarPdf(inf, $(para === "autor" ? "#boton-pdf-autor" : "#boton-pdf"), $("#error-pdf"), para);
 }
 
 // --- Ventana de resultados ---------------------------------------------------------------
@@ -725,6 +726,7 @@ function publicarEstado() {
     seleccion: actual ? S.seleccion : null, capitulo: actual ? S.capitulo : 0,
     aviso: actual ? S.avisoFragmento : null,
     claude: Boolean(S.servidor.claude),
+    sinConexion: Boolean(S.servidor.sin_conexion),
   });
 }
 
@@ -1026,6 +1028,50 @@ async function cargarLibros() {
   $("#boton-entrenar").disabled = !d.puede_entrenar;
   $("#motivo-entrenar").textContent = d.puede_entrenar ? "" : `Para entrenar: ${minusculaInicial(d.motivo_entrenar)}`;
   $("#reentrenar").hidden = !d.necesita_reentreno;
+  pintarBaseInicial(d.base_inicial);
+}
+
+// --- Base de partida: los clásicos de dominio público que trae el programa -----------------
+
+function pintarBaseInicial(b) {
+  const caja = $("#base-inicial");
+  caja.hidden = !b || !b.disponible;
+  if (caja.hidden) return;
+  const yaEstan = b.en_tu_base > 0;
+  $("#base-inicial-texto").textContent = yaEstan
+    ? `Tienes ${b.en_tu_base === 1 ? "1 clásico" : `${b.en_tu_base} clásicos`} de serie en tu biblioteca.`
+    : `${b.oferta}. Sirven para que las comparaciones funcionen desde el primer día.`;
+  $("#base-inicial-nota").textContent = b.nota || "";
+  $("#base-inicial-aviso").hidden = !b.aviso;
+  $("#base-inicial-aviso").textContent = b.aviso || "";
+  $("#boton-base-inicial").hidden = yaEstan && b.en_tu_base >= b.obras;
+  $("#boton-base-inicial").disabled = Boolean(b.aviso);
+  $("#boton-base-inicial").textContent = yaEstan ? "Añadir los que faltan" : "Añadir los clásicos";
+  $("#boton-quitar-base-inicial").hidden = !yaEstan;
+}
+
+async function accionBaseInicial(boton, peticion) {
+  const mensaje = $("#mensaje-base-inicial");
+  boton.disabled = true;
+  mensaje.className = "mensaje-claves";
+  mensaje.textContent = "Un momento…";
+  try {
+    const r = await api("/api/base_inicial", peticion);
+    mensaje.textContent = r.mensaje;
+    await cargarLibros();
+  } catch (e) {
+    mensaje.className = "mensaje-claves error";
+    mensaje.textContent = e.message;
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+const importarBaseInicial = () => accionBaseInicial($("#boton-base-inicial"), { method: "POST" });
+
+function quitarBaseInicial() {
+  if (!window.confirm("¿Quitar de tu biblioteca los clásicos que trae el programa? Tus libros no se tocan y puedes volver a añadirlos cuando quieras.")) return;
+  accionBaseInicial($("#boton-quitar-base-inicial"), { method: "DELETE" });
 }
 
 /** La barra hacia las 200.000 palabras, dentro y en la línea plegada de «Estado de la base». */
@@ -1149,7 +1195,10 @@ function editarLibro(lb, li) {
 }
 
 async function quitarLibro(lb, li) {
-  if (!window.confirm(`¿Quitar «${lb.titulo}» de la biblioteca? También se borra su copia de la carpeta biblioteca.`)) return;
+  const aviso = lb.de_serie
+    ? "Es uno de los clásicos de serie; puedes volver a añadirlo cuando quieras."
+    : "También se borra su copia de la carpeta biblioteca.";
+  if (!window.confirm(`¿Quitar «${lb.titulo}» de la biblioteca? ${aviso}`)) return;
   const posicion = [...document.querySelectorAll("#lista-libros li")].indexOf(li);
   let quitado = true;
   try { await api(`/api/libros/${lb.id}`, { method: "DELETE" }); } catch (e) { quitado = false; window.alert(e.message); }
@@ -1284,13 +1333,18 @@ async function entrenarDetector() {
 function actualizarEstadoClaude() {
   const completo = document.querySelector('input[name="nivel"][value="completo"]');
   const rapido = document.querySelector('input[name="nivel"][value="rapido"]');
-  const disponible = Boolean(S.servidor.claude);
+  const sinConexion = Boolean(S.servidor.sin_conexion);
+  const disponible = Boolean(S.servidor.claude) && !sinConexion;
   completo.disabled = !disponible;
   // El motivo de que «Completo» esté desactivado va asociado a la opción.
   if (disponible) completo.removeAttribute("aria-describedby"); else completo.setAttribute("aria-describedby", "sin-clave");
   if (!disponible && completo.checked) rapido.checked = true;
   $("#opcion-completo").classList.toggle("tenue", !disponible);
-  $("#sin-clave").hidden = disponible;
+  const aviso = $("#sin-clave");
+  aviso.textContent = sinConexion
+    ? "Trabajas sin conexión: el análisis completo está desactivado (Ajustes, «Cómo trabajas»)."
+    : "Falta la clave de Anthropic: el análisis completo no está disponible.";
+  aviso.hidden = disponible;
 }
 
 function pintarEstadoClaves(cfg) {
@@ -1328,6 +1382,7 @@ function pintarAvisoClavesExternas() {
 async function refrescarEstadoServidor() {
   try { S.servidor = await api("/api/estado"); } catch (_) { /* se queda como está */ }
   $("#aviso-demo").hidden = !S.servidor.demo;
+  $("#aviso-sin-conexion").hidden = !S.servidor.sin_conexion;
   $("#version-app").textContent = S.servidor.version_texto || "";
   actualizarEstadoClaude();
   pintarAvisoClavesExternas();
@@ -1340,6 +1395,64 @@ async function cargarConfiguracion() {
   try {
     const cfg = await api("/api/configuracion");
     pintarEstadoClaves(cfg);
+  } catch (e) {
+    mensaje.className = "mensaje-claves error";
+    mensaje.textContent = e.message;
+  }
+  try {
+    pintarPreferencias(await api("/api/preferencias"));
+  } catch (e) {
+    $("#mensaje-preferencias").className = "mensaje-claves error";
+    $("#mensaje-preferencias").textContent = e.message;
+  }
+}
+
+// --- Cómo trabajas y Tu estilo -------------------------------------------------------------
+
+function pintarPreferencias(p) {
+  $("#sin-conexion").checked = Boolean(p.sin_conexion);
+  const select = $("#variedad");
+  vaciar(select, (p.variedades || []).map((v) => el("option", { value: v.clave }, v.nombre)));
+  select.value = p.variedad;
+  pintarEstilo(p.estilo || []);
+}
+
+async function cambiarPreferencia(cambio) {
+  const mensaje = $("#mensaje-preferencias");
+  mensaje.className = "mensaje-claves";
+  try {
+    const p = await api("/api/preferencias", json(cambio));
+    pintarPreferencias(p);
+    mensaje.textContent = "sin_conexion" in cambio
+      ? (p.sin_conexion ? "Trabajas sin conexión: ningún texto sale del ordenador." : "Conexión activada: el análisis completo vuelve a usar Claude.")
+      : `Variedad guardada: ${p.variedad_texto}.`;
+    await refrescarEstadoServidor();
+  } catch (e) {
+    mensaje.className = "mensaje-claves error";
+    mensaje.textContent = e.message;
+    cargarConfiguracion();
+  }
+}
+
+function pintarEstilo(estilo) {
+  $("#estilo-vacio").hidden = estilo.length > 0;
+  vaciar($("#lista-estilo"), estilo.map((e) => el("li", {},
+    el("span", {}, e.nombre),
+    " ",
+    el("button", {
+      type: "button", class: "boton secundario pequeno", "aria-label": `Quitar ${e.nombre} de tu estilo`,
+      onclick: () => quitarDeEstilo(e),
+    }, "Quitar"),
+  )));
+}
+
+async function quitarDeEstilo(entrada) {
+  const mensaje = $("#mensaje-estilo");
+  mensaje.className = "mensaje-claves";
+  try {
+    const r = await api(`/api/estilo/${encodeURIComponent(entrada.id)}`, { method: "DELETE" });
+    pintarEstilo(r.estilo);
+    mensaje.textContent = `Quitado: ${entrada.nombre}. Volverá a marcarse en tus próximos análisis.`;
   } catch (e) {
     mensaje.className = "mensaje-claves error";
     mensaje.textContent = e.message;
@@ -1610,7 +1723,12 @@ function enlazar() {
   $("#boton-reanalizar").addEventListener("click", () => prepararAnalisis(componerTexto(), informe().nivel));
   $("#boton-deshacer").addEventListener("click", deshacerCambio);
   $("#boton-nuevo").addEventListener("click", textoNuevo);
-  $("#boton-pdf").addEventListener("click", exportarPdf);
+  $("#boton-pdf").addEventListener("click", () => exportarPdf());
+  $("#boton-pdf-autor").addEventListener("click", () => exportarPdf("autor"));
+  $("#sin-conexion").addEventListener("change", (e) => cambiarPreferencia({ sin_conexion: e.target.checked }));
+  $("#variedad").addEventListener("change", (e) => cambiarPreferencia({ variedad: e.target.value }));
+  $("#boton-base-inicial").addEventListener("click", importarBaseInicial);
+  $("#boton-quitar-base-inicial").addEventListener("click", quitarBaseInicial);
   $("#boton-ver-resultados").addEventListener("click", () => { invitarAResultados(false); abrirResultados(); });
   $("#boton-anterior").addEventListener("click", () => mover(-1));
   $("#boton-siguiente").addEventListener("click", () => mover(1));

@@ -155,22 +155,29 @@ function nodosTipometro(valor, animar) {
     aguja);
 }
 
-/** El veredicto: cifra, categoría y tipómetro arriba; la fiabilidad en letra pequeña; lo demás, en notas. */
+/** El veredicto: primero en palabras («Sin conclusión clara»…), después la cifra con su margen de error al
+ * lado y el tipómetro; la fiabilidad en letra pequeña; lo demás, en notas. Todo llega redactado del servidor. */
 function nodosVeredicto(inf, vista, animar = false) {
   const v = inf.veredicto;
   const valor = Nucleo.valorAguja(v);
-  const nivel = Nucleo.nivelVeredicto(v.categoria);
+  const nivel = Nucleo.nivelDe(v);
   const lectura = el("div", { class: `lectura-veredicto${nivel ? ` ${nivel}` : ""}` });
   if (v.porcentaje_texto) {
-    lectura.append(
-      el("p", { class: "cifra" }, v.porcentaje_texto, el("span", { class: "de-ia" }, " de IA")),
-      el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
+    // append() escribe «null» si le llega un null: se filtran las piezas que no tocan.
+    lectura.append(...[
+      v.etiqueta ? el("p", { class: "categoria etiqueta-veredicto" }, v.etiqueta) : null,
+      el("p", { class: "cifra" }, v.porcentaje_texto, el("span", { class: "de-ia" }, " de IA"),
+        v.margen_texto ? el("span", { class: "margen-cifra" }, ` ${v.margen_texto}`) : null),
+      v.etiqueta ? null : el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)),
+    ].filter(Boolean));
   } else {
     lectura.append(el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
   }
   const cabeza = el("div", { class: `cabeza-veredicto${nivel ? ` ${nivel}` : ""}` }, lectura,
     v.porcentaje_texto && valor !== null ? nodosTipometro(valor, animar) : null);
   const notas = [];
+  if (v.zona_gris_nota) notas.push(el("p", { class: "aviso zona-gris" }, v.zona_gris_nota));
+  if (v.margen_nota) notas.push(el("p", { class: "tenue margen-nota" }, v.margen_nota));
   if (v.fuente_texto) notas.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
   if (v.sin_veredicto_texto) notas.push(el("p", {}, v.sin_veredicto_texto));
   if (v.segunda_opinion_texto) notas.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
@@ -179,6 +186,11 @@ function nodosVeredicto(inf, vista, animar = false) {
   if (v.lectura_claude_texto) notas.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
   const avisos = inf.avisos.filter((a) => a !== v.aviso && !(v.aviso || "").includes(a));
   if (avisos.length) notas.push(el("ul", { class: "avisos" }, avisos.map((a) => el("li", {}, a))));
+  if (inf.marcas_ocultas) {
+    notas.push(el("p", { class: "tenue" }, inf.marcas_ocultas === 1
+      ? "1 marca oculta porque la has marcado como tu estilo (Ajustes, «Tu estilo»). Las cifras no cambian."
+      : `${inf.marcas_ocultas} marcas ocultas porque las has marcado como tu estilo (Ajustes, «Tu estilo»). Las cifras no cambian.`));
+  }
   if (vista === "juez") {
     notas.push(el("p", { class: "datos-juez" }, `${inf.fecha_texto}. ${inf.palabras_texto} palabras, análisis ${inf.nivel === "rapido" ? "rápido" : "completo"}.`));
   }
@@ -235,7 +247,52 @@ function nodosFragmento(inf, tipo, obj, vista, humanizador) {
   }
   const puedeHumanizar = corrector && humanizador && ((tipo === "m" && obj.tipo === "hallazgo") || (tipo === "g" && obj.intensidad >= 2));
   if (puedeHumanizar) partes.push(humanizador(obj));
+  if (corrector && tipo === "m") partes.push(nodosEstilo(inf, obj));
   return partes.flat();
+}
+
+/** Máximo de caracteres de una expresión que se puede marcar como estilo (preferencias.MAX_EXPRESION). */
+const MAX_EXPRESION_ESTILO = 200;
+
+/** «Esto es mi estilo»: lo que se señala en esta marca deja de marcarse en tus próximos análisis del corrector.
+ * Con motivos (rasgos o medidas) se guardan esos; si no tiene (opinión de Claude), la expresión literal. */
+function nodosEstilo(inf, obj) {
+  const claves = obj.claves || [];
+  const expresion = inf.texto.slice(obj.inicio, obj.fin);
+  const expresionNorm = expresion.replace(/\s+/g, " ").trim();
+  const porExpresion = !claves.length;
+  if (porExpresion && (!expresionNorm || [...expresionNorm].length > MAX_EXPRESION_ESTILO)) return null;
+  const estado = el("p", { class: "tenue", "aria-live": "polite" });
+  const boton = el("button", {
+    type: "button", class: "boton secundario pequeno",
+    onclick: async () => {
+      boton.disabled = true;
+      estado.textContent = "Guardando…";
+      try {
+        if (porExpresion) await api("/api/estilo", json({ expresion }));
+        else for (const clave of claves) await api("/api/estilo", json({ clave }));
+        estado.textContent = "Hecho: dejará de marcarse en tus próximos análisis (al reanalizar). Puedes quitarlo en Ajustes, «Tu estilo».";
+      } catch (e) {
+        estado.textContent = e.message;
+        boton.disabled = false;
+      }
+    },
+  }, "Esto es mi estilo");
+  const rasgos = obj.rasgos || [];
+  let explicacion;
+  if (porExpresion) {
+    explicacion = "Si esta expresión es tuya, no se volverá a marcar en el corrector. Las cifras del análisis no cambian: solo se oculta la marca.";
+  } else if (rasgos.length && rasgos.length === claves.length) {
+    explicacion = `Si «${rasgos.join("», «")}» es tu estilo, no se volverá a marcar en el corrector. Las cifras no cambian: solo se ocultan las marcas.`;
+  } else if (rasgos.length) {
+    explicacion = `Si lo señalado aquí («${rasgos.join("», «")}» y las medidas asociadas) es tu estilo, no se volverá a marcar en el corrector. Las cifras no cambian: solo se ocultan las marcas.`;
+  } else {
+    explicacion = "Si esta medida es parte de tu estilo, no se volverá a marcar en el corrector. Las cifras no cambian: solo se ocultan las marcas.";
+  }
+  return el("div", { class: "estilo-propio" },
+    el("h4", {}, "¿Escribes así a propósito?"),
+    el("p", { class: "tenue" }, explicacion),
+    boton, estado);
 }
 
 // --- Propuestas de reescritura (la misma interfaz en las dos ventanas) ----------------------
@@ -243,17 +300,19 @@ function nodosFragmento(inf, tipo, obj, vista, humanizador) {
 
 const TITULO_REESCRITURA = "Propuestas de reescritura";
 const BOTON_REESCRITURA = "Pedir propuestas de reescritura";
-const AYUDA_REESCRITURA = "Hasta tres versiones de este tramo que suenan más a ti. Para tus propios textos: tú decides si aplicas alguna.";
+const AYUDA_REESCRITURA = "Hasta tres versiones de este tramo que suenan más a ti. Para tus propios textos: tú decides si aplicas alguna. Si este pasaje es como tú escribes, déjalo: no toda marca hay que corregirla.";
 
 /** acciones: {claude, pedir(obj) → respuesta de /api/humanizar o null si ya no vale,
  *             aplicar(inicio, fin, texto) → promesa}. Los avisos llegan como error con `.aviso`. */
 function crearBloqueHumanizador(obj, acciones) {
   const contenedor = el("div", { class: "humanizador" }, el("h4", {}, TITULO_REESCRITURA),
     el("p", { class: "tenue" }, AYUDA_REESCRITURA));
-  if (!acciones.claude) {
+  if (!acciones.claude || acciones.sinConexion) {
     contenedor.append(
       el("button", { type: "button", class: "boton secundario pequeno", disabled: true, "aria-disabled": "true" }, BOTON_REESCRITURA),
-      el("p", { class: "tenue" }, "Falta la clave de Anthropic: las propuestas de reescritura necesitan a Claude."),
+      el("p", { class: "tenue" }, acciones.sinConexion
+        ? "Estás trabajando sin conexión: las propuestas de reescritura necesitan enviar el fragmento a Claude. Puedes cambiarlo en Ajustes."
+        : "Falta la clave de Anthropic: las propuestas de reescritura necesitan a Claude."),
     );
     return contenedor;
   }
@@ -386,8 +445,8 @@ function nodosPruebas(inf, verEnTexto) {
   return partes;
 }
 
-/** Pide el PDF del informe del juez y lo descarga. */
-async function descargarPdf(inf, boton, error) {
+/** Pide el PDF del informe y lo descarga. `para`: «jurado» (el del juez) o «autor» (el informe para el autor). */
+async function descargarPdf(inf, boton, error, para = "jurado") {
   error.hidden = true;
   error.textContent = "";
   const textoOriginal = boton.textContent;
@@ -395,7 +454,7 @@ async function descargarPdf(inf, boton, error) {
   boton.textContent = "Generando PDF…";
   try {
     // La página cuenta posiciones en UTF-16; el servidor, en puntos de código.
-    const respuesta = await fetch("/api/informe.pdf", json({ informe: Nucleo.informeACodigos(inf) }));
+    const respuesta = await fetch("/api/informe.pdf", json({ informe: Nucleo.informeACodigos(inf), para }));
     if (!respuesta.ok) {
       let datos = null;
       try { datos = await respuesta.json(); } catch (_) { /* sin cuerpo JSON */ }
@@ -403,7 +462,7 @@ async function descargarPdf(inf, boton, error) {
     }
     const blob = await respuesta.blob();
     const url = URL.createObjectURL(blob);
-    const enlace = el("a", { href: url, download: "informe-detectame.pdf" });
+    const enlace = el("a", { href: url, download: para === "autor" ? "informe-para-el-autor.pdf" : "informe-detectame.pdf" });
     document.body.append(enlace);
     enlace.click();
     enlace.remove();

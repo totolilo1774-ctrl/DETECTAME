@@ -24,6 +24,7 @@
 
 <main>
   <p id="anuncio" class="solo-lector" role="status" aria-live="polite"></p>
+  <p id="aviso-sin-conexion" class="aviso" hidden>Trabajas sin conexión: ningún texto sale del ordenador.</p>
   <p id="espera" class="tenue espera" aria-live="polite">Esperando a la ventana principal…</p>
 
   <div id="contenido" hidden>
@@ -53,6 +54,7 @@
     <section id="juez" class="caja" aria-label="Informe del juez" hidden>
       <div class="fila-controles">
         <button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button>
+        <button type="button" id="boton-pdf-autor" class="boton secundario" title="Un informe para mandar al autor del texto: qué se ha señalado y por qué, sin tono de sentencia">Informe para el autor</button>
       </div>
       <p id="error-pdf" class="error" role="alert" hidden></p>
       <div id="pruebas" class="pruebas"></div>

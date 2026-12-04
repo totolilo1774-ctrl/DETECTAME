@@ -69,3 +69,17 @@ test("al terminar, la ventana de resultados solo se abre sola en la ventana prop
   assert.equal(N.trasTerminar({ recienLanzado: true, ventanaPropia: false, abierta: true }), "nada");
   assert.equal(N.trasTerminar({ recienLanzado: false, ventanaPropia: true, abierta: false }), "nada");
 });
+
+test("el nivel lo decide el servidor (zona gris) y, sin él, la categoría", () => {
+  assert.equal(N.nivelDe({ nivel: "medio", categoria: "probablemente IA" }), "medio");
+  assert.equal(N.nivelDe({ categoria: "probablemente IA" }), "alto");
+  assert.equal(N.nivelDe({ nivel: "raro", categoria: "mixto" }), "medio");
+  assert.equal(N.nivelDe(null), null);
+});
+
+test("anuncioTerminado usa la etiqueta y el margen cuando llegan del servidor", () => {
+  assert.equal(
+    N.anuncioTerminado({ veredicto: { porcentaje_texto: "75 %", etiqueta: "Sin conclusión clara", margen_texto: "± 30 puntos", categoria: "probablemente IA" } }, 2),
+    "Análisis terminado. Veredicto: Sin conclusión clara, 75 % de IA (± 30 puntos). 2 fragmentos señalados.",
+  );
+});

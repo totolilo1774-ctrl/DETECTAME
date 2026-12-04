@@ -63,6 +63,10 @@ class Medicion:
     grupos: int
     fecha: str
     palabras_base: int
+    # Margen de error de la cifra del texto, medido en la validación cruzada: [[palabras, puntos], …]. En
+    # 9 de cada 10 fragmentos de prueba de ese tamaño, la cifra se alejó de la verdad (0 % en los humanos,
+    # 100 % en los de IA) menos de esos puntos. None: modelo de antes de medirlo o sin fragmentos bastantes.
+    margenes: list | None = None
 
     def resumen(self) -> dict[str, str]:
         """Cada cifra como porcentaje en español, o «sin medir»."""
@@ -192,11 +196,51 @@ def _escribir_json(ruta_json: Path, medicion: dict, features: list[str], version
     temporal.replace(ruta_json)  # nunca queda un JSON a medias
 
 
+# Tamaños de texto (palabras) para los que se mide el margen, y cuántos fragmentos de prueba hacen falta
+# de cada clase (humano e IA) para dar una cifra.
+TAMANOS_MARGEN = (500, 1000, 2000, 5000, 10_000, 20_000, 50_000)
+FRAGMENTOS_MIN_POR_CLASE = 5
+PERCENTIL_MARGEN = 90
+
+
+def _margenes(
+    prob: np.ndarray, y: np.ndarray, libros: np.ndarray, palabras: np.ndarray, valido: np.ndarray,
+    tamanos: tuple[int, ...] = TAMANOS_MARGEN,
+) -> list[list[float]] | None:
+    """Con las probabilidades fuera de muestra de cada grupo: trocea cada libro de prueba en fragmentos
+    seguidos de al menos `t` palabras, calcula la cifra de cada fragmento igual que el veredicto (media
+    ponderada por palabras) y mide cuánto se aleja de la verdad. El margen de cada tamaño es el percentil
+    90 de ese error, el peor de las dos clases. Los tamaños sin bastantes fragmentos no se dan."""
+    resultado = []
+    for t in tamanos:
+        errores: dict[int, list[float]] = {0: [], 1: []}
+        libro, suma_w, suma_pw = None, 0.0, 0.0
+        for i in range(len(y)):
+            if not valido[i]:
+                continue
+            if libros[i] != libro:  # lo que sobra al final de un libro no forma fragmento
+                libro, suma_w, suma_pw = libros[i], 0.0, 0.0
+            w = float(palabras[i])
+            suma_w += w
+            suma_pw += float(prob[i]) * w
+            if suma_w >= t:
+                cifra = suma_pw / suma_w
+                errores[int(y[i])].append(100.0 * abs(cifra - int(y[i])))
+                suma_w, suma_pw = 0.0, 0.0
+        if all(len(errores[c]) >= FRAGMENTOS_MIN_POR_CLASE for c in (0, 1)):
+            peor = max(float(np.percentile(errores[c], PERCENTIL_MARGEN)) for c in (0, 1))
+            resultado.append([t, round(peor, 1)])
+    return resultado or None
+
+
 def _tasa(mascara: np.ndarray, condicion: np.ndarray) -> float | None:
     return float(condicion[mascara].mean()) if mascara.any() else None
 
 
-def _medir(y: np.ndarray, capas: np.ndarray, pred: np.ndarray, valido: np.ndarray, palabras: int) -> Medicion:
+def _medir(
+    y: np.ndarray, capas: np.ndarray, pred: np.ndarray, valido: np.ndarray, palabras: int,
+    margenes: list | None = None,
+) -> Medicion:
     humano = valido & (y == 0)
     propia = valido & (capas == "propia")
     ia = valido & (y == 1)
@@ -208,6 +252,7 @@ def _medir(y: np.ndarray, capas: np.ndarray, pred: np.ndarray, valido: np.ndarra
         grupos=int(valido.sum()),
         fecha=datetime.now().isoformat(timespec="seconds"),
         palabras_base=palabras,
+        margenes=margenes,
     )
 
 
@@ -230,15 +275,19 @@ def entrenar(base: BaseReferencia, ruta_modelo: Path) -> Medicion:
 
     # Validación cruzada por libros: predicciones fuera de muestra con umbral 0,5.
     pred = np.zeros(len(y), dtype=int)
+    prob = np.zeros(len(y), dtype=float)
     valido = np.zeros(len(y), dtype=bool)
     splitter = GroupKFold(n_splits=min(5, len(set(libros_lista))))
     for entreno, prueba in splitter.split(X, y, libros):
         if len(set(y[entreno])) < 2:
             continue  # sin las dos clases en entrenamiento no se puede ajustar
         pipe = _ajustar(X[entreno], y[entreno], list(capas[entreno]))
-        pred[prueba] = (pipe.predict_proba(X[prueba])[:, 1] >= 0.5).astype(int)
+        prob[prueba] = pipe.predict_proba(X[prueba])[:, 1]
+        pred[prueba] = (prob[prueba] >= 0.5).astype(int)
         valido[prueba] = True
-    medicion = _medir(y, capas, pred, valido, _palabras_base(base))
+    palabras_grupos = np.array(base.palabras_grupos(), dtype=float)
+    margenes = _margenes(prob, y, libros, palabras_grupos, valido)
+    medicion = _medir(y, capas, pred, valido, _palabras_base(base), margenes)
 
     final = _ajustar(X, y, list(capas))
     ruta_modelo = Path(ruta_modelo)

@@ -14,6 +14,7 @@ const P = {
   seleccion: null,
   aviso: null,
   claude: false,
+  sinConexion: false,
   sospechosos: [],
   puntero: -1,
   pendientes: new Map(), // número de petición → {ok, mal}
@@ -51,6 +52,7 @@ function mostrarEspera(mensaje) {
 
 function pintarTodo() {
   $("#vista-resultados").textContent = P.vista ? nombreVista(P.vista) : "";
+  $("#aviso-sin-conexion").hidden = !P.sinConexion;
   const inf = P.informe;
   if (!inf) {
     mostrarEspera(P.enCurso
@@ -62,7 +64,7 @@ function pintarTodo() {
   $("#contenido").hidden = false;
   vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, P.vista, P.animar));
   P.animar = false;
-  $("#veredicto").classList.toggle("alto", Nucleo.nivelVeredicto(inf.veredicto.categoria) === "alto");
+  $("#veredicto").classList.toggle("alto", Nucleo.nivelDe(inf.veredicto) === "alto");
   const resumen = nodosResumen(inf, (indice) => enviar({ tipo: "capitulo", vista: P.vista, generacion: P.generacion, indice }));
   $("#resumen-libro").hidden = !resumen;
   if (resumen) vaciar($("#resumen-libro"), resumen);
@@ -117,6 +119,7 @@ function marcarLista() {
 function accionesHumanizador(seleccion) {
   return {
     claude: P.claude,
+    sinConexion: P.sinConexion,
     pedir: () => pedir("pedir-alternativas", { seleccion }),
     aplicar: (inicio, fin, texto) => pedir("aplicar-alternativa", { seleccion, texto }),
   };
@@ -210,7 +213,7 @@ function recibirEstado(m) {
   const foco = recordarFoco();
   const igual = P.informe && m.informe && m.vista === P.vista && m.generacion === P.generacion
     && Boolean(m.enCurso) === P.enCurso;
-  const fragmentoIgual = igual && Boolean(m.claude) === P.claude
+  const fragmentoIgual = igual && Boolean(m.claude) === P.claude && Boolean(m.sinConexion) === P.sinConexion
     && (m.aviso || null) === P.aviso && JSON.stringify(m.seleccion || null) === JSON.stringify(P.seleccion);
   P.animar = Boolean(P.enCurso && m.informe && !m.enCurso && m.vista === P.vista);
   P.vista = m.vista;
@@ -220,6 +223,8 @@ function recibirEstado(m) {
   P.seleccion = m.seleccion || null;
   P.aviso = m.aviso || null;
   P.claude = Boolean(m.claude);
+  P.sinConexion = Boolean(m.sinConexion);
+  $("#aviso-sin-conexion").hidden = !P.sinConexion;
   // Mismo análisis: no se rehace la lista (el foco y la posición siguen donde estaban).
   if (fragmentoIgual) return;
   if (igual) { pintarFragmento(); marcarLista(); }
@@ -282,6 +287,7 @@ function arrancar() {
   $("#boton-anterior").addEventListener("click", () => mover(-1));
   $("#boton-siguiente").addEventListener("click", () => mover(1));
   $("#boton-pdf").addEventListener("click", () => { if (P.informe) descargarPdf(P.informe, $("#boton-pdf"), $("#error-pdf")); });
+  $("#boton-pdf-autor").addEventListener("click", () => { if (P.informe) descargarPdf(P.informe, $("#boton-pdf-autor"), $("#error-pdf"), "autor"); });
   document.addEventListener("keydown", (e) => {
     const paso = pasoDeTecla(e); // 0 si están desactivadas (Ajustes → Teclado) o se está escribiendo
     if (paso) mover(paso);

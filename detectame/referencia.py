@@ -24,7 +24,9 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import unquote
 
+from detectame.formato import num
 from detectame.metricas import METRICAS, buscar_rasgos, calcular_metricas, cargar_rasgos
+from detectame.rutas import ruta_paquete
 from detectame.textos import ArchivoDemasiadoGrande, ZipConTope, contar_palabras, leer_archivo
 
 CAPAS_HUMANAS = ("clasicos", "moderna", "propia", "traducida")
@@ -70,6 +72,88 @@ ANIO_DESCONOCIDO = 0
 
 class LibroRechazado(ValueError):
     pass
+
+
+# --- Base de partida: los clásicos que trae el programa (docs/base_inicial.md) -------------
+
+RUTA_BASE_INICIAL = ruta_paquete("datos", "base_inicial", "base_inicial.sqlite")
+# Sus obras no tienen archivo en este ordenador: la ruta dice de dónde salió la edición medida.
+PREFIJO_BASE_INICIAL = "gutenberg:"
+AVISO_BASE_INICIAL_ANTIGUA = (
+    "Los clásicos que trae el programa se midieron con otra versión de las cifras: no se añaden para no "
+    "mezclar medidas que no se pueden comparar. Se pondrán al día al actualizar el programa."
+)
+AVISO_RECALCULAR_DE_SERIE = (
+    "Los {n} clásicos que trae el programa no se recalculan aquí, porque sus textos no están en este "
+    "ordenador: se recalculan al actualizar el programa."
+)
+AVISO_RECALCULAR_DE_SERIE_UNO = (
+    "El clásico que trae el programa no se recalcula aquí, porque su texto no está en este ordenador: "
+    "se recalcula al actualizar el programa."
+)
+
+
+class BaseInicialAntigua(LibroRechazado):
+    """La base de partida que trae el programa no se midió con la versión actual de las métricas."""
+
+
+@dataclass
+class ResultadoImportacion:
+    anadidos: int
+    ya_estaban: int
+    palabras: int  # las de las obras añadidas
+    sustituidos: int = 0  # obras de serie que estaban medidas con otra versión y se han cambiado por las nuevas
+
+
+def es_de_serie(ruta: str) -> bool:
+    """True para las obras de la base de partida (no tienen archivo que leer)."""
+    return str(ruta).startswith(PREFIJO_BASE_INICIAL)
+
+
+def _abrir_solo_lectura(ruta: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"file:{Path(ruta).resolve().as_posix()}?mode=ro", uri=True)
+
+
+def _version_al_dia(con: sqlite3.Connection) -> bool:
+    meta = dict(con.execute("SELECT clave, valor FROM meta"))
+    if meta.get("version_metricas") != VERSION_METRICAS or meta.get("min_palabras") != str(MIN_PALABRAS_PARRAFO):
+        return False
+    versiones = {v for (v,) in con.execute("SELECT DISTINCT version FROM libros_version")}
+    sin_version = con.execute(
+        "SELECT COUNT(*) FROM libros l LEFT JOIN libros_version v ON v.libro_id = l.id WHERE v.version IS NULL"
+    ).fetchone()[0]
+    return versiones <= {VERSION_MEDIDA} and not sin_version
+
+
+def _millones(palabras: int) -> str:
+    """2.680.874 → «2,7 millones»; por debajo del millón, la cifra entera."""
+    if palabras >= 1_000_000:
+        return f"{num(palabras / 1_000_000, 1)} millones"
+    return num(palabras)
+
+
+def resumen_base_inicial(origen: Path | None = None) -> dict:
+    """Qué trae la base de partida: obras, palabras, si está medida con la versión actual y la frase de
+    la oferta. Con el archivo ausente o ilegible, `disponible` es False."""
+    origen = Path(origen or RUTA_BASE_INICIAL)
+    try:
+        con = _abrir_solo_lectura(origen)
+        try:
+            obras, palabras = con.execute("SELECT COUNT(*), COALESCE(SUM(palabras), 0) FROM libros").fetchone()
+            al_dia = _version_al_dia(con)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {"disponible": False, "obras": 0, "palabras": 0, "version_al_dia": False, "oferta": None,
+                "palabras_texto": "0"}
+    return {
+        "disponible": obras > 0,
+        "obras": obras,
+        "palabras": palabras,
+        "palabras_texto": _millones(palabras),
+        "version_al_dia": al_dia,
+        "oferta": f"Empezar con {num(obras)} clásicos de dominio público ({_millones(palabras)} de palabras)",
+    }
 
 
 @dataclass
@@ -414,6 +498,85 @@ class BaseReferencia:
             self._con.execute("DELETE FROM libros WHERE id = ?", (libro_id,))
         self._invalidar()
 
+    # --- base de partida ---------------------------------------------------------
+
+    def importar_base_inicial(self, origen: Path | None = None) -> ResultadoImportacion:
+        """Copia a esta base las obras de la base de partida (todas sus tablas de cifras), con ids nuevos,
+        en una sola transacción. Salta las obras cuya huella ya esté; las de serie medidas con otra versión
+        se cambian por las nuevas. Si la base de partida no está al día, `BaseInicialAntigua` y no se toca nada."""
+        con = _abrir_solo_lectura(Path(origen or RUTA_BASE_INICIAL))
+        try:
+            if not _version_al_dia(con):
+                raise BaseInicialAntigua(AVISO_BASE_INICIAL_ANTIGUA)
+            libros = con.execute(
+                "SELECT id, autor, titulo, anio, capa, ruta, palabras, huella FROM libros ORDER BY id"
+            ).fetchall()
+            lista = ", ".join(METRICAS)
+            anadidos = ya_estaban = palabras = sustituidos = 0
+            with self._con:
+                # Obras de serie medidas con una definición anterior: fuera, para meter las de ahora.
+                viejas = [i for (i,) in self._con.execute(
+                    "SELECT l.id FROM libros l LEFT JOIN libros_version v ON v.libro_id = l.id "
+                    "WHERE l.ruta LIKE ? AND (v.version IS NULL OR v.version != ?)",
+                    (PREFIJO_BASE_INICIAL + "%", VERSION_MEDIDA),
+                )]
+                for i in viejas:
+                    self._con.execute("DELETE FROM libros WHERE id = ?", (i,))
+                sustituidos = len(viejas)
+                for viejo_id, autor, titulo, anio, capa, ruta, n_palabras, huella in libros:
+                    if self._con.execute("SELECT 1 FROM libros WHERE huella = ?", (huella,)).fetchone():
+                        ya_estaban += 1
+                        continue
+                    nuevo_id = self._con.execute(
+                        "INSERT INTO libros (autor, titulo, anio, capa, ruta, palabras, huella) VALUES (?,?,?,?,?,?,?)",
+                        (autor, titulo, anio, capa, ruta, n_palabras, huella),
+                    ).lastrowid
+                    ids: dict[int, int] = {}
+                    for pid, p_palabras, *valores in con.execute(
+                        f"SELECT id, palabras, {lista} FROM parrafos WHERE libro_id = ? ORDER BY id", (viejo_id,)
+                    ):
+                        ids[pid] = self._con.execute(
+                            f"INSERT INTO parrafos (libro_id, palabras, {lista}) VALUES (?, ?, {', '.join('?' * len(METRICAS))})",
+                            (nuevo_id, p_palabras, *valores),
+                        ).lastrowid
+                    self._con.executemany(
+                        "INSERT INTO parrafos_sin_medir (parrafo_id, metrica) VALUES (?, ?)",
+                        [(ids[pid], m) for pid, m in con.execute(
+                            "SELECT s.parrafo_id, s.metrica FROM parrafos_sin_medir s JOIN parrafos p ON p.id = s.parrafo_id "
+                            "WHERE p.libro_id = ?", (viejo_id,))],
+                    )
+                    self._con.executemany(
+                        "INSERT INTO rasgos (libro_id, rasgo_id, apariciones) VALUES (?, ?, ?)",
+                        [(nuevo_id, r, n) for r, n in con.execute(
+                            "SELECT rasgo_id, apariciones FROM rasgos WHERE libro_id = ?", (viejo_id,))],
+                    )
+                    self._con.executemany(
+                        "INSERT INTO parrafos_rasgos (libro_id, parrafo_id, rasgo_id, apariciones) VALUES (?, ?, ?, ?)",
+                        [(nuevo_id, ids[pid], r, n) for pid, r, n in con.execute(
+                            "SELECT parrafo_id, rasgo_id, apariciones FROM parrafos_rasgos WHERE libro_id = ?", (viejo_id,))],
+                    )
+                    self._con.execute(
+                        "INSERT OR REPLACE INTO libros_version (libro_id, version) VALUES (?, ?)", (nuevo_id, VERSION_MEDIDA)
+                    )
+                    anadidos += 1
+                    palabras += n_palabras
+        finally:
+            con.close()
+        if not self.hay_pendientes() and AVISO_METRICAS_ANTIGUAS in self.avisos_apertura:
+            self.avisos_apertura.remove(AVISO_METRICAS_ANTIGUAS)
+        self._invalidar()
+        return ResultadoImportacion(anadidos, ya_estaban, palabras, sustituidos)
+
+    def quitar_base_inicial(self) -> int:
+        """Quita todas las obras de la base de partida (y sus cifras). Devuelve cuántas."""
+        with self._con:
+            n = self._con.execute("DELETE FROM libros WHERE ruta LIKE ?", (PREFIJO_BASE_INICIAL + "%",)).rowcount
+        self._invalidar()
+        return n
+
+    def obras_de_serie(self) -> int:
+        return self._con.execute("SELECT COUNT(*) FROM libros WHERE ruta LIKE ?", (PREFIJO_BASE_INICIAL + "%",)).fetchone()[0]
+
     def pendientes(self) -> list[Libro]:
         """Libros medidos con otra definición de las métricas (o sin versión): los que «Recalcular» rehace."""
         filas = self._con.execute(
@@ -445,6 +608,9 @@ class BaseReferencia:
         este proceso, en su propia transacción. `progreso(hechos, total, titulo)` se llama al empezar
         (0, total, "") y al guardar cada libro, con el título del que se está guardando."""
         libros = self.libros() if todo else self.pendientes()
+        # Las obras de serie no tienen archivo: se ponen al día con el programa (importar_base_inicial).
+        de_serie = sum(1 for lb in libros if es_de_serie(lb.ruta))
+        libros = [lb for lb in libros if not es_de_serie(lb.ruta)]
         total = len(libros)
         avisos: dict[int, str] = {}  # por posición en `libros`, para devolverlos en orden
         hechos = 0
@@ -502,7 +668,12 @@ class BaseReferencia:
         elif not quedan and AVISO_METRICAS_ANTIGUAS in self.avisos_apertura:
             self.avisos_apertura.remove(AVISO_METRICAS_ANTIGUAS)
         self._invalidar()
-        return [avisos[n] for n in sorted(avisos)]
+        resultado = [avisos[n] for n in sorted(avisos)]
+        if de_serie:
+            resultado.append(
+                AVISO_RECALCULAR_DE_SERIE_UNO if de_serie == 1 else AVISO_RECALCULAR_DE_SERIE.format(n=num(de_serie))
+            )
+        return resultado
 
     # --- consultas -----------------------------------------------------------
 
@@ -624,6 +795,10 @@ class BaseReferencia:
             )
         self._invalidar()
         return next(lb for lb in self.libros() if lb.id == libro_id)
+
+    def palabras_grupos(self) -> list[int]:
+        """Palabras de cada grupo de párrafos, en el mismo orden que `filas_entrenamiento`."""
+        return [n for (n,) in self._con.execute("SELECT palabras FROM parrafos ORDER BY libro_id, id")]
 
     def filas_entrenamiento(self) -> tuple[list[dict[str, float]], list[int], list[int], list[str]]:
         """Una fila por grupo de párrafos: métricas + frecuencia por 1.000 palabras de cada rasgo."""

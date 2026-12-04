@@ -171,8 +171,16 @@
   function anuncioTerminado(inf, sospechosos) {
     const v = inf.veredicto || {};
     const partes = ["Análisis terminado."];
-    if (v.porcentaje_texto) partes.push(`Veredicto: ${v.porcentaje_texto} de IA, ${v.categoria}.`);
-    else if (v.categoria) partes.push(`Veredicto: ${v.categoria}.`);
+    if (v.porcentaje_texto) {
+      if (v.etiqueta) {
+        const margen = v.margen_texto ? ` (${v.margen_texto})` : "";
+        partes.push(`Veredicto: ${v.etiqueta}, ${v.porcentaje_texto} de IA${margen}.`);
+      } else {
+        partes.push(`Veredicto: ${v.porcentaje_texto} de IA, ${v.categoria}.`);
+      }
+    } else if (v.categoria) {
+      partes.push(`Veredicto: ${v.categoria}.`);
+    }
     partes.push(sospechosos === 0 ? "Ningún fragmento señalado."
       : sospechosos === 1 ? "1 fragmento señalado." : `${sospechosos} fragmentos señalados.`);
     return partes.join(" ");
@@ -423,6 +431,14 @@
     return null;
   }
 
+  /** El nivel del veredicto: el que manda el servidor (tiene en cuenta la zona gris y el margen); si un
+   * informe antiguo no lo trae, el de la categoría. */
+  function nivelDe(veredicto) {
+    const n = veredicto && veredicto.nivel;
+    if (n === "alto" || n === "medio" || n === "bajo") return n;
+    return nivelVeredicto(veredicto && veredicto.categoria);
+  }
+
   /** La bienvenida sale la primera vez: sin libros, sin clave y sin haberla cerrado. */
   function debeVerBienvenida({ libros = 0, claude = false, cerrada = false, demo = false } = {}) {
     return !demo && !cerrada && !claude && libros === 0;
@@ -466,6 +482,6 @@
     parrafos, trocear, cita, listaSospechosos, objetoDe, motivoDeMarca, motivoBreve, nombreSubrayado,
     anuncioTerminado, avanceQueAnunciar, capituloDePosicion, desplazarRango, contarHallazgos,
     encontrarBloque, hallazgosPrevios, sustituirTramo, fusionarBloque, textoFallido, parrafoDePosicion, apilarDeshacer, edicionesTrasDeshacer,
-    componerTexto, normalizarPintado, textoDeNodos, pasoDeAtajo, valorAguja, nivelVeredicto, debeVerBienvenida, trasTerminar,
+    componerTexto, normalizarPintado, textoDeNodos, pasoDeAtajo, valorAguja, nivelVeredicto, nivelDe, debeVerBienvenida, trasTerminar,
   };
 });

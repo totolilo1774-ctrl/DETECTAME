@@ -265,7 +265,10 @@ def _remoto(
     ventanas = bloque.pangram.ventanas if bloque.pangram else []
     contexto = [{"fragmento": texto[v.inicio:v.fin], "puntuacion": v.puntuacion} for v in ventanas]
     try:
-        lectura = leer_con_claude(texto, bloque.evidencias, contexto, modo, deps.rasgos, deps.claude, deps.ajustes.modelo)
+        lectura = leer_con_claude(
+            texto, bloque.evidencias, contexto, modo, deps.rasgos, deps.claude, deps.ajustes.modelo,
+            variedad=deps.ajustes.variedad,
+        )
         bloque.lectura = verificar(
             texto, lectura, {r.id for r in deps.rasgos}, bloque.evidencias, modo,
             ventanas=[Tramo(v.inicio, v.fin, texto[v.inicio:v.fin]) for v in ventanas],
@@ -423,7 +426,7 @@ def analizar(
         lectura = LecturaVerificada(lectura_global="mixto", resumen="", hallazgos=[], descartados=0)
     veredicto = componer_veredicto(
         predicciones or None, pangram, lectura, deps.detector.medicion if deps.detector else None, nota_parcial,
-        sin_claude=sin_claude, pangram_cobertura=cobertura,
+        sin_claude=sin_claude, pangram_cobertura=cobertura, palabras=palabras,
     )
     return Informe(
         modo=modo,

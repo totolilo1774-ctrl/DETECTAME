@@ -40,6 +40,24 @@ class Veredicto:
     fiabilidad: str | None = None
     pangram_parcial: bool = False  # la cifra de Pangram cubre solo parte de los bloques
     pangram_bloques: tuple[int, int] | None = None  # (analizados, totales) cuando es parcial
+    # Margen de error en puntos (± sobre la cifra), medido al validar el detector propio para textos de
+    # `margen_palabras` palabras. None: sin medir (Pangram, modelo antiguo o sin datos bastantes).
+    margen: float | None = None
+    margen_palabras: int | None = None
+
+
+def margen_para(medicion: Medicion | None, palabras: int | None) -> tuple[float | None, int | None]:
+    """El margen medido para el tamaño más grande que no pasa de `palabras` (los textos largos tienen
+    menos error que los cortos). Con un texto más corto que el menor tamaño medido, el de ese tamaño:
+    es lo más cercano que se ha medido, y se dice para qué tamaño es."""
+    lista = sorted(getattr(medicion, "margenes", None) or [], key=lambda par: par[0])
+    if not lista:
+        return None, None
+    elegido = lista[0]
+    for tamano, puntos in lista:
+        if palabras is not None and tamano <= palabras:
+            elegido = [tamano, puntos]
+    return float(elegido[1]), int(elegido[0])
 
 
 def _entero(p: float) -> int:
@@ -100,6 +118,7 @@ def componer_veredicto(
     nota_parcial: str | None = None,
     sin_claude: str | None = None,
     pangram_cobertura: tuple[int, int] | None = None,
+    palabras: int | None = None,
 ) -> Veredicto:
     """`sin_claude`: aviso que sustituye al del respaldo cuando Claude no ha leído el texto
     (análisis rápido, o todas sus lecturas fallaron); entonces no se atribuye ninguna lectura a Claude.
@@ -109,10 +128,12 @@ def componer_veredicto(
     aviso = None
     discrepancia = None
     segunda = None
+    margen = margen_palabras = None
     if propio:
         fuente = "propio"
         porcentaje = _media_ponderada(propio)
         categoria = _categoria(porcentaje)
+        margen, margen_palabras = margen_para(medicion, palabras)
         if pangram is not None:
             segunda = pangram.fraccion_ia
             discrepancia = _discrepancia(porcentaje, segunda, nombre_pangram)
@@ -139,4 +160,6 @@ def componer_veredicto(
         fiabilidad=_fiabilidad(medicion),
         pangram_parcial=parcial,
         pangram_bloques=pangram_cobertura if parcial else None,
+        margen=margen,
+        margen_palabras=margen_palabras,
     )
