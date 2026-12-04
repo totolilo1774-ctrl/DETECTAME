@@ -128,27 +128,33 @@
     </section>
 
     <div id="entrada" class="entrada">
-      <label for="texto-entrada" class="etiqueta">Tu texto</label>
-      <textarea id="texto-entrada" class="hoja-entrada" rows="7" spellcheck="false" placeholder="Pega aquí el texto o sube un archivo: un capítulo o el libro entero."></textarea>
-      <div class="fila-controles">
-        <label class="boton secundario" for="archivo-entrada">Subir archivo</label>
-        <input type="file" id="archivo-entrada" class="oculto-visual" accept=".txt,.md,.docx,.epub,.pdf">
-        <span id="nombre-archivo" class="tenue"></span>
+      <div class="pliego-entrada">
+        <div class="cabecera-pliego">
+          <label for="texto-entrada" class="titulo-pliego">Manuscrito</label>
+          <div class="acciones-pliego">
+            <span id="nombre-archivo" class="tenue nombre-archivo"></span>
+            <label class="boton secundario pequeno" for="archivo-entrada">Subir archivo</label>
+            <input type="file" id="archivo-entrada" class="oculto-visual" accept=".txt,.md,.docx,.epub,.pdf">
+          </div>
+        </div>
+        <textarea id="texto-entrada" class="hoja-entrada" rows="10" spellcheck="false" placeholder="Pega aquí tu texto o arrastra un archivo (.docx, .epub, .pdf, .txt o .md) directamente sobre esta hoja…"></textarea>
+        <div class="pie-pliego">
+          <fieldset class="niveles">
+            <legend class="solo-lector">Nivel de análisis</legend>
+            <label class="nivel"><input type="radio" name="nivel" value="rapido" checked> <span><strong>Rápido y gratis</strong> <span class="tenue">Detector propio y cifras de tu biblioteca</span></span></label>
+            <label id="opcion-completo" class="nivel"><input type="radio" name="nivel" value="completo"> <span><strong>Completo</strong> <span class="tenue">Añade explicaciones de Claude y Pangram</span></span></label>
+            <p id="sin-clave" class="aviso" hidden>Falta la clave de Anthropic: el análisis completo no está disponible.</p>
+          </fieldset>
+          <div class="lanzar-pliego">
+            <p id="presupuesto" class="presupuesto" aria-live="polite"></p>
+            <button type="button" id="boton-analizar" class="boton grande">Analizar</button>
+          </div>
+        </div>
       </div>
-      <fieldset class="niveles">
-        <legend>Nivel de análisis</legend>
-        <label class="nivel"><input type="radio" name="nivel" value="rapido" checked> <span><strong>Rápido y gratis</strong> <span class="tenue">El detector propio y las cifras de tu biblioteca. Tarda segundos.</span></span></label>
-        <label id="opcion-completo" class="nivel"><input type="radio" name="nivel" value="completo"> <span><strong>Completo</strong> <span class="tenue">Añade las explicaciones y pistas de Claude, y Pangram si hay saldo.</span></span></label>
-        <p id="sin-clave" class="aviso" hidden>Falta la clave de Anthropic: el análisis completo no está disponible.</p>
-      </fieldset>
-      <p id="presupuesto" class="presupuesto" aria-live="polite"></p>
       <div id="confirmar" class="confirmar" hidden>
         <p id="confirmar-texto"></p>
         <button type="button" id="boton-confirmar" class="boton">Confirmar y analizar</button>
         <button type="button" id="boton-cancelar" class="boton secundario">Cancelar</button>
-      </div>
-      <div class="fila-controles">
-        <button type="button" id="boton-analizar" class="boton grande">Analizar</button>
       </div>
       <p id="error-entrada" class="error" role="alert" hidden></p>
     </div>
@@ -168,8 +174,8 @@
         <button type="button" id="boton-docx" class="boton secundario" hidden title="Descargar una copia de tu archivo Word con cada señal puesta como comentario al margen">Word con comentarios</button>
         <span id="hueco-pdf"><button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button> <button type="button" id="boton-pdf-autor" class="boton secundario" title="Un informe para mandar al autor del texto: qué se ha señalado y por qué, sin tono de sentencia">Informe para el autor</button></span>
         <span class="separador"></span>
-        <button type="button" id="boton-anterior" class="boton secundario" title="Fragmento señalado anterior (tecla k)"><svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Anterior</button>
-        <button type="button" id="boton-siguiente" class="boton secundario" title="Fragmento señalado siguiente (tecla j)">Siguiente<svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg></button>
+        <button type="button" id="boton-anterior" class="boton secundario" title="Fragmento señalado anterior (tecla k)"><svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Anterior <kbd class="tecla">K</kbd></button>
+        <button type="button" id="boton-siguiente" class="boton secundario" title="Fragmento señalado siguiente (tecla j)">Siguiente <kbd class="tecla">J</kbd><svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg></button>
       </div>
       <p id="aviso-resultados" class="aviso" hidden>Ya están los resultados: pulsa «Ver resultados» para abrir el veredicto y la lista de fragmentos en otra ventana.</p>
       <p id="editado" class="aviso" hidden>Has cambiado el texto. Pulsa «Reanalizar» para actualizar las marcas.</p>
@@ -499,6 +505,21 @@
       <div class="ajuste-cuerpo">
         <p class="tenue">Los tres pasos del primer día: analizar un texto, añadir tus libros y conectar la clave.</p>
         <div class="fila-controles"><button type="button" id="ver-bienvenida" class="boton secundario">Ver la bienvenida otra vez</button></div>
+      </div>
+    </section>
+
+    <section class="ajuste panel-actualizacion" aria-labelledby="titulo-actualizacion">
+      <div class="ajuste-titulo">
+        <h3 id="titulo-actualizacion">Actualizaciones</h3>
+        <p class="tenue">Actualiza encima de tu instalación actual sin desinstalar nada ni tocar tu biblioteca ni tus claves.</p>
+      </div>
+      <div class="ajuste-cuerpo">
+        <div class="fila-controles">
+          <button type="button" id="boton-buscar-actualizacion" class="boton secundario">Buscar actualizaciones</button>
+          <button type="button" id="boton-instalar-actualizacion" class="boton secundario" hidden>Descargar e instalar</button>
+        </div>
+        <p id="mensaje-actualizacion" class="mensaje-claves" aria-live="polite"></p>
+        <p id="notas-actualizacion" class="tenue" hidden></p>
       </div>
     </section>
 

@@ -1714,6 +1714,59 @@ async function quitarClave(cual) {
   }
 }
 
+let ultimaActualizacion = null;
+
+async function buscarActualizacion() {
+  const boton = $("#boton-buscar-actualizacion");
+  const instalar = $("#boton-instalar-actualizacion");
+  const mensaje = $("#mensaje-actualizacion");
+  const notas = $("#notas-actualizacion");
+  boton.disabled = true;
+  instalar.hidden = true;
+  notas.hidden = true;
+  mensaje.className = "mensaje-claves";
+  mensaje.textContent = "Comprobando si hay una versión nueva…";
+  try {
+    const info = await api("/api/actualizacion");
+    ultimaActualizacion = info;
+    mensaje.textContent = info.mensaje || "";
+    if (info.hay_actualizacion) {
+      instalar.textContent = `Actualizar a ${info.version_nueva}`;
+      instalar.hidden = false;
+      if (info.notas) { notas.textContent = info.notas; notas.hidden = false; }
+    }
+  } catch (e) {
+    mensaje.className = "mensaje-claves error";
+    mensaje.textContent = e.message;
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+async function instalarActualizacion() {
+  const version = (ultimaActualizacion && ultimaActualizacion.version_nueva) || "la nueva versión";
+  if (!await confirmarPropio(
+    `¿Actualizar a Detectame ${version}?`,
+    "Se descargará el instalador oficial y Detectame se cerrará un momento para actualizarse. Tu biblioteca y tus claves no se tocan.",
+    "Actualizar ahora",
+  )) return;
+  const boton = $("#boton-instalar-actualizacion");
+  const mensaje = $("#mensaje-actualizacion");
+  boton.disabled = true;
+  mensaje.className = "mensaje-claves";
+  mensaje.textContent = "Descargando la actualización…";
+  try {
+    const r = await api("/api/actualizacion/instalar", { method: "POST" });
+    mensaje.textContent = r.mensaje || "Actualizando Detectame…";
+    for (const modo of ["corrector", "juez"]) clearInterval(S.sondeos[modo]);
+    clearInterval(S.sondeoRecalculo);
+  } catch (e) {
+    mensaje.className = "mensaje-claves error";
+    mensaje.textContent = e.message;
+    boton.disabled = false;
+  }
+}
+
 async function salirAplicacion() {
   if (!await confirmarPropio("¿Cerrar Detectame?", "Se cerrará la aplicación en este ordenador.", "Cerrar")) return;
   for (const modo of ["corrector", "juez"]) clearInterval(S.sondeos[modo]);
@@ -1867,6 +1920,8 @@ function enlazar() {
     botones[destino].focus();
     mostrarVista(botones[destino].dataset.vista);
   });
+  $("#boton-buscar-actualizacion").addEventListener("click", buscarActualizacion);
+  $("#boton-instalar-actualizacion").addEventListener("click", instalarActualizacion);
   $("#boton-salir").addEventListener("click", salirAplicacion);
   $("#form-claves").addEventListener("submit", guardarClavesFormulario);
   $("#quitar-anthropic").addEventListener("click", () => quitarClave("anthropic"));

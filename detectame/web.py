@@ -36,6 +36,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from detectame import __version__
+from detectame.actualizador import (
+    ErrorActualizacion, comprobar_actualizacion, descargar_instalador, lanzar_instalador_actualizacion,
+)
 from detectame.analisis import (
     MOTIVO_INTERNO, ClaveInvalida, Dependencias, TextoCorto, analizar, comprobar_longitud, motivo_claude, presupuestar,
 )
@@ -798,6 +801,44 @@ def crear_app(
     def salir():
         _apagar()
         return JSONResponse({"estado": "apagando"}, status_code=202)
+
+    @app.get("/api/actualizacion")
+    async def ver_actualizacion():
+        """Consulta si hay una versión más nueva en GitHub Releases (nunca en modo sin conexión)."""
+        if sin_conexion():
+            raise _Error("Trabajas sin conexión: desactívalo en «Cómo trabajas» para buscar actualizaciones.", 409)
+        try:
+            info = await run_in_threadpool(comprobar_actualizacion)
+        except ErrorActualizacion as e:
+            raise _Error(str(e), 502)
+        return asdict(info)
+
+    @app.post("/api/actualizacion/instalar")
+    async def instalar_actualizacion():
+        """Descarga el instalador oficial, lo lanza encima sin borrar tus libros y cierra Detectame."""
+        if sin_conexion():
+            raise _Error("Trabajas sin conexión: desactívalo en «Cómo trabajas» para actualizar.", 409)
+        with estado.cerrojo:
+            if estado.recalculo is not None or estado.entrenando:
+                raise _Error("Espera a que termine el recálculo o el entrenamiento antes de actualizar.", 409)
+        try:
+            info = await run_in_threadpool(comprobar_actualizacion)
+        except ErrorActualizacion as e:
+            raise _Error(str(e), 502)
+        if not info.hay_actualizacion or not info.url_descarga or not info.nombre_archivo:
+            raise _Error(info.mensaje or f"Detectame ya está en la última versión ({__version__}).", 409)
+        try:
+            ruta = await run_in_threadpool(descargar_instalador, info.url_descarga, info.nombre_archivo)
+        except ErrorActualizacion as e:
+            raise _Error(str(e), 502)
+        exe_local = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Detectame" / "Detectame.exe"
+        lanzar_instalador_actualizacion(ruta, exe_local if exe_local.exists() else None)
+        _apagar()
+        return JSONResponse({
+            "iniciada": True,
+            "version_nueva": info.version_nueva,
+            "mensaje": f"Descarga lista ({info.version_nueva}). Detectame se cerrará un momento para actualizarse y volverá a abrirse solo.",
+        }, status_code=202)
 
     # --- Análisis ------------------------------------------------------------
 
