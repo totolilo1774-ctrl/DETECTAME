@@ -1,0 +1,2 @@
+# Solo para construir el instalador (no es una dependencia de ejecución; no va a THIRD-PARTY-NOTICES).
+pyinstaller==6.22.3

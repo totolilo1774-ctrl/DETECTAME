@@ -1,0 +1,216 @@
+name: Instalador de Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  # A mano se construye siempre la versión de detectame/__init__.py (la única del programa).
+  workflow_dispatch:
+
+# Solo lectura por defecto: instalar dependencias y correr tests no necesita escribir en el repositorio.
+# Solo el trabajo «publicar» (abajo) recibe contents: write.
+permissions:
+  contents: read
+
+jobs:
+  construir-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configurar Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: requirements.lock
+
+      # requirements.lock: uv pip compile requirements.txt requirements-build.txt --generate-hashes -o requirements.lock
+      #   --python-version 3.13 --python-platform windows   (PyInstaller va fijado en requirements-build.txt)
+      - name: Instalar dependencias (bloqueadas y con hash)
+        shell: pwsh
+        run: python -m pip install --require-hashes --no-deps -r requirements.lock
+
+      - name: Ejecutar tests
+        shell: pwsh
+        run: python -m pytest -q
+
+      - name: Calcular versión
+        id: ver
+        shell: pwsh
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          # La versión sale de detectame.__version__; una etiqueta vX.Y.Z tiene que coincidir con ella.
+          $version = (python -c "import detectame; print(detectame.__version__)").Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "detectame.__version__ no tiene la forma X.Y.Z: '$version'."
+          }
+          if ($env:REF.StartsWith("refs/tags/v")) {
+            $etiqueta = $env:REF.Substring("refs/tags/v".Length)
+            if ($etiqueta -ne $version) {
+              throw "La etiqueta v$etiqueta no coincide con detectame.__version__ ($version): cambia una de las dos."
+            }
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Versión del instalador: $version"
+
+      - name: Regenerar avisos de terceros y condiciones en .txt
+        shell: pwsh
+        run: |
+          python -m scripts.generar_avisos_terceros
+          python -m scripts.generar_legal_txt
+
+      - name: Empaquetar con PyInstaller
+        shell: pwsh
+        run: python -m PyInstaller --noconfirm empaquetado\detectame.spec
+
+      - name: Prueba de humo del ejecutable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $puerto = 8765
+          $tempDatos = Join-Path $env:RUNNER_TEMP ("detectame-humo-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $tempDatos | Out-Null
+
+          $env:DETECTAME_DATOS = $tempDatos
+          $env:DETECTAME_SIN_NAVEGADOR = "1"
+          $env:DETECTAME_PUERTO = "$puerto"
+
+          $proc = Start-Process -FilePath "dist\Detectame\Detectame.exe" -PassThru
+          try {
+            $listo = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              if ($proc.HasExited) {
+                throw "Detectame.exe se cerró antes de responder (código $($proc.ExitCode))."
+              }
+              try {
+                $salud = Invoke-RestMethod -Uri "http://127.0.0.1:$puerto/api/salud" -TimeoutSec 2
+                if ($salud.ok -eq $true) {
+                  if ($salud.version -ne $env:VERSION) {
+                    throw "El ejecutable dice ser la versión $($salud.version) y se esperaba $env:VERSION."
+                  }
+                  $listo = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $listo) {
+              throw "Detectame.exe no respondió en /api/salud tras 30 segundos."
+            }
+
+            # Sin la contraseña de la sesión el servidor no obedece: se lee de la carpeta de datos.
+            $sesion = Get-Content -Raw (Join-Path $tempDatos "sesion.json") | ConvertFrom-Json
+            $sinToken = $null
+            try {
+              Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:$puerto/api/salir" -TimeoutSec 5 | Out-Null
+            } catch {
+              $sinToken = $_.Exception.Response.StatusCode.value__
+            }
+            if ($sinToken -ne 401) {
+              throw "Sin contraseña, /api/salir debía responder 401 y respondió $sinToken."
+            }
+            $resp = Invoke-WebRequest -Method Post `
+              -Uri "http://127.0.0.1:$puerto/api/salir" `
+              -Headers @{ Origin = "http://127.0.0.1:$puerto"; "X-Detectame-Token" = $sesion.token } `
+              -TimeoutSec 5
+            if ($resp.StatusCode -ne 202) {
+              throw "Se esperaba HTTP 202 en /api/salir y se recibió $($resp.StatusCode)."
+            }
+
+            if (-not $proc.WaitForExit(10000)) {
+              throw "Detectame.exe no terminó en menos de 10 segundos tras /api/salir."
+            }
+            if ($proc.ExitCode -ne 0) {
+              throw "Detectame.exe terminó con código de error $($proc.ExitCode)."
+            }
+            Write-Host "Prueba de humo superada: arranque, /api/salud y cierre limpio con /api/salir."
+
+            # El ejecutable congelado debe encontrar el backend del Administrador de credenciales
+            # (sin DETECTAME_DATOS, que lo desactivaría). --borrar-claves sale con 2 si no lo encuentra.
+            Remove-Item Env:DETECTAME_DATOS -ErrorAction SilentlyContinue
+            $borrado = Start-Process -FilePath "dist\Detectame\Detectame.exe" -ArgumentList "--borrar-claves" -Wait -PassThru
+            if ($borrado.ExitCode -ne 0) {
+              throw "Detectame.exe --borrar-claves terminó con código $($borrado.ExitCode): falta el backend de keyring en el ejecutable."
+            }
+            Write-Host "Prueba de keyring superada."
+          } finally {
+            if (-not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -Path $tempDatos -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Compilar instalador con Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if ($null -eq $iscc) {
+            $rutaIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $rutaIscc)) {
+              throw "No se encontró Inno Setup (ISCC.exe) en el runner."
+            }
+            & $rutaIscc "/DVersion=$env:VERSION" empaquetado\instalador.iss
+          } else {
+            iscc "/DVersion=$env:VERSION" empaquetado\instalador.iss
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC falló con código $LASTEXITCODE."
+          }
+
+      - name: Calcular la suma SHA-256 del instalador
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $instalador = @(Get-ChildItem dist\instalador\Detectame-Instalador-*.exe)
+          if ($instalador.Count -ne 1) {
+            throw "Se esperaba un único instalador y hay $($instalador.Count)."
+          }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $instalador[0].FullName).Hash.ToLower()
+          # Formato de sha256sum: «hash  nombre» (dos espacios), en UTF-8 sin BOM y con salto de línea LF.
+          [System.IO.File]::WriteAllText(
+            (Join-Path $instalador[0].DirectoryName "SHA256SUMS.txt"),
+            "$hash  $($instalador[0].Name)`n",
+            (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "SHA-256 $hash  $($instalador[0].Name)"
+
+      - name: Subir instalador y sumas como artefacto
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Detectame-Instalador-Windows
+          path: |
+            dist/instalador/Detectame-Instalador-*.exe
+            dist/instalador/SHA256SUMS.txt
+          if-no-files-found: error
+
+  # Con una etiqueta vX.Y.Z, el instalador se adjunta a la release. Este es el único trabajo con permiso
+  # de escritura y no instala ni ejecuta nada del proyecto: solo descarga el artefacto ya construido.
+  publicar:
+    needs: construir-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Descargar instalador y sumas
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Detectame-Instalador-Windows
+          path: publicar
+
+      - name: Comprobar la suma SHA-256 antes de publicar
+        run: cd publicar && sha256sum --check SHA256SUMS.txt
+
+      - name: Adjuntar instalador y sumas a la release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          files: |
+            publicar/Detectame-Instalador-*.exe
+            publicar/SHA256SUMS.txt
