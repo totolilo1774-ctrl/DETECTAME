@@ -73,114 +73,114 @@
   --dur-llegar: 260ms;
   --curva-llegar: cubic-bezier(.2, 0, 0, 1);
   --curva-salir: cubic-bezier(.4, 0, 1, 1);
-  --sombra-capa: 0 1px 2px rgba(16, 24, 40, .04);
-  --sombra-hoja: 0 1px 3px rgba(16, 24, 40, .04), 0 8px 24px rgba(16, 24, 40, .05);
+  --sombra-capa: none;
+  --sombra-hoja: none;
   --trazo-2: url("/static/trazos/claro-2.svg");
   --trazo-3: url("/static/trazos/claro-3.svg");
-  /* Papel de pruebas Apple / suizo: gris hielo limpio, papel puro, tinta carbón y azul cobalto. */
-  --fondo: #f5f6f8;
-  --barra-fondo: #ffffff;
+  /* Estudio Braun / Industrial: platino frío, papel puro, negro mate táctil y Naranja Internacional. */
+  --fondo: #eaeced;
+  --barra-fondo: #eaeced;
   --superficie: #ffffff;
-  --superficie-alta: #f9fafb;
-  --hoja-borde: #e5e7eb;
-  --borde: #eaecf0;
-  --borde-campo: #98a2b3; /* ≥ 3:1 frente a --superficie */
+  --superficie-alta: #f4f5f6;
+  --hoja-borde: #d0d4d8;
+  --borde: #d5d9dd;
+  --borde-campo: #6c737b; /* ≥ 3:1 frente a --superficie y --fondo */
   --control-fondo: #ffffff;
-  --control-encima: #f2f4f7;
-  --control-pulsado: #e4e7ec;
-  --control-borde: #d0d5dd;
-  --oro: #1d4ed8;
-  --oro-suave: rgba(29, 78, 216, .08);
+  --control-encima: #e1e4e7;
+  --control-pulsado: #d4d8dc;
+  --control-borde: #c4c9cf;
+  --oro: #e85d04;
+  --oro-suave: rgba(232, 93, 4, .10);
   --luz-mesa: none;
-  --texto: #101828;
-  --tenue: #525866;
-  --acento: #1d4ed8;
+  --texto: #111315;
+  --tenue: #50565d;
+  --acento: #b03e00;
   --acento-texto: #ffffff;
-  --boton-fondo: #111318;
+  --boton-fondo: #111315;
   --boton-texto: #ffffff;
-  --boton-encima: #272b35;
-  --boton-hondo: #090a0d;
-  --acento-suave: #eff4ff;
-  --acento-pulsado: #dbe7ff;
-  --acento-encima: #1e40af;
-  --acento-hondo: #1e3a8a;
-  --foco: #1d4ed8;
-  --lapiz: #c82834;
+  --boton-encima: #282c31;
+  --boton-hondo: #000000;
+  --acento-suave: #fff3eb;
+  --acento-pulsado: #ffe4d1;
+  --acento-encima: #943400;
+  --acento-hondo: #7a2b00;
+  --foco: #b03e00;
+  --lapiz: #b03e00;
   --ambar: #9a5b00;
   --ambar-fondo: #fef6e7;
-  --resaltado: #fef3c7;
-  --aviso-fondo: #f8fafc;
-  --aviso-borde: #cbd5e1;
+  --resaltado: #fff1db;
+  --aviso-fondo: #f4f5f6;
+  --aviso-borde: #767d86;
   --error: #b42318;
   --discrepancia-fondo: #fef3f2;
-  --i1-fondo: #fef3c7;
-  --i1-trazo: #c82834;
-  --i2-trazo: #c82834;
-  --i3-fondo: #fee4e2;
-  --i3-trazo: #c82834;
-  --cifras: #0f766e;
-  --cifras-fondo: #f0fdfa;
-  --activa: #1d4ed8;
+  --i1-fondo: #fff1db;
+  --i1-trazo: #b03e00;
+  --i2-trazo: #b03e00;
+  --i3-fondo: #ffe4d6;
+  --i3-trazo: #943400;
+  --cifras: #0f6b63;
+  --cifras-fondo: #eefaf8;
+  --activa: #b03e00;
   --capa-clasicos: #854d0e;
-  --capa-moderna: #0f766e;
+  --capa-moderna: #0f6b63;
   --capa-propia: #6d28d9;
   --capa-traducida: #15803d;
-  --capa-ia: #c82834;
+  --capa-ia: #b03e00;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-tema]) {
-    /* Grafito suizo oscuro: limpio, neutro, sin tonos marrones. */
-    --fondo: #0d0f12;
-    --barra-fondo: #12151a;
-    --superficie: #161a20;
-    --superficie-alta: #1c2129;
-    --hoja-borde: #262c36;
-    --borde: #232933;
-    --borde-campo: #6b7280;
-    --control-fondo: #1c2129;
-    --control-encima: #252b36;
-    --control-pulsado: #2f3744;
-    --control-borde: #323a47;
-    --oro: #60a5fa;
-    --oro-suave: rgba(96, 165, 250, .14);
+    /* Braun Grafito Mate oscuro: precisión industrial con Naranja Internacional. */
+    --fondo: #111315;
+    --barra-fondo: #111315;
+    --superficie: #181b1f;
+    --superficie-alta: #20242a;
+    --hoja-borde: #2d323a;
+    --borde: #292e36;
+    --borde-campo: #6e7681;
+    --control-fondo: #20242a;
+    --control-encima: #2a2f37;
+    --control-pulsado: #343b45;
+    --control-borde: #363c46;
+    --oro: #ff6b1a;
+    --oro-suave: rgba(255, 107, 26, .16);
     --luz-mesa: none;
-    --sombra-capa: 0 1px 2px rgba(0, 0, 0, .28);
-    --sombra-hoja: 0 8px 28px rgba(0, 0, 0, .42);
+    --sombra-capa: none;
+    --sombra-hoja: none;
     --texto: #f3f4f6;
-    --tenue: #9ca3af;
-    --acento: #60a5fa;
-    --acento-texto: #0d0f12;
+    --tenue: #9aa1ab;
+    --acento: #ff8b47;
+    --acento-texto: #111315;
     --boton-fondo: #f3f4f6;
-    --boton-texto: #0d0f12;
+    --boton-texto: #111315;
     --boton-encima: #ffffff;
     --boton-hondo: #d1d5db;
-    --acento-suave: rgba(96, 165, 250, .14);
-    --acento-pulsado: rgba(96, 165, 250, .22);
-    --acento-encima: #93c5fd;
-    --acento-hondo: #bfdbfe;
-    --foco: #60a5fa;
-    --lapiz: #f87171;
+    --acento-suave: #2b1d14;
+    --acento-pulsado: #3b271a;
+    --acento-encima: #ffa066;
+    --acento-hondo: #ffb88c;
+    --foco: #ff8b47;
+    --lapiz: #ff8b47;
     --ambar: #fbbf24;
     --ambar-fondo: #2a2112;
-    --resaltado: #3b3114;
-    --aviso-fondo: #191e26;
-    --aviso-borde: #334155;
+    --resaltado: #3b2a14;
+    --aviso-fondo: #1c2026;
+    --aviso-borde: #76808f;
     --error: #fca5a5;
     --discrepancia-fondo: #351a1f;
-    --i1-fondo: #3b3114;
-    --i1-trazo: #f87171;
-    --i2-trazo: #f87171;
-    --i3-fondo: #381b21;
-    --i3-trazo: #f87171;
+    --i1-fondo: #3b2a14;
+    --i1-trazo: #ff6b1a;
+    --i2-trazo: #ff6b1a;
+    --i3-fondo: #3f2214;
+    --i3-trazo: #ff6b1a;
     --cifras: #5eead4;
     --cifras-fondo: #122927;
-    --activa: #60a5fa;
+    --activa: #ff6b1a;
     --capa-clasicos: #fbbf24;
     --capa-moderna: #5eead4;
     --capa-propia: #c4b5fd;
     --capa-traducida: #86efac;
-    --capa-ia: #f87171;
+    --capa-ia: #ff6b1a;
     --trazo-2: url("/static/trazos/oscuro-2.svg");
     --trazo-3: url("/static/trazos/oscuro-3.svg");
   }
@@ -189,56 +189,56 @@
 :root[data-tema="claro"] { color-scheme: light; }
 :root[data-tema="oscuro"] {
   color-scheme: dark;
-  --fondo: #0d0f12;
-  --barra-fondo: #12151a;
-  --superficie: #161a20;
-  --superficie-alta: #1c2129;
-  --hoja-borde: #262c36;
-  --borde: #232933;
-  --borde-campo: #6b7280;
-  --control-fondo: #1c2129;
-  --control-encima: #252b36;
-  --control-pulsado: #2f3744;
-  --control-borde: #323a47;
-  --oro: #60a5fa;
-  --oro-suave: rgba(96, 165, 250, .14);
+  --fondo: #111315;
+  --barra-fondo: #111315;
+  --superficie: #181b1f;
+  --superficie-alta: #20242a;
+  --hoja-borde: #2d323a;
+  --borde: #292e36;
+  --borde-campo: #6e7681;
+  --control-fondo: #20242a;
+  --control-encima: #2a2f37;
+  --control-pulsado: #343b45;
+  --control-borde: #363c46;
+  --oro: #ff6b1a;
+  --oro-suave: rgba(255, 107, 26, .16);
   --luz-mesa: none;
-  --sombra-capa: 0 1px 2px rgba(0, 0, 0, .28);
-  --sombra-hoja: 0 8px 28px rgba(0, 0, 0, .42);
+  --sombra-capa: none;
+  --sombra-hoja: none;
   --texto: #f3f4f6;
-  --tenue: #9ca3af;
-  --acento: #60a5fa;
-  --acento-texto: #0d0f12;
+  --tenue: #9aa1ab;
+  --acento: #ff8b47;
+  --acento-texto: #111315;
   --boton-fondo: #f3f4f6;
-  --boton-texto: #0d0f12;
+  --boton-texto: #111315;
   --boton-encima: #ffffff;
   --boton-hondo: #d1d5db;
-  --acento-suave: rgba(96, 165, 250, .14);
-  --acento-pulsado: rgba(96, 165, 250, .22);
-  --acento-encima: #93c5fd;
-  --acento-hondo: #bfdbfe;
-  --foco: #60a5fa;
-  --lapiz: #f87171;
+  --acento-suave: #2b1d14;
+  --acento-pulsado: #3b271a;
+  --acento-encima: #ffa066;
+  --acento-hondo: #ffb88c;
+  --foco: #ff8b47;
+  --lapiz: #ff8b47;
   --ambar: #fbbf24;
   --ambar-fondo: #2a2112;
-  --resaltado: #3b3114;
-  --aviso-fondo: #191e26;
-  --aviso-borde: #334155;
+  --resaltado: #3b2a14;
+  --aviso-fondo: #1c2026;
+  --aviso-borde: #76808f;
   --error: #fca5a5;
   --discrepancia-fondo: #351a1f;
-  --i1-fondo: #3b3114;
-  --i1-trazo: #f87171;
-  --i2-trazo: #f87171;
-  --i3-fondo: #381b21;
-  --i3-trazo: #f87171;
+  --i1-fondo: #3b2a14;
+  --i1-trazo: #ff6b1a;
+  --i2-trazo: #ff6b1a;
+  --i3-fondo: #3f2214;
+  --i3-trazo: #ff6b1a;
   --cifras: #5eead4;
   --cifras-fondo: #122927;
-  --activa: #60a5fa;
+  --activa: #ff6b1a;
   --capa-clasicos: #fbbf24;
   --capa-moderna: #5eead4;
   --capa-propia: #c4b5fd;
   --capa-traducida: #86efac;
-  --capa-ia: #f87171;
+  --capa-ia: #ff6b1a;
   --trazo-2: url("/static/trazos/oscuro-2.svg");
   --trazo-3: url("/static/trazos/oscuro-3.svg");
 }
@@ -383,57 +383,74 @@ a { color: var(--acento); }
   border-radius: .25rem; box-shadow: inset 0 -1px 0 var(--control-borde);
 }
 
-/* --- Barra lateral del gabinete ------------------------------------------------------ */
-.barra-lateral {
-  position: fixed; inset: 0 auto 0 0; z-index: 5; width: var(--barra);
-  display: flex; flex-direction: column; gap: 1.5rem;
-  padding: 1.5rem 1rem 1.25rem; background: var(--barra-fondo); border-right: 1px solid var(--borde);
-  overflow-y: auto; scrollbar-width: none;
+/* --- Barra superior de instrumento (Estudio Braun, sin barra lateral) ---------------- */
+.barra-superior {
+  position: sticky; top: 0; z-index: 20;
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1.25rem;
+  min-height: 3.75rem; padding: .5rem 2rem;
+  background: var(--barra-fondo); border-bottom: 1px solid var(--hoja-borde);
 }
 .marca-app {
-  display: flex; align-items: center; gap: .625rem; margin: 0 .5rem;
-  font: 500 1.45rem/1.1 var(--titulos); letter-spacing: -.015em;
+  display: flex; align-items: center; gap: .625rem; margin: 0;
+  font: 600 .98rem/1 var(--sans); letter-spacing: .08em;
 }
-.logo { width: 1.75rem; height: 1.75rem; flex: none; }
-.logo-hoja { fill: var(--superficie); stroke: var(--oro); stroke-width: 1.6; stroke-linejoin: round; }
-.logo-pliegue { fill: none; stroke: var(--oro); stroke-width: 1.6; stroke-linejoin: round; }
-.logo-lineas { fill: none; stroke: var(--tenue); stroke-width: 1.4; stroke-linecap: round; }
-.logo-llamada { fill: none; stroke: var(--lapiz); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.pestanas { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
-.pestanas button, .boton-salir {
-  display: flex; align-items: center; gap: .625rem; width: 100%;
-  font: 400 var(--t-15)/1.2 var(--sans); text-align: left; color: var(--tenue);
-  background: none; border: 1px solid transparent; border-radius: var(--radio-control);
-  padding: .5rem .75rem; cursor: pointer; position: relative; min-height: var(--toque);
-  transition: color var(--dur-estado) var(--curva-llegar), background-color var(--dur-estado) var(--curva-llegar), border-color var(--dur-estado) var(--curva-llegar);
+.logo { width: 1.75rem; height: 1.75rem; flex: none; border-radius: .35rem; }
+.pestanas-modos {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1rem; width: 100%;
 }
-.pestanas button:hover, .boton-salir:hover:not(:disabled) { color: var(--texto); background: var(--control-encima); }
-.pestanas button:active, .boton-salir:active:not(:disabled) { background: var(--control-pulsado); transition-duration: var(--dur-pulsar); }
-.pestanas button[aria-selected="true"] {
-  color: var(--texto); background: var(--acento-suave); border-color: transparent;
-  font-weight: 500;
+.selector-hardware {
+  justify-self: center; display: inline-flex; align-items: center; gap: .2rem;
+  padding: 3px; background: var(--superficie); border: 1.5px solid var(--texto);
+  border-radius: 999px;
 }
-.pestanas button[aria-selected="true"] .icono { color: var(--acento); }
+.selector-hardware button {
+  display: inline-flex; align-items: center; gap: .45rem;
+  border: 0; background: transparent; color: var(--tenue);
+  font: 600 .84rem/1 var(--sans); letter-spacing: .03em;
+  padding: .5rem 1.2rem; border-radius: 999px; cursor: pointer; min-height: 2.1rem;
+  transition: background-color var(--dur-estado) var(--curva-llegar), color var(--dur-estado) var(--curva-llegar);
+}
+.selector-hardware button:hover { color: var(--texto); }
+.selector-hardware button[aria-selected="true"] {
+  background: var(--boton-fondo); color: var(--boton-texto);
+}
+.selector-hardware button[aria-selected="true"]::before {
+  content: ""; width: 7px; height: 7px; border-radius: 999px; background: var(--oro); flex: none;
+}
+.utilidades-barra { display: inline-flex; align-items: center; gap: .25rem; }
+.utilidades-barra button {
+  display: inline-flex; align-items: center; gap: .4rem;
+  font: 500 .84rem/1.1 var(--sans); color: var(--tenue);
+  background: transparent; border: 1px solid transparent; border-radius: 999px;
+  padding: .45rem .75rem; cursor: pointer; min-height: 2.25rem;
+  transition: color var(--dur-estado) var(--curva-llegar), background-color var(--dur-estado) var(--curva-llegar);
+}
+.utilidades-barra button:hover:not(:disabled) { color: var(--texto); background: var(--control-encima); }
+.utilidades-barra button[aria-selected="true"] {
+  color: var(--texto); background: var(--superficie); border-color: var(--hoja-borde);
+}
+.utilidades-barra button[aria-selected="true"] .icono { color: var(--acento); }
+.boton-conexion { border-color: var(--hoja-borde) !important; background: var(--superficie) !important; color: var(--texto) !important; }
+.punto-conexion { width: 7px; height: 7px; border-radius: 999px; background: var(--capa-traducida); flex: none; }
+.boton-conexion[aria-pressed="false"] .punto-conexion { background: var(--borde-campo); }
+.enlaces-ia-web { margin-top: .4rem; font-size: var(--t-13); }
 .icono, .icono-boton, .icono-zona { fill: none; stroke: currentColor; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
 .icono *, .icono-boton *, .icono-zona * { vector-effect: non-scaling-stroke; }
-.icono { width: 1.125rem; height: 1.125rem; flex: none; }
-.boton-salir { margin-top: auto; border-top: 1px solid var(--borde); padding-top: .625rem; }
+.icono { width: 1.05rem; height: 1.05rem; flex: none; }
 .boton-salir:disabled { opacity: .48; cursor: default; }
 
-main { margin-left: var(--barra); padding: 2rem 3rem 4rem; max-width: calc(var(--barra) + 98rem); }
+main { margin: 0 auto; padding: 1.75rem 2.25rem 4rem; max-width: 86rem; }
 .banda-demo {
   margin: 0 0 1.25rem; padding: .625rem 1rem; font-size: var(--t-14);
   background: var(--acento-suave); border: 1px solid var(--hoja-borde);
   border-radius: var(--radio-capa);
 }
 
-@media (max-width: 1180px) {
-  :root { --barra: 4.5rem; }
-  .barra-lateral .marca-nombre, .barra-lateral .etiqueta-nav {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
-  }
-  .marca-app { justify-content: center; margin: 0; }
-  .pestanas button, .boton-salir { justify-content: center; padding: .75rem 0; }
+@media (max-width: 960px) {
+  .barra-superior { grid-template-columns: 1fr; padding: .6rem 1rem; gap: .6rem; }
+  .pestanas-modos { grid-template-columns: 1fr; justify-items: center; }
+  .utilidades-barra .etiqueta-nav { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  main { padding: 1.25rem 1rem 3rem; }
 }
 @media (max-width: 1700px) {
   :root[data-tamano="130"], :root[data-tamano="150"] { --barra: 4.5rem; }
@@ -468,39 +485,21 @@ main { margin-left: var(--barra); padding: 2rem 3rem 4rem; max-width: calc(var(-
   :root[data-tamano="115"] .pestanas button, :root[data-tamano="115"] .boton-salir { justify-content: center; padding: .75rem 0; }
 }
 
-/* --- Cabecera atmosférica con escena editorial del gabinete -------------------------- */
+/* --- Cabecera limpia de instrumento (Estudio Braun) ---------------------------------- */
 .cabecera-vista {
-  margin: 0 0 1.5rem; padding-bottom: 1rem; max-width: 62rem;
+  margin: 0 0 1.5rem; padding-bottom: 1rem;
   border-bottom: 1px solid var(--borde);
 }
-#vista-analisis:not(.resultado-visible) .cabecera-vista {
-  position: relative; overflow: hidden;
-  padding: 2.25rem 2.5rem; margin-bottom: 1.5rem;
-  border: 1px solid var(--hoja-borde); border-radius: var(--radio-pliego);
-  background-color: #0f1014;
-  color: #efece4;
-  background-image:
-    linear-gradient(90deg, rgba(15, 16, 20, .96) 0%, rgba(15, 16, 20, .86) 44%, rgba(15, 16, 20, .28) 78%, rgba(15, 16, 20, .15) 100%),
-    url("/static/gabinete-banner.jpg");
-  background-size: cover;
-  background-position: right center;
-  box-shadow: var(--sombra-hoja);
-}
-#vista-analisis:not(.resultado-visible) .cabecera-vista::after {
-  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
-  background: linear-gradient(90deg, var(--oro), transparent 70%);
-}
-#vista-analisis:not(.resultado-visible) .cabecera-vista .subtitulo { max-width: 30rem; color: #c4c0b6; }
-.titulo-vista { margin: 0; font: 500 var(--t-28)/1.12 var(--titulos); letter-spacing: -.015em; }
-.subtitulo { margin: .4rem 0 0; color: var(--tenue); font-size: var(--t-15); line-height: 1.5; }
+.titulo-vista { margin: 0; font: 600 1.75rem/1.15 var(--sans); letter-spacing: -.025em; }
+.subtitulo { margin: .35rem 0 0; color: var(--tenue); font-size: var(--t-15); line-height: 1.5; max-width: 48rem; }
 .resultado-visible .cabecera-vista { margin-bottom: 1rem; padding-bottom: .625rem; }
 .resultado-visible .subtitulo { display: none; }
 
-/* --- Controles ----------------------------------------------------------------------- */
+/* --- Controles táctiles Braun -------------------------------------------------------- */
 .boton {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--e-2); position: relative;
-  font: 500 var(--t-15)/1.2 var(--sans); min-height: var(--toque); padding: var(--e-2) 1.25rem;
-  border-radius: var(--radio-control); border: 1px solid transparent; cursor: pointer;
+  font: 500 var(--t-14)/1.2 var(--sans); min-height: 2.5rem; padding: .5rem 1.35rem;
+  border-radius: 999px; border: 1px solid transparent; cursor: pointer;
   background: var(--boton-fondo); color: var(--boton-texto);
   transition: background-color var(--dur-estado) var(--curva-llegar), border-color var(--dur-estado) var(--curva-llegar), color var(--dur-estado) var(--curva-llegar), transform var(--dur-pulsar) var(--curva-llegar);
 }
@@ -1242,13 +1241,18 @@ mark.m[aria-current="true"] { outline: 2px solid var(--activa); outline-offset: 
 .selector-lateral button { flex: 1; text-align: center; }
 
 .resumen-corrector {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem;
-  margin-bottom: 1.25rem; padding: 1rem 1.25rem;
-  background: var(--superficie); border: 1px solid var(--hoja-borde); border-radius: var(--radio-pliego);
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 1.25rem;
+  background: var(--superficie); border: 1px solid var(--hoja-borde); border-radius: var(--radio-control);
+  overflow: hidden;
 }
-.metrica-editor { display: flex; flex-direction: column; gap: .2rem; }
-.metrica-editor .valor { font: 600 1.45rem/1.15 var(--sans); font-variant-numeric: tabular-nums; color: var(--texto); letter-spacing: -.02em; }
-.metrica-editor .etiqueta { font-size: var(--t-13); color: var(--tenue); }
+.metrica-editor {
+  display: flex; flex-direction: column-reverse; gap: .25rem; padding: .9rem 1.1rem;
+  border-right: 1px solid var(--borde);
+}
+.metrica-editor:last-child { border-right: 0; }
+.metrica-editor .valor { font: 600 1.5rem/1.1 var(--mono); font-variant-numeric: tabular-nums; color: var(--texto); letter-spacing: -.02em; }
+.metrica-editor .etiqueta { font: 500 .78rem/1.1 var(--sans); letter-spacing: .02em; color: var(--tenue); }
 @media (max-width: 640px) { .resumen-corrector { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 

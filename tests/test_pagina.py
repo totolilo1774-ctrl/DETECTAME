@@ -41,8 +41,8 @@ def test_el_css_escala_con_la_letra_de_la_raiz():
     css = _leer("estilo.css")
     assert "html { font-size: 100%; }" in css
     assert not re.search(r"font(-size)?:\s*[^;]*\d+px", css), "los tamaños de letra van en rem o em"
-    # La barra lateral se queda en los iconos con poco sitio o con la letra al 130 % o al 150 %.
-    assert re.search(r"\.barra-lateral \{[^}]*position: fixed", css)
+    # La barra superior permanece fija al hacer scroll y adapta su rejilla con letra al 130 % o al 150 %.
+    assert re.search(r"\.barra-superior \{[^}]*position: sticky", css)
     assert ':root[data-tamano="150"]' in css and ':root[data-tamano="130"]' in css
     assert 'setAttribute("data-tamano", tamano)' in _leer("tema.js")
 
@@ -68,7 +68,7 @@ def test_el_humanizador_se_llama_propuestas_de_reescritura():
     comun = _leer("comun.js")
     assert 'const TITULO_REESCRITURA = "Propuestas de reescritura";' in comun
     assert 'const BOTON_REESCRITURA = "Pedir propuestas de reescritura";' in comun
-    assert "las propuestas de reescritura necesitan a Claude" in comun
+    assert "Copiar consulta para tu IA (sin API)" in comun
     assert "Proponer alternativas" not in comun
     # Por dentro sigue siendo el humanizador: la ruta no cambia.
     assert '"/api/humanizar"' in _leer("app.js")
@@ -147,7 +147,7 @@ def test_pestanas_con_semantica_completa():
     for etiqueta in re.findall(r'<button type="button" role="tab"[^>]*>', html):
         assert "aria-controls=" in etiqueta and "tabindex=" in etiqueta
     assert html.count('role="tabpanel"') == 4
-    assert 'role="tablist" aria-label="Secciones" aria-orientation="vertical"' in html
+    assert 'role="tablist" aria-label="Secciones" aria-orientation="horizontal"' in html
     # Lo que ve el autor: Biblioteca (antes Alimentar) y Ajustes (antes Configuración).
     etiquetas = re.findall(r'<span class="etiqueta-nav">([^<]+)</span>', html)
     assert etiquetas == ["Corrector", "Juez", "Rasgos de IA", "Biblioteca", "Ajustes", "Salir"]

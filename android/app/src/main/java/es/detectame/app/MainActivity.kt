@@ -91,20 +91,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-// Paleta «Papel de pruebas Apple / suizo» (misma que Detectame 3.3.6 en Windows)
-private val FondoMesa = Color(0xFFF5F6F8)
-private val BarraOscura = Color(0xFFFFFFFF)
+// Paleta «Estudio Braun / Industrial» (misma que Detectame 3.4.0 en Windows)
+private val FondoMesa = Color(0xFFEAECED)
+private val BarraOscura = Color(0xFFEAECED)
 private val PliegoFondo = Color(0xFFFFFFFF)
-private val PliegoAlto = Color(0xFFF9FAFB)
-private val BordeSutil = Color(0xFFE5E7EB)
-private val OroViejo = Color(0xFF1D4ED8)
-private val OroSuave = Color(0xFFEFF4FF)
-private val Marfil = Color(0xFF101828)
-private val TextoTenue = Color(0xFF525866)
-private val LacreRojo = Color(0xFFC82834)
-private val LacreFondo = Color(0xFFFEE4E2)
+private val PliegoAlto = Color(0xFFF4F5F6)
+private val BordeSutil = Color(0xFFD0D4D8)
+private val OroViejo = Color(0xFFE85D04)
+private val OroSuave = Color(0xFFFFF3EB)
+private val Marfil = Color(0xFF111315)
+private val TextoTenue = Color(0xFF555B62)
+private val LacreRojo = Color(0xFFE85D04)
+private val LacreFondo = Color(0xFFFFE4D6)
 private val Esmeralda = Color(0xFF0F766E)
-private val EsmeraldaFondo = Color(0xFFF0FDFA)
+private val EsmeraldaFondo = Color(0xFFEEFAF8)
 private val Ambar = Color(0xFF9A5B00)
 private val AmbarFondo = Color(0xFFFEF6E7)
 
@@ -364,57 +364,35 @@ private fun DetectameApp(
 
 @Composable
 private fun CabeceraGabinete(titulo: String, subtitulo: String) {
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(118.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, BordeSutil, RoundedCornerShape(14.dp))
-            .background(FondoMesa),
+            .padding(top = 4.dp, bottom = 6.dp),
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.gabinete_banner),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to FondoMesa.copy(alpha = 0.96f),
-                        0.58f to FondoMesa.copy(alpha = 0.84f),
-                        1.0f to FondoMesa.copy(alpha = 0.25f),
-                    ),
-                ),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(Brush.horizontalGradient(listOf(OroViejo, Color.Transparent))),
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(OroViejo),
+            )
             Text(
-                titulo,
-                fontFamily = FontFamily.Serif,
-                fontSize = 27.sp,
-                fontWeight = FontWeight.Medium,
+                titulo.uppercase(),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp,
                 color = Marfil,
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                subtitulo,
-                fontSize = 13.sp,
-                color = Color(0xFFC4C0B6),
-                maxLines = 2,
-            )
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            subtitulo,
+            fontSize = 13.sp,
+            color = TextoTenue,
+            maxLines = 2,
+        )
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = BordeSutil)
     }
 }
 

@@ -70,7 +70,7 @@ data class ItemLote(
 )
 
 object MotorDetectame {
-    const val VERSION_ACTUAL = "3.3.6"
+    const val VERSION_ACTUAL = "3.4.0"
     private val LOCALE_ES = Locale.forLanguageTag("es-ES")
     private val PALABRA_RE = Regex("""[\p{L}\p{N}]+""")
     private val FRASE_SPLIT = Regex("""(?<=[.!?…])\s+""")

@@ -467,6 +467,7 @@ function marcarActiva() {
 const accionesHumanizador = () => ({
   claude: Boolean(S.servidor.claude),
   sinConexion: Boolean(S.servidor.sin_conexion),
+  texto: informe() ? informe().texto : "",
   pedir: pedirAlternativas,
   aplicar: aplicarAlternativa,
 });
@@ -1821,6 +1822,12 @@ async function refrescarEstadoServidor() {
   try { S.servidor = await api("/api/estado"); } catch (_) { /* se queda como está */ }
   $("#aviso-demo").hidden = !S.servidor.demo;
   $("#aviso-sin-conexion").hidden = !S.servidor.sin_conexion;
+  const btnCon = $("#boton-conexion");
+  if (btnCon) {
+    const enLinea = !S.servidor.sin_conexion;
+    btnCon.setAttribute("aria-pressed", String(enLinea));
+    $("#texto-conexion").textContent = enLinea ? "En línea" : "Sin conexión";
+  }
   $("#version-app").textContent = S.servidor.version_texto || "";
   actualizarEstadoClaude();
   pintarAvisoClavesExternas();
@@ -2249,6 +2256,7 @@ function enlazar() {
   $("#boton-pdf").addEventListener("click", () => exportarPdf());
   $("#boton-pdf-autor").addEventListener("click", () => exportarPdf("autor"));
   $("#sin-conexion").addEventListener("change", (e) => cambiarPreferencia({ sin_conexion: e.target.checked }));
+  $("#boton-conexion").addEventListener("click", () => cambiarPreferencia({ sin_conexion: !S.servidor.sin_conexion }));
   $("#variedad").addEventListener("change", (e) => cambiarPreferencia({ variedad: e.target.value }));
   $("#boton-base-inicial").addEventListener("click", importarBaseInicial);
   $("#boton-quitar-base-inicial").addEventListener("click", quitarBaseInicial);

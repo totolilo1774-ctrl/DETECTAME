@@ -313,16 +313,53 @@ const AYUDA_REESCRITURA = "Hasta tres versiones de este tramo que suenan más a 
 
 /** acciones: {claude, pedir(obj) → respuesta de /api/humanizar o null si ya no vale,
  *             aplicar(inicio, fin, texto) → promesa}. Los avisos llegan como error con `.aviso`. */
+function _promptParaWebIA(obj, textoCompleto) {
+  const fragmento = (textoCompleto || "").slice(obj.inicio, obj.fin).trim();
+  const rasgos = (obj.rasgos || []).join(", ");
+  const motivo = [rasgos ? `Rasgos señalados: ${rasgos}.` : "", obj.explicacion || ""].filter(Boolean).join(" ");
+  return [
+    "Actúa como editor literario en español. Mejora este fragmento para que suene más natural y humano, respetando exactamente mi voz, mi tono y el sentido original (sin añadir clichés ni grandilocuencia).",
+    motivo,
+    "Dame 3 alternativas breves y distintas entre sí:",
+    "",
+    `«${fragmento}»`,
+  ].filter((x) => x !== null).join("\n");
+}
+
 function crearBloqueHumanizador(obj, acciones) {
   const contenedor = el("div", { class: "humanizador" }, el("h4", {}, TITULO_REESCRITURA),
     el("p", { class: "tenue" }, AYUDA_REESCRITURA));
-  if (!acciones.claude || acciones.sinConexion) {
+  if (acciones.sinConexion) {
     contenedor.append(
       el("button", { type: "button", class: "boton secundario pequeno", disabled: true, "aria-disabled": "true" }, BOTON_REESCRITURA),
-      el("p", { class: "tenue" }, acciones.sinConexion
-        ? "Estás trabajando sin conexión: las propuestas de reescritura necesitan enviar el fragmento a Claude. Puedes cambiarlo en Ajustes."
-        : "Falta la clave de Anthropic: las propuestas de reescritura necesitan a Claude."),
+      el("p", { class: "tenue" }, "Estás trabajando sin conexión. Pulsa «Sin conexión» en la barra superior si quieres activar internet."),
     );
+    return contenedor;
+  }
+  if (!acciones.claude) {
+    const avisoCopia = el("p", { class: "tenue", "aria-live": "polite" },
+      "Sin configurar claves ni APIs: copia la consulta preparada y pégala en tu IA habitual.");
+    const copiar = el("button", {
+      type: "button",
+      class: "boton secundario pequeno",
+      onclick: async () => {
+        const prompt = _promptParaWebIA(obj, acciones.texto || "");
+        try {
+          await navigator.clipboard.writeText(prompt);
+          avisoCopia.textContent = "Consulta copiada. Pégala en Claude, ChatGPT o Gemini.";
+        } catch (_) {
+          avisoCopia.textContent = "No se pudo copiar automáticamente; selecciona el pasaje manualmente.";
+        }
+      },
+    }, "Copiar consulta para tu IA (sin API)");
+    const enlaces = el("p", { class: "enlaces-ia-web" },
+      el("a", { href: "https://claude.ai/new", target: "_blank", rel: "noopener noreferrer" }, "Abrir Claude"),
+      " · ",
+      el("a", { href: "https://chatgpt.com/", target: "_blank", rel: "noopener noreferrer" }, "Abrir ChatGPT"),
+      " · ",
+      el("a", { href: "https://gemini.google.com/app", target: "_blank", rel: "noopener noreferrer" }, "Abrir Gemini"),
+    );
+    contenedor.append(copiar, avisoCopia, enlaces);
     return contenedor;
   }
   const estado = el("p", { class: "tenue", "aria-live": "polite" });

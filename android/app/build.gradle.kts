@@ -11,8 +11,8 @@ android {
     applicationId = "es.detectame.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 336
-    versionName = "3.3.6"
+    versionCode = 340
+    versionName = "3.4.0"
   }
 
   flavorDimensions += "edicion"
