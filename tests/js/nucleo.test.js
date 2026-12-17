@@ -156,11 +156,11 @@ test("lista de sospechosos y motivo breve", () => {
   const inf = informe("Uno. Dos. Tres.", {
     marcas: [[5, 9, { solo_claude: true, rasgos: [], explicacion: "Hueco" }]], grupos: [[0, 4, 0.9], [10, 15, 0.2]],
   });
-  inf.grupos[0].texto = "Detector propio: 90 %";
+  inf.grupos[0].texto = "Tu detector: 90 %";
   const lista = N.listaSospechosos(inf);
   assert.deepEqual(lista.map((s) => s.tipo + s.id), ["g0", "m0"]); // el grupo flojo no entra
   assert.equal(N.motivoBreve(inf, lista[1]), "Solo Claude · Hueco");
-  assert.equal(N.motivoBreve(inf, lista[0]), "Detector propio: 90 %");
+  assert.equal(N.motivoBreve(inf, lista[0]), "Tu detector: 90 %");
   assert.equal(N.motivoBreve(inf, { tipo: "m", id: 7 }), "");
 });
 
@@ -462,7 +462,7 @@ test("las partes sin leer se desplazan con el cambio y siguen señalando su text
   N.sustituirTramo(inf, i, j, "diminuto");
   const f = inf.bloques_fallidos[0];
   assert.equal(inf.texto.slice(f.inicio, f.fin), antes);
-  assert.equal(N.textoFallido(f), "Bloque 2: no lo ha podido leer Claude (no hay conexión con Claude).");
+  assert.equal(N.textoFallido(f), "Parte 2: no la ha podido leer Claude (no hay conexión con Claude).");
 });
 
 test("las partes sin leer llegan en puntos de código y se pasan a UTF-16", () => {

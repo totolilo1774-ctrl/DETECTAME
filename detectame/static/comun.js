@@ -265,7 +265,7 @@ function nodosFallidos(inf, irA, nivel = "h3") {
       el("p", {}, Nucleo.textoFallido(f)),
       el("p", { class: "cita-fallido" }, `«${cita(inf.texto, f.inicio, f.fin, 90)}»`),
       el("button", {
-        type: "button", class: "enlace", "aria-label": `Ir al bloque ${f.bloque} en el texto`,
+        type: "button", class: "enlace", "aria-label": `Ir a la parte ${f.bloque} en el texto`,
         onclick: () => irA(f.inicio),
       }, "Ir a esta parte")))),
     el("p", { class: "tenue" }, "Para completarlo, pulsa «Reanalizar» cuando el servicio vuelva a responder."),
@@ -277,18 +277,17 @@ function nodosFragmento(inf, tipo, obj, vista, humanizador) {
   const corrector = vista === "corrector";
   const partes = [];
   if (tipo === "g") {
-    partes.push(el("p", { class: "tenue" }, "Grupo de párrafos medido por el detector propio."));
-    partes.push(seccion("Detector propio", [obj.texto], "cifra-linea"));
+    partes.push(seccion("Tu detector", [obj.texto], "cifra-linea"));
     partes.push(seccion("Cifras", obj.evidencias_texto, "cifra-linea"));
   } else {
     const etiquetas = [];
-    if (obj.solo_claude) etiquetas.push(el("span", { class: "etiqueta-marca" }, "Solo Claude: ni Pangram ni el detector lo respaldan"));
-    if (obj.tipo === "evidencia") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Cifras sin hallazgo de Claude"));
-    if (obj.opinion_del_modelo && obj.tipo === "hallazgo") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Opinión del modelo"));
+    if (obj.solo_claude) etiquetas.push(el("span", { class: "etiqueta-marca" }, "Solo lo ve Claude; las cifras no lo confirman"));
+    if (obj.tipo === "evidencia") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Cifras raras, sin comentario de Claude"));
+    if (obj.opinion_del_modelo && obj.tipo === "hallazgo") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Impresión de Claude (fuera de la lista de rasgos)"));
     partes.push(etiquetas.length ? el("p", {}, etiquetas) : null);
     partes.push(el("blockquote", {}, cita(inf.texto, obj.inicio, obj.fin)));
     // Orden fijo: predicción, cifras del comparador y, después, la explicación de Claude.
-    partes.push(seccion("Detector propio", obj.predicciones_texto, "cifra-linea"));
+    partes.push(seccion("Tu detector", obj.predicciones_texto, "cifra-linea"));
     partes.push(seccion("Cifras", obj.evidencias_texto, "cifra-linea"));
     if (obj.pangram_texto) partes.push(seccion("Pangram", [`Puntuación de este tramo: ${obj.pangram_texto}`], "cifra-linea"));
     if (obj.rasgos.length) partes.push(seccion("Rasgos", [obj.rasgos.join(" · ")]));
@@ -479,7 +478,7 @@ function nodosPruebas(inf, verEnTexto) {
   if (confirmadas.length) partes.push(...porCapitulo(inf, confirmadas, prueba));
   else if (!hallazgos.length && inf.grupos.some((g) => g.intensidad >= 2)) {
     const grupos = inf.grupos.filter((g) => g.intensidad >= 2);
-    partes.push(el("p", { class: "tenue" }, "Sin lectura de Claude: estos son los grupos de párrafos que el detector propio marca."));
+    partes.push(el("p", { class: "tenue" }, "Sin lectura de Claude: estos son los párrafos que marca tu detector."));
     partes.push(...porCapitulo(inf, grupos, (g) => el("li", { class: "prueba" },
       el("blockquote", {}, `«${cita(inf.texto, g.inicio, g.fin, 300)}»`),
       el("p", { class: "cifra-linea" }, g.texto),
@@ -487,8 +486,8 @@ function nodosPruebas(inf, verEnTexto) {
       el("p", {}, el("button", { type: "button", class: "enlace", onclick: () => verEnTexto("g", g.id) }, "Ver en el texto")))));
   } else partes.push(el("p", { class: "tenue" }, "Ninguna prueba confirmada en este análisis."));
   if (indicios.length) {
-    partes.push(el("h3", {}, "Indicios no confirmados por Pangram"),
-      el("p", { class: "tenue" }, "Claude los señala, pero ni Pangram ni el detector propio dan a ese tramo una puntuación de 0,5 o más."),
+    partes.push(el("h3", {}, "Indicios que solo ve Claude"),
+      el("p", { class: "tenue" }, "Ni Pangram ni tu detector los confirman."),
       ...porCapitulo(inf, indicios, prueba));
   }
   partes.push(el("p", { class: "nota-limites" }, "Ningún detector es infalible. Este informe es un indicio, no una prueba concluyente."));

@@ -428,8 +428,8 @@ function pintarCapitulo(i) {
       conMargen.add(grupo.id);
       div.append(el("button", {
         type: "button", class: `margen${clase}`, contenteditable: "false", dataset: { grupo: grupo.id },
-        "aria-label": `Detector propio: ${grupo.porcentaje_texto} de IA en este grupo de párrafos`,
-        title: "Detector propio: probabilidad de IA de este grupo de párrafos",
+        "aria-label": `Tu detector: ${grupo.porcentaje_texto} de IA en estos párrafos`,
+        title: "Tu detector: probabilidad de IA de estos párrafos",
       }, grupo.porcentaje_texto));
     }
     div.append(el("p", { class: "cuerpo" }, segmentos(inf.texto, pa, pb, marcas)));
@@ -868,7 +868,7 @@ function exportarCsvLoteJuez() {
   const porHuella = new Map();
   for (const f of LOTE_JUEZ.filas) if (f.huella) porHuella.set(f.huella, (porHuella.get(f.huella) || 0) + 1);
   const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const cab = ["Manuscrito", "Palabras", "Veredicto", "% IA", "Margen", "Indicios / 1000 palabras", "Capítulo más alto", "Aviso"];
+  const cab = ["Manuscrito", "Palabras", "Veredicto", "% IA", "Margen", "Marcas por cada 1000 palabras", "Capítulo más alto", "Aviso"];
   const ordenadas = [...LOTE_JUEZ.filas].sort((a, b) => (b.porcentaje_ia ?? -1) - (a.porcentaje_ia ?? -1));
   const lineas = [cab.map(esc).join(";")];
   for (const f of ordenadas) {
@@ -1049,11 +1049,11 @@ function abrirCanal() {
 const minusculaInicial = (t) => (t && !/^\p{Lu}{2}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 const CAPAS = [
-  ["clasicos", "clásicos", "Dominio público (Galdós, Clarín, Pardo Bazán…). Solo obras anteriores a 2022."],
-  ["moderna", "moderna", "Novela publicada antes de 2022: libre de IA por fecha, porque ChatGPT salió en noviembre de 2022."],
-  ["propia", "tus libros", "Lo que has escrito tú. Admite cualquier año."],
-  ["traducida", "traducciones", "Novela traducida al español, con la traducción publicada antes de 2022. Cuenta como humana, pero aparte."],
-  ["ia_control", "IA de control", "Textos generados por IA para contrastar. En «Autor» va el modelo (ChatGPT, Gemini, Claude…); hacen falta al menos tres distintos."],
+  ["clasicos", "Clásicos", "Obras en dominio público (Galdós, Clarín, Pardo Bazán…)."],
+  ["moderna", "Novela moderna (antes de 2022)", "Novela publicada antes de 2022: libre de IA por fecha, porque ChatGPT salió en noviembre de 2022."],
+  ["propia", "Mis libros", "Lo que has escrito tú. Admite cualquier año."],
+  ["traducida", "Traducciones", "Novela traducida al español, con la traducción publicada antes de 2022. Cuenta como humana, pero aparte."],
+  ["ia_control", "Textos escritos por IA", "Textos generados por IA para contrastar. En «Autor» va el modelo (ChatGPT, Gemini, Claude…); hacen falta al menos tres distintos."],
 ];
 const nombreCapa = (id) => (CAPAS.find((c) => c[0] === id) || [id, id])[1];
 
@@ -1145,7 +1145,7 @@ function crearFila(p, { archivo, nombre }) {
   };
   f.titulo = el("input", { type: "text", value: p.titulo || "", "aria-label": "Título" });
   f.anio = el("input", { type: "number", value: p.anio ?? "", min: "1000", max: "2100", "aria-label": "Año" });
-  f.capa = el("select", { "aria-label": "Capa" }, el("option", { value: "" }, "Lote"), CAPAS.map(([v, n]) => el("option", { value: v }, n)));
+  f.capa = el("select", { "aria-label": "Tipo de libro" }, el("option", { value: "" }, "Lote"), CAPAS.map(([v, n]) => el("option", { value: v }, n)));
   f.capa.addEventListener("change", () => f.pistaAutor());
   f.pistaAutor();
   f.estado = el("td", { id }, p.aviso ? el("span", { class: "aviso-fila" }, p.aviso) : null);

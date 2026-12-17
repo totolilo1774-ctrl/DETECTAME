@@ -219,7 +219,7 @@ def test_los_campos_y_el_texto_editable_usan_colores_visibles():
 def test_avisos_del_detector_y_partes_sin_leer_en_las_dos_ventanas():
     html = _leer("index.html")
     assert '<p id="aviso-detector" class="aviso aviso-detector" hidden></p>' in html
-    assert html.index('id="aviso-detector"') > html.index('<h4 id="titulo-detector">Detector propio</h4>')
+    assert html.index('id="aviso-detector"') > html.index('<h4 id="titulo-detector">Tu detector</h4>')
     for nombre in ("index.html", "resultados.html"):
         assert 'id="fallidos" class="caja aviso-fallidos" aria-labelledby="titulo-fallidos" hidden' in _leer(nombre)
     app = _leer("app.js")
@@ -422,3 +422,16 @@ def test_los_pdf_salen_con_nombre_util():
     assert "informe-detectame.pdf" not in comun and "informe-para-el-autor.pdf" not in comun
     assert "Nucleo.nombrePdf({ titulo, texto: inf.texto, para })" in comun
     assert "S.nombreArchivo.juez" in _leer("app.js") and "P.titulo" in _leer("resultados.js")
+
+
+@pytest.mark.parametrize("jerga", [
+    "Indicios / 1000", "capa de IA", "Palabras por capa", "autor o capa", ">Capa<", "Detector propio", "detector propio",
+    "Qué clase de libros", "cifras sin hallazgo", "Cifras fuera de lo normal sin hallazgo",
+])
+def test_sin_jerga_visible_en_la_pagina(jerga):
+    for nombre in ("index.html", "comun.js", "app.js", "resultados.html"):
+        codigo = _leer(nombre)
+        # Solo cuenta lo que ve el autor: fuera comentarios y la comparación que traduce la fuente que manda Python.
+        codigo = re.sub(r"/\*.*?\*/|^\s*//.*$|<!--.*?-->", "", codigo, flags=re.S | re.M)
+        codigo = codigo.replace('t === "detector propio"', "")
+        assert jerga not in codigo, (nombre, jerga)

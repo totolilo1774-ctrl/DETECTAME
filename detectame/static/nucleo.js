@@ -153,7 +153,7 @@
   function motivoBreve(inf, s) {
     const obj = objetoDe(inf, s);
     if (!obj) return "";
-    if (s.tipo === "g") return obj.texto || `Detector propio: ${obj.porcentaje_texto}`;
+    if (s.tipo === "g") return obj.texto || `Tu detector: ${obj.porcentaje_texto}`;
     const motivo = motivoDeMarca(obj);
     return obj.solo_claude && obj.tipo !== "evidencia" ? `Solo Claude · ${motivo}` : motivo;
   }
@@ -312,7 +312,7 @@
 
   /** Texto del aviso de una parte que no se pudo leer. */
   function textoFallido(f) {
-    return `Bloque ${f.bloque}: no lo ha podido leer ${f.servicio} (${f.motivo}).`;
+    return `Parte ${f.bloque}: no la ha podido leer ${f.servicio} (${f.motivo}).`;
   }
 
   /** Índice del párrafo (de `inicios`, ordenados) donde cae `pos`: el último que empieza antes o en ella. */
