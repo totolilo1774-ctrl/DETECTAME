@@ -50,6 +50,7 @@ from detectame.config import (
 )
 from detectame.detector import FUENTES_CONTROL_MIN, PALABRAS_CONTROL_MIN, Detector, Medicion, entrenar, puede_entrenar
 from detectame.docx_anotado import anotar_docx
+from detectame.evaluacion import PAGINA_PRUEBA_CADUCADA, evaluar_prueba
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
 from detectame.legal import DOCUMENTOS as DOCUMENTOS_LEGALES, DocumentoNoEncontrado, documento as documento_legal
@@ -581,14 +582,22 @@ def crear_app(
             if longitud is None and request.headers.get("transfer-encoding"):
                 # Troceada y sin tamaño: el tope de LIMITE_PETICION no se podría comprobar antes de leerla.
                 return JSONResponse({"error": SIN_LONGITUD}, status_code=411)
-            if longitud and longitud.isdigit() and int(longitud) > LIMITE_PETICION:
-                return JSONResponse({"error": _demasiado_grande()}, status_code=413)
+            if longitud is not None:
+                if not longitud.isdigit():
+                    return JSONResponse({"error": "Cabecera Content-Length no válida."}, status_code=400)
+                if int(longitud) > LIMITE_PETICION:
+                    return JSONResponse({"error": _demasiado_grande()}, status_code=413)
         ruta = request.url.path
         protegida = ruta in ("/", "/resultados") or (ruta.startswith("/api/") and ruta not in _SIN_TOKEN)
         if protegida and not _con_permiso(request):
             if ruta.startswith("/api/"):
                 return JSONResponse({"error": SIN_PERMISO}, status_code=401)
             return HTMLResponse(PAGINA_SIN_PERMISO, status_code=401)
+        est_prueba = evaluar_prueba(rutas.datos)
+        if est_prueba.caducada and ruta != "/api/salud":
+            if ruta.startswith("/api/"):
+                return JSONResponse({"error": "Tu semana de prueba de Detectame ha terminado."}, status_code=403)
+            return HTMLResponse(PAGINA_PRUEBA_CADUCADA, status_code=200)
         try:
             return await siguiente(request)
         except Exception:
@@ -645,7 +654,16 @@ def crear_app(
 
     @app.get("/api/salud")
     def salud():
-        return {"ok": True, "version": __version__}
+        est_prueba = evaluar_prueba(rutas.datos)
+        res: dict[str, Any] = {"ok": True, "version": __version__}
+        if est_prueba.es_prueba:
+            res["prueba"] = {
+                "es_prueba": True,
+                "caducada": est_prueba.caducada,
+                "dias_restantes": est_prueba.dias_restantes,
+                "dias_totales": est_prueba.dias_totales,
+            }
+        return res
 
     @app.get("/api/rasgos")
     def rasgos_de_ia():
@@ -828,7 +846,12 @@ def crear_app(
         if not info.hay_actualizacion or not info.url_descarga or not info.nombre_archivo:
             raise _Error(info.mensaje or f"Detectame ya está en la última versión ({__version__}).", 409)
         try:
-            ruta = await run_in_threadpool(descargar_instalador, info.url_descarga, info.nombre_archivo)
+            ruta = await run_in_threadpool(
+                descargar_instalador,
+                info.url_descarga,
+                info.nombre_archivo,
+                sha256_esperado=info.sha256,
+            )
         except ErrorActualizacion as e:
             raise _Error(str(e), 502)
         exe_local = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Detectame" / "Detectame.exe"
@@ -1005,8 +1028,11 @@ def crear_app(
         datos = await _leer_limitado(archivo)
         try:
             texto = await run_in_threadpool(leer_archivo, nombre, datos)
-        except Exception as e:
+        except ValueError as e:
             raise _Error(f"No he podido leer {nombre}: {e}")
+        except Exception:
+            log.exception("Error inesperado leyendo %s en /api/juez_lote", nombre)
+            raise _Error(f"No he podido leer {nombre}.")
         _comprobar_texto(texto)
 
         def ejecutar() -> dict:

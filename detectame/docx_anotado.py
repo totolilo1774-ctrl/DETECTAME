@@ -112,10 +112,13 @@ def _items_a_comentar(inf: dict) -> Iterable[tuple[int, int, str]]:
 
 def anotar_docx(datos_docx: bytes, inf: dict) -> tuple[bytes, int]:
     """Devuelve `(bytes_docx, comentarios_anadidos)` sin alterar el texto ni el formato original."""
+    from detectame.textos import comprobar_zip
+
     try:
+        comprobar_zip(datos_docx, "DOCX")
         doc = docx.Document(io.BytesIO(datos_docx))
     except (zipfile.BadZipFile, ValueError, KeyError, OSError) as exc:
-        raise ValueError("El archivo Word no es un .docx válido.") from exc
+        raise ValueError("El archivo Word no es un .docx válido o supera los límites de seguridad.") from exc
 
     texto = inf.get("texto") or ""
     parrafos = [p for p in doc.paragraphs if p.text.strip()]
