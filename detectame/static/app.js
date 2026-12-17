@@ -21,6 +21,8 @@ const S = {
   sesionActiva: { corrector: null, juez: null }, // resumen de la sesión local guardada (id, versiones…)
   cambiosAplicados: [], // [{original, nuevo}] aplicados en Corrector, para exportar Control de cambios en Word
   estiloAutorCache: { texto: null, datos: null }, // caché local del informe de estilo del autor
+  subJuez: "uno", // "uno" | "lote" en la entrada de Juez
+  tabLateral: "pasaje", // "pasaje" | "estilo" en el panel derecho del Corrector
   tareas: { corrector: null, juez: null },
   sondeos: { corrector: null, juez: null },
   sondeoRecalculo: null,
@@ -50,8 +52,8 @@ const informe = () => S.informes[S.vista];
 // --- Secciones (barra lateral) -----------------------------------------------------------
 
 const TITULOS_ANALISIS = {
-  corrector: ["Corrector", "Para tus propios textos: marca lo que suena a máquina y te propone otra forma de decirlo."],
-  juez: ["Juez", "Para textos ajenos: un informe con las pruebas, sin tocar el texto, que puedes guardar en PDF."],
+  corrector: ["Corrector", "Tu mesa de edición: pule tu texto, localiza tus muletillas y revisa las frases que suenan mecánicas."],
+  juez: ["Juez", "Mesa de dictamen en solo lectura: evalúa un manuscrito o criba una carpeta entera de concurso y exporta el acta."],
 };
 
 function mostrarVista(vista, recordar = true) {
@@ -84,15 +86,27 @@ function mostrarVista(vista, recordar = true) {
 
 function pintarAnalisis() {
   const enCurso = S.tareas[S.vista] && !S.informes[S.vista];
-  $("#entrada").hidden = Boolean(enCurso || informe());
-  $("#panel-lote-juez").hidden = !(S.vista === "juez" && !$("#entrada").hidden);
-  $("#bienvenida").hidden = !(S.vista === "corrector" && !$("#entrada").hidden && verBienvenida());
+  const hayResultado = Boolean(informe());
+  const esJuez = S.vista === "juez";
+  const mostrarEntrada = !enCurso && !hayResultado;
+  const selJuez = $("#selector-juez");
+  if (selJuez) {
+    selJuez.hidden = !(esJuez && mostrarEntrada);
+    $("#tab-juez-uno").setAttribute("aria-selected", String(S.subJuez === "uno"));
+    $("#tab-juez-lote").setAttribute("aria-selected", String(S.subJuez === "lote"));
+  }
+  $("#entrada").hidden = !(mostrarEntrada && (!esJuez || S.subJuez === "uno"));
+  $("#panel-lote-juez").hidden = !(esJuez && mostrarEntrada && S.subJuez === "lote");
+  $("#boton-analizar").textContent = esJuez ? "Emitir dictamen" : "Revisar mi texto";
+  $("#bienvenida").hidden = !(S.vista === "corrector" && mostrarEntrada && verBienvenida());
   $("#progreso").hidden = !enCurso;
-  $("#resultado").hidden = !informe();
+  $("#resultado").hidden = !hayResultado;
   $("#confirmar").hidden = true;
-  if (informe()) pintarResultado();
-  else if (!$("#entrada").hidden) cargarSesiones(S.vista);
-  else publicarEstado();
+  if (hayResultado) pintarResultado();
+  else {
+    if (!$("#entrada").hidden) cargarSesiones(S.vista);
+    publicarEstado();
+  }
 }
 
 // --- Entrada, presupuesto y lanzamiento --------------------------------------------------
@@ -280,7 +294,17 @@ function pintarResultado() {
     botonDocx.textContent = "Word con comentarios";
   }
   pintarBarraVersiones();
-  $("#panel-estilo-autor").hidden = juez;
+  $("#veredicto").hidden = !juez;
+  $("#resumen-corrector").hidden = juez;
+  if (!juez) pintarResumenCorrector(inf, S.estiloAutorCache.texto === inf.texto ? S.estiloAutorCache.datos : null);
+  const tabsLat = $("#tabs-lateral");
+  if (tabsLat) {
+    tabsLat.hidden = juez;
+    $("#tab-lat-pasaje").setAttribute("aria-selected", String(S.tabLateral === "pasaje"));
+    $("#tab-lat-estilo").setAttribute("aria-selected", String(S.tabLateral === "estilo"));
+  }
+  $("#fragmento").hidden = !juez && S.tabLateral === "estilo";
+  $("#panel-estilo-autor").hidden = juez || S.tabLateral !== "estilo";
   if (!juez) cargarEstiloAutor(inf);
   $("#error-pdf").hidden = true;
   $("#error-pdf").textContent = "";
@@ -893,7 +917,30 @@ function _bloqueChips(titulo, contador, items, vacioTxt, abierto = false) {
   return det;
 }
 
+function pintarResumenCorrector(inf, est) {
+  const caja = $("#resumen-corrector");
+  if (!caja) return;
+  const palabras = inf.palabras_texto || String(inf.palabras || 0);
+  const senales = (inf.marcas || []).length;
+  const mul = est ? ((est.muletillas?.expresiones?.length || 0) + (est.muletillas?.palabras?.length || 0)) : "…";
+  const linea = est
+    ? ((est.linea?.adverbios_mente?.total || 0) + (est.linea?.relleno?.total || 0) + (est.linea?.etiquetas_dialogo?.total || 0))
+    : "…";
+  const metrica = (valor, etiqueta) => el("div", { class: "metrica-editor" },
+    el("span", { class: "valor" }, String(valor)),
+    el("span", { class: "etiqueta" }, etiqueta),
+  );
+  vaciar(caja, [
+    metrica(palabras, "Palabras"),
+    metrica(senales, "Pasajes a revisar"),
+    metrica(mul, "Muletillas propias"),
+    metrica(linea, "Detalles de línea"),
+  ]);
+}
+
 function pintarEstiloAutor(d) {
+  const inf = informe();
+  if (inf && S.vista === "corrector") pintarResumenCorrector(inf, d);
   const cuerpo = $("#estilo-autor-cuerpo");
   if (!cuerpo) return;
   const mul = d.muletillas || { palabras: [], expresiones: [] };
@@ -2178,6 +2225,22 @@ function enlazar() {
   $("#boton-deshacer").addEventListener("click", deshacerCambio);
   $("#boton-nuevo").addEventListener("click", textoNuevo);
   $("#boton-docx").addEventListener("click", exportarDocx);
+  $("#tab-juez-uno").addEventListener("click", () => { S.subJuez = "uno"; pintarAnalisis(); });
+  $("#tab-juez-lote").addEventListener("click", () => { S.subJuez = "lote"; pintarAnalisis(); });
+  $("#tab-lat-pasaje").addEventListener("click", () => {
+    S.tabLateral = "pasaje";
+    $("#tab-lat-pasaje").setAttribute("aria-selected", "true");
+    $("#tab-lat-estilo").setAttribute("aria-selected", "false");
+    $("#fragmento").hidden = false;
+    $("#panel-estilo-autor").hidden = true;
+  });
+  $("#tab-lat-estilo").addEventListener("click", () => {
+    S.tabLateral = "estilo";
+    $("#tab-lat-pasaje").setAttribute("aria-selected", "false");
+    $("#tab-lat-estilo").setAttribute("aria-selected", "true");
+    $("#fragmento").hidden = true;
+    $("#panel-estilo-autor").hidden = false;
+  });
   $("#carpeta-juez").addEventListener("change", (e) => { if (e.target.files.length) lanzarLoteJuez(e.target.files); e.target.value = ""; });
   $("#archivos-juez").addEventListener("change", (e) => { if (e.target.files.length) lanzarLoteJuez(e.target.files); e.target.value = ""; });
   $("#cancelar-lote-juez").addEventListener("click", () => { LOTE_JUEZ.cancelado = true; });

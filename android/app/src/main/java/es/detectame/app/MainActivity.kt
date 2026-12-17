@@ -59,7 +59,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,22 +91,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-// Paleta «Gabinete nocturno de edición» (misma que Detectame 3.3 en Windows)
-private val FondoMesa = Color(0xFF0F1014)
-private val BarraOscura = Color(0xFF0A0B0E)
-private val PliegoFondo = Color(0xFF17191E)
-private val PliegoAlto = Color(0xFF1D2027)
-private val BordeSutil = Color(0xFF292D37)
-private val OroViejo = Color(0xFFCFA968)
-private val OroSuave = Color(0xFF26221B)
-private val Marfil = Color(0xFFEFECE4)
-private val TextoTenue = Color(0xFF9EA2AD)
-private val LacreRojo = Color(0xFFF06E7C)
-private val LacreFondo = Color(0xFF3C2029)
-private val Esmeralda = Color(0xFF6FC7BE)
-private val EsmeraldaFondo = Color(0xFF182E2C)
-private val Ambar = Color(0xFFE6B45C)
-private val AmbarFondo = Color(0xFF2F2617)
+// Paleta «Papel de pruebas Apple / suizo» (misma que Detectame 3.3.6 en Windows)
+private val FondoMesa = Color(0xFFF5F6F8)
+private val BarraOscura = Color(0xFFFFFFFF)
+private val PliegoFondo = Color(0xFFFFFFFF)
+private val PliegoAlto = Color(0xFFF9FAFB)
+private val BordeSutil = Color(0xFFE5E7EB)
+private val OroViejo = Color(0xFF1D4ED8)
+private val OroSuave = Color(0xFFEFF4FF)
+private val Marfil = Color(0xFF101828)
+private val TextoTenue = Color(0xFF525866)
+private val LacreRojo = Color(0xFFC82834)
+private val LacreFondo = Color(0xFFFEE4E2)
+private val Esmeralda = Color(0xFF0F766E)
+private val EsmeraldaFondo = Color(0xFFF0FDFA)
+private val Ambar = Color(0xFF9A5B00)
+private val AmbarFondo = Color(0xFFFEF6E7)
 
 private val VARIEDADES = listOf(
     "es" to ("España" to "español de España"),
@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PantallaPruebaCaducada(onCerrar: () -> Unit) {
-    val esquema = darkColorScheme(
+    val esquema = lightColorScheme(
         primary = Marfil,
         onPrimary = FondoMesa,
         secondary = OroViejo,
@@ -216,7 +216,7 @@ private fun DetectameApp(
         prefs.edit().putStringSet("mi_estilo", nuevo).apply()
     }
 
-    val esquema = darkColorScheme(
+    val esquema = lightColorScheme(
         primary = Marfil,
         onPrimary = FondoMesa,
         secondary = OroViejo,
@@ -948,7 +948,14 @@ private fun PantallaAnalisis(
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = FondoMesa)
                                 Spacer(Modifier.width(8.dp))
                             }
-                            Text(if (cargando) "Analizando…" else "Analizar", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                when {
+                                    cargando -> "Analizando…"
+                                    modo == "juez" -> "Emitir dictamen"
+                                    else -> "Revisar mi texto"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }
@@ -1120,11 +1127,45 @@ private fun PantallaAnalisis(
         }
 
         item {
-            TarjetaVeredicto(
-                res = res,
-                abierto = detallesAbiertos,
-                onToggleDetalles = { detallesAbiertos = !detallesAbiertos },
-            )
+            if (modo == "corrector") {
+                val est = informeEstilo
+                val numMul = (est?.expresionesRepetidas?.size ?: 0) + (est?.palabrasRepetidas?.size ?: 0)
+                val numLin = (est?.adverbiosMente?.total ?: 0) + (est?.relleno?.total ?: 0) + (est?.etiquetasDialogo?.total ?: 0)
+                Surface(
+                    color = PliegoFondo,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, BordeSutil),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(MotorDetectame.formatearNumero(res.palabras), color = Marfil, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            Text("Palabras", color = TextoTenue, fontSize = 12.sp)
+                        }
+                        Column {
+                            Text("${marcasVisibles.size}", color = Marfil, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            Text("Pasajes", color = TextoTenue, fontSize = 12.sp)
+                        }
+                        Column {
+                            Text("$numMul", color = OroViejo, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            Text("Muletillas", color = TextoTenue, fontSize = 12.sp)
+                        }
+                        Column {
+                            Text("$numLin", color = Marfil, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            Text("Línea", color = TextoTenue, fontSize = 12.sp)
+                        }
+                    }
+                }
+            } else {
+                TarjetaVeredicto(
+                    res = res,
+                    abierto = detallesAbiertos,
+                    onToggleDetalles = { detallesAbiertos = !detallesAbiertos },
+                )
+            }
         }
 
         // Selector de vista: Pasajes primero (sin scroll infinito) o Manuscrito paginado con barra rápida
