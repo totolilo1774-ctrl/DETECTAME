@@ -1,0 +1,227 @@
+# Anexo «Rasgos de IA»: qué delata un texto generado, con ejemplos inventados para este programa.
+# Lo leen la pestaña «Rasgos de IA» y el anexo del PDF del Juez. Los `id` son los de rasgos.yaml;
+# las métricas van aparte, al final. Cada ejemplo de un rasgo con patrones lo detecta el propio
+# programa (lo comprueba tests/test_anexo.py). Ningún ejemplo copia a un autor real.
+
+aviso: >-
+  Ningún rasgo prueba nada por sí solo: las personas también escriben «además» o «hoy en día».
+  Lo que delata a la IA es la acumulación. Por eso el programa solo cuenta un rasgo como indicio si
+  en el texto aparece al menos tres veces más que en los libros humanos de tu base, y nunca toma
+  como indicio la ironía, las enumeraciones absurdas ni las frases cortas buscadas.
+
+rasgos:
+  - id: no_solo_sino
+    por_que: >-
+      Da un aire de matiz y de profundidad sin añadir información. La IA lo usa como plantilla para
+      que cualquier afirmación parezca más pensada.
+    ejemplos:
+      - "La casa del abuelo no solo era un refugio, sino también un lugar de encuentro."
+      - "El viaje no es solo un desplazamiento, es una transformación interior."
+    en_su_lugar: "La casa del abuelo olía a leña y siempre había alguien sentado en la escalera."
+
+  - id: no_se_trata_de
+    por_que: >-
+      Rebate una idea que nadie había planteado para luego dar la «buena». Es un recurso de
+      conferenciante que la IA aplica a todo.
+    ejemplos:
+      - "No se trata de ganar la carrera, sino de disfrutar cada kilómetro."
+      - "Para Marta, ahora no se trata de olvidar, sino de aprender a convivir con el recuerdo."
+    en_su_lugar: "Marta no olvidó. Aprendió a poner la foto boca abajo cuando venían visitas."
+
+  - id: trio_adjetivos
+    por_que: >-
+      El ritmo de tres es el que la IA elige por defecto. Los adjetivos suelen ser casi sinónimos y
+      de catálogo, y suenan bien sin decir mucho.
+    ejemplos:
+      - "Era una ciudad vibrante, dinámica y fascinante."
+      - "Su voz, melodiosa, envolvente y magnética, llenó la habitación."
+    en_su_lugar: "Era una ciudad donde los bares abrían antes que las panaderías."
+
+  - id: cierre_moralizante
+    por_que: >-
+      La IA explica la moraleja al final, como si el lector no la hubiera entendido. La literatura
+      deja que la escena hable sola.
+    ejemplos:
+      - "Aquella tarde nos recuerda que lo importante es estar juntos."
+      - "Al final, lo verdaderamente importante es el camino que recorremos."
+    en_su_lugar: "Nadie recogió la mesa hasta las once."
+
+  - id: muletillas_conectores
+    por_que: >-
+      Arrancar frase tras frase con «Además», «Asimismo» o «Por otro lado» ordena el texto como un
+      informe. Casi ningún novelista mantiene esa regularidad.
+    ejemplos:
+      - "Además, el pueblo contaba con una pequeña biblioteca."
+      - "Asimismo, la familia decidió mudarse en primavera."
+    en_su_lugar: "En el pueblo había una biblioteca, aunque abría los martes y no siempre."
+
+  - id: tapiz_y_metaforas_huecas
+    por_que: >-
+      Imágenes grandilocuentes que suenan a poesía y no muestran nada concreto. Vienen del inglés
+      («a rich tapestry of») y la IA las repite mucho.
+    ejemplos:
+      - "El mercado era un rico tapiz de culturas y aromas."
+      - "Aquel encuentro fue una sinfonía de emociones."
+    en_su_lugar: "En el mercado, un hombre vendía cuchillos y cantaba boleros a la vez."
+
+  - id: inicios_repetidos
+    por_que: >-
+      Varias frases seguidas que empiezan con la misma palabra («Ella… Ella… Ella…») dan un ritmo de
+      lista. No cuentan los artículos ni las preposiciones, que en castellano se repiten sin más.
+    ejemplos:
+      - "Ella abrió la ventana. Ella miró la calle. Ella pensó en su madre. Ella volvió a la cama."
+    en_su_lugar: "Abrió la ventana y miró la calle. Pensó en su madre; luego volvió a la cama."
+    como_se_mide: >-
+      No se busca con una expresión: se cuenta en cada párrafo de cuatro frases o más, sin el diálogo,
+      y se compara con lo que hacen los libros humanos de tu base.
+
+  - id: cabe_destacar
+    por_que: >-
+      Avisar de que algo es importante en vez de hacerlo importante. Es lenguaje de informe o de
+      examen, muy frecuente en la IA.
+    ejemplos:
+      - "Cabe destacar que el protagonista nunca había salido del pueblo."
+      - "Es importante señalar que la carta llegó tres días tarde."
+    en_su_lugar: "La carta llegó el jueves. El entierro había sido el lunes."
+
+  - id: resumen_conclusion
+    por_que: >-
+      La IA anuncia que va a resumir y resume lo que ya ha dicho. En narrativa casi nunca hace falta.
+    ejemplos:
+      - "En definitiva, aquel verano cambió la vida de todos."
+      - "En resumen, la reunión fue un éxito."
+    en_su_lugar: "Aquel verano, Luis aprendió a nadar y su padre dejó de beber."
+
+  - id: en_un_mundo_donde
+    por_que: >-
+      Aperturas que sitúan el tema «en la actualidad» sin concretar nada. Son el arranque por defecto
+      de la IA cuando no sabe por dónde empezar.
+    ejemplos:
+      - "En un mundo cada vez más conectado, Clara se sentía sola."
+      - "En la sociedad actual, nadie tiene tiempo para escribir cartas."
+    en_su_lugar: "Clara tenía cuatrocientos contactos en el móvil y nadie a quien llamar un domingo."
+
+  - id: hoy_en_dia
+    por_que: >-
+      Marcador temporal vacío que abre o enlaza frases sin dar un dato. Una persona también lo dice,
+      pero la IA lo usa mucho más.
+    ejemplos:
+      - "Hoy en día, pocas familias se reúnen a comer los domingos."
+    en_su_lugar: "Desde que murió la abuela, los domingos come cada uno en su casa."
+
+  - id: sumergirse_en
+    por_que: >-
+      Invitaciones al lector propias de un folleto turístico o de una contraportada de manual.
+    ejemplos:
+      - "Sumérgete en una historia llena de misterio."
+      - "Juan decidió adentrarse en el bosque y embarcarse en un viaje inolvidable."
+    en_su_lugar: "Juan se metió en el bosque porque el camino de la carretera era más largo."
+
+  - id: testimonio_de
+    por_que: >-
+      Una valoración solemne que dice al lector qué significa lo que acaba de leer, en lugar de
+      dejar que lo descubra.
+    ejemplos:
+      - "La vieja casa es un testimonio de tiempos mejores."
+      - "Su silencio fue un claro reflejo de su dolor."
+    en_su_lugar: "En la casa quedaban los ganchos de los jamones y ningún jamón."
+
+  - id: papel_crucial
+    por_que: >-
+      Calco del inglés «plays a crucial role». En castellano suena a nota de prensa y la IA lo usa
+      a todas horas.
+    ejemplos:
+      - "La abuela juega un papel crucial en la familia."
+      - "La música desempeña un papel fundamental en su vida."
+    en_su_lugar: "En la familia, la que decidía a quién se invitaba a la boda era la abuela."
+
+  - id: vocabulario_inflado
+    por_que: >-
+      Adjetivos de catálogo publicitario que prometen mucho y no describen nada.
+    ejemplos:
+      - "Fue una experiencia cautivadora e inigualable."
+      - "Un personaje multifacético y trascendental."
+    en_su_lugar: "Fue la primera vez que vio el mar y no supo qué decir."
+
+  - id: gerundio_de_relleno
+    por_que: >-
+      Una coletilla con gerundio que añade una interpretación vaga al final de la frase. Además de
+      sonar a IA, suele ser un gerundio mal usado.
+    ejemplos:
+      - "El pueblo celebró la fiesta, destacando la importancia de las tradiciones."
+      - "Ana guardó la carta en el cajón, reflejando así su miedo al futuro."
+    en_su_lugar: "Ana guardó la carta en el cajón de los cubiertos, debajo de las servilletas."
+
+  - id: ofrece_vision
+    por_que: >-
+      Lenguaje de reseña: habla de lo que el texto «ofrece» en lugar de contar algo.
+    ejemplos:
+      - "La novela ofrece una visión única de la posguerra."
+      - "El relato proporciona una perspectiva completa de la vida rural."
+    en_su_lugar: "En la novela, los niños juegan a fusilarse con palos."
+
+  - id: restos_de_asistente
+    por_que: >-
+      Frases del chat que se cuelan al copiar la respuesta de la IA en un texto. Si aparecen, casi
+      seguro que alguien pegó sin releer.
+    ejemplos:
+      - "Espero que esto te ayude con tu novela."
+      - "Como modelo de lenguaje, no tengo opiniones personales."
+    en_su_lugar: "(En un texto literario, no hay nada que poner en su lugar: sobra entero.)"
+
+  - id: afirmaciones_grandilocuentes
+    por_que: >-
+      Certezas tajantes que dan énfasis en lugar de razones. La IA las usa para sonar segura.
+    ejemplos:
+      - "Sin lugar a dudas, fue el mejor verano de su vida."
+      - "Es innegable que el tiempo lo cura todo."
+    en_su_lugar: "Fue el verano en que más se rio, aunque entonces no lo supo."
+
+  - id: marcas_de_formato
+    por_que: >-
+      Asteriscos de negrita o almohadillas de título que vienen de copiar la salida de un chatbot.
+      En un texto literario no tienen nada que hacer.
+    ejemplos:
+      - "**Capítulo uno**: la llegada."
+      - "## El regreso"
+    en_su_lugar: "Capítulo uno. La llegada."
+
+metricas:
+  - id: variacion_frases
+    nombre: "Frases de longitud muy uniforme"
+    por_que: >-
+      La IA tiende a escribir frases de longitud parecida, una detrás de otra. Las personas alternan
+      frases largas y cortas sin pensarlo.
+    ejemplo: "Todas las frases de un párrafo miden entre 14 y 17 palabras, sin ninguna corta ni larga."
+    como_se_mide: >-
+      Se mide cuánto varía la longitud de las frases de cada párrafo, sin el diálogo, y se compara
+      con los párrafos de tu base. Solo cuenta si es más uniforme que el 95 % de los humanos.
+
+  - id: riqueza_lexica
+    nombre: "Vocabulario poco variado"
+    por_que: >-
+      Repetir mucho las mismas palabras, sobre todo las comodín («importante», «experiencia»,
+      «momento»), es típico de un texto generado sin revisar.
+    ejemplo: "Un párrafo de 120 palabras en el que «momento», «especial» y «importante» salen tres veces cada una."
+    como_se_mide: >-
+      Se cuenta cuántas palabras distintas hay por cada tramo de texto y se compara con tu base.
+      Un vocabulario rico nunca cuenta como indicio de IA.
+
+  - id: inicios_repetidos
+    nombre: "Inicios repetidos"
+    por_que: >-
+      Encadenar frases que empiezan con la misma palabra de contenido da un ritmo de lista.
+    ejemplo: "«Era tarde. Era invierno. Era la tercera vez que llamaba.» (Bien usado es un recurso; la IA lo usa sin querer.)"
+    como_se_mide: >-
+      Solo en párrafos de cuatro frases o más, sin diálogo y sin contar artículos, preposiciones ni
+      conjunciones.
+
+  - id: longitud_media_frase
+    nombre: "Frases muy largas o muy cortas"
+    por_que: >-
+      La IA suele quedarse en una longitud media cómoda. Un párrafo con frases mucho más largas o
+      más cortas que lo habitual en tu base también puede llamar la atención.
+    ejemplo: "Un párrafo narrativo cuyas frases miden de media 31 palabras, frente a las 15 habituales."
+    como_se_mide: >-
+      Se calcula la media de palabras por frase en cada párrafo, sin el diálogo, y se compara con tu
+      base. Las frases cortas buscadas, como estilo, no cuentan como indicio.

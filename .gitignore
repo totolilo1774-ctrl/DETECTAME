@@ -4,3 +4,11 @@ __pycache__/
 corpus/
 .superpowers/
 .pytest_cache/
+/datos/
+/biblioteca/
+/build/
+/dist/
+
+# Capturas con títulos reales de la biblioteca del autor: no se suben (el repositorio es público).
+docs/diseno/capturas-2/07-*
+docs/diseno/capturas-2/08-*

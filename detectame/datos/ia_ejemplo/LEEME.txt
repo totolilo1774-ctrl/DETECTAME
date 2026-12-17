@@ -1,0 +1,7 @@
+Textos de IA de ejemplo para la capa «IA de control» de Detectame.
+
+Los escribieron en noviembre de 2026 tres modelos de Claude (Opus 5.5, Sonnet 5.5 y Haiku 5.5),
+a petición del autor del programa, como relatos literarios originales en español. No copian ni imitan
+a ningún autor. El modelo de cada archivo va en su nombre («Modelo - Título (Año).txt»).
+
+Son todos de la misma casa (Anthropic): conviene añadir también textos de otras IA.

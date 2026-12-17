@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detectame · Resultados</title>
+<link rel="icon" href="/static/icono.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/estilo.css">
+<script src="/static/tema.js"></script>
+</head>
+<body class="pagina-resultados">
+<header class="cabecera-resultados">
+  <h1 class="marca-app">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <path class="logo-hoja" d="M6.5 2.5h14l6 6v21h-20z"/>
+      <path class="logo-pliegue" d="M20.5 2.5v6h6"/>
+      <path class="logo-lineas" d="M10.5 12.5h11M10.5 17.5h3.5M18 17.5h3.5M10.5 24h8"/>
+      <path class="logo-llamada" d="M14 21.6l2-3.6 2 3.6"/>
+    </svg>
+    <span class="marca-nombre">Resultados</span>
+  </h1>
+  <span id="vista-resultados" class="vista-resultados"></span>
+</header>
+
+<main>
+  <p id="anuncio" class="solo-lector" role="status" aria-live="polite"></p>
+  <p id="aviso-sin-conexion" class="aviso" hidden>Trabajas sin conexión: ningún texto sale del ordenador.</p>
+  <p id="espera" class="tenue espera" aria-live="polite">Esperando a la ventana principal…</p>
+
+  <div id="contenido" hidden>
+    <section id="veredicto" class="caja veredicto" aria-labelledby="titulo-veredicto">
+      <h2 id="titulo-veredicto" class="solo-lector">Veredicto</h2>
+      <div id="veredicto-cuerpo"></div>
+    </section>
+
+    <section id="fallidos" class="caja aviso-fallidos" aria-labelledby="titulo-fallidos" hidden></section>
+
+    <section id="resumen-libro" class="caja resumen-libro" aria-label="Resumen" hidden></section>
+
+    <section id="fragmento" class="caja fragmento" aria-labelledby="titulo-fragmento" tabindex="-1">
+      <div class="cabecera-caja">
+        <h2 id="titulo-fragmento">Fragmento</h2>
+        <button type="button" id="boton-anterior" class="boton secundario pequeno" title="Fragmento señalado anterior (tecla k)"><svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Anterior</button>
+        <button type="button" id="boton-siguiente" class="boton secundario pequeno" title="Fragmento señalado siguiente (tecla j)">Siguiente<svg class="icono-boton" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg></button>
+      </div>
+      <div id="fragmento-cuerpo"></div>
+    </section>
+
+    <section id="sospechosos" class="caja" aria-labelledby="titulo-sospechosos">
+      <h2 id="titulo-sospechosos">Fragmentos señalados</h2>
+      <div id="lista-sospechosos" class="caja-lista"></div>
+    </section>
+
+    <section id="juez" class="caja" aria-label="Informe del juez" hidden>
+      <div class="fila-controles">
+        <button type="button" id="boton-pdf" class="boton secundario">Exportar PDF</button>
+        <button type="button" id="boton-pdf-autor" class="boton secundario" title="Un informe para mandar al autor del texto: qué se ha señalado y por qué, sin tono de sentencia">Informe para el autor</button>
+      </div>
+      <p id="error-pdf" class="error" role="alert" hidden></p>
+      <div id="pruebas" class="pruebas"></div>
+    </section>
+  </div>
+</main>
+<script src="/static/nucleo.js"></script>
+<script src="/static/comun.js"></script>
+<script src="/static/resultados.js"></script>
+</body>
+</html>
