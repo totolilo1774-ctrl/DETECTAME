@@ -31,6 +31,10 @@ DIFERENCIA_MINIMA_DIRECCION = 0.25
 # Una sola aparición no es indicio: en un texto corto, cualquier giro raro supera el triple de su
 # frecuencia humana con salir una vez («sin duda alguna» en el Quijote, revisión 3, F6).
 MIN_APARICIONES_RASGO = 2
+# Salvo que en una base grande el rasgo casi no exista en prosa humana (menos de una vez por millón de
+# palabras, p. ej. «cabe destacar»): entonces una sola aparición ya es rara de verdad.
+PALABRAS_BASE_RASGO_UNICO = 1_000_000
+RASGO_UNICO_POR_MILLON = 1.0
 
 AVISO_BASE_PEQUENA = "Base de referencia pequeña: las comparaciones aún no son fiables."
 # Solo se menciona la IA cuando, entre los textos de IA de la biblioteca, un párrafo así es corriente:
@@ -222,7 +226,11 @@ def _evidencia_rasgo(
         return None
     apariciones, palabras_base = frecuencia
     n = len(coincidencias)
-    if n < MIN_APARICIONES_RASGO:
+    casi_inexistente = (
+        palabras_base >= PALABRAS_BASE_RASGO_UNICO
+        and apariciones / palabras_base * 1_000_000 < RASGO_UNICO_POR_MILLON
+    )
+    if n < MIN_APARICIONES_RASGO and not casi_inexistente:
         return None
     f_texto = n / palabras_texto * 10_000
     f_base = apariciones / palabras_base * 10_000

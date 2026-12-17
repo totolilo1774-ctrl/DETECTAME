@@ -462,3 +462,14 @@ def test_diferencia_clara_con_el_control_fija_la_direccion(base_grande):
     _control(base_grande, {"variacion_frases": 0.7, "longitud_media_frase": 12.0})  # 0,1 > 0,3 / 4; 3 > 7,5 / 4
     assert direccion_ia(base_grande, "variacion_frases") == "alto"
     assert direccion_ia(base_grande, "longitud_media_frase") == "bajo"
+
+
+def test_una_sola_aparicion_basta_si_en_una_base_grande_casi_nunca_aparece(base):
+    from detectame.comparador import PALABRAS_BASE_RASGO_UNICO, RASGO_UNICO_POR_MILLON
+    assert (PALABRAS_BASE_RASGO_UNICO, RASGO_UNICO_POR_MILLON) == (1_000_000, 1.0)
+    _libro(base, "clasicos", 2_680_000, rasgos={"cabe_destacar": 0, "tapiz_y_metaforas_huecas": 2})
+    c = [Coincidencia("cabe_destacar", Tramo(0, 13, "cabe destacar"))]
+    [e] = comparar([], c, cargar_rasgos(), 609, base)[0]
+    assert "aparece una vez en 609 palabras; en tu base de 2.680.000 palabras no aparece ni una vez." in e.texto
+    c = [Coincidencia("tapiz_y_metaforas_huecas", Tramo(0, 5, "tapiz"))]  # 1 cada 1.340.000: también
+    assert len(comparar([], c, cargar_rasgos(), 609, base)[0]) == 1
