@@ -122,13 +122,15 @@ async function subirArchivo(archivo) {
     pedirPresupuesto();
   } catch (e) {
     $("#nombre-archivo").textContent = "";
-    mostrarError(e.message);
+    mostrarError(e);
   }
 }
 
-function mostrarError(mensaje) {
+/** `fallo`: un error (del servidor o de la página) o un texto ya redactado. Los fallos internos de JavaScript
+ * no llegan tal cual: `textoDeError` los cambia por un mensaje que dice qué hacer y deja el detalle en la consola. */
+function mostrarError(fallo) {
   const error = $("#error-entrada");
-  error.textContent = mensaje;
+  error.textContent = textoDeError(fallo);
   error.hidden = false;
   if (informe()) {
     // Reanalizar ha fallado: se vuelve a la entrada con el texto, para corregirlo.
@@ -172,7 +174,7 @@ async function prepararAnalisis(texto, nivel) {
     colocarConfirmacion();
     $("#confirmar").hidden = false;
     $("#boton-confirmar").focus();
-  } catch (e) { mostrarError(e.message); }
+  } catch (e) { mostrarError(e); }
 }
 
 /** En el navegador la ventana de resultados no se abre sola (la bloquearía el filtro de emergentes). */
@@ -500,7 +502,7 @@ async function recomponerCifras(inf) {
     }
     return null;
   } catch (e) {
-    return `No se han podido rehacer los porcentajes: ${e.message}`;
+    return `No se han podido rehacer los porcentajes: ${textoDeError(e)}`;
   }
 }
 
@@ -554,7 +556,7 @@ async function aplicarAlternativa(inicio, fin, textoNuevo) {
       const avisoCifras = await recomponerCifras(inf); // el tramo cambiado ya no tiene cifras propias
       if (informe() !== inf) return;
       informeCambiado(inf);
-      S.avisoFragmento = [`Cambio aplicado, pero no se pudo reanalizar el tramo: ${e.message}`, avisoCifras].filter(Boolean).join(" ");
+      S.avisoFragmento = [`Cambio aplicado, pero no se pudo reanalizar el tramo: ${textoDeError(e)}`, avisoCifras].filter(Boolean).join(" ");
       avisoFinal = "Cambio aplicado, pero no se pudo reanalizar el tramo.";
     }
     pintarResultado();
@@ -702,7 +704,7 @@ async function exportarDocx() {
     if (!r.ok) {
       let msg = "No se ha podido crear el archivo Word con comentarios.";
       try { const j = await r.json(); if (j && j.error) msg = j.error; } catch (_) {}
-      throw new Error(msg);
+      throw errorParaAutor(msg);
     }
     const blob = await r.blob();
     const nombre = `${archivo.name.replace(/\.docx$/i, "")}-comentarios.docx`;
@@ -711,7 +713,7 @@ async function exportarDocx() {
     a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (e) {
-    error.textContent = e.message;
+    error.textContent = textoDeError(e);
     error.hidden = false;
   } finally {
     boton.disabled = false;
@@ -785,7 +787,7 @@ async function lanzarLoteJuez(listaArchivos) {
       const r = await api("/api/juez_lote", { method: "POST", body: datos });
       LOTE_JUEZ.filas.push({ ...r, file: f });
     } catch (e) {
-      LOTE_JUEZ.filas.push({ archivo: f.name, error: e.message, porcentaje_ia: null });
+      LOTE_JUEZ.filas.push({ archivo: f.name, error: textoDeError(e), porcentaje_ia: null });
     }
     barra.value = i + 1;
     pintarTablaLoteJuez();
@@ -930,7 +932,7 @@ async function responder(m) {
     const datos = m.tipo === "pedir-alternativas" ? await pedirAlternativas(obj) : await aplicarAlternativa(obj.inicio, obj.fin, m.texto);
     contestar({ ok: true, datos: datos === undefined ? null : datos });
   } catch (e) {
-    contestar({ ok: false, error: e.message, aviso: Boolean(e.aviso) });
+    contestar({ ok: false, error: textoDeError(e), aviso: Boolean(e.aviso) });
   }
 }
 
@@ -1046,7 +1048,7 @@ async function recibirArchivos(lista) {
       datos.append("archivos", epub ? archivo : new Blob([]), nombre);
     }
     try { propuestas.push(...(await api("/api/proponer", { method: "POST", body: datos }))); } catch (e) {
-      $("#progreso-lote").textContent = e.message;
+      $("#progreso-lote").textContent = textoDeError(e);
       return;
     }
   }
@@ -1145,7 +1147,7 @@ const META_BASE = 200000;
 
 async function cargarLibros() {
   let d;
-  try { d = await api("/api/libros"); } catch (e) { $("#motivo-entrenar").textContent = e.message; return; }
+  try { d = await api("/api/libros"); } catch (e) { $("#motivo-entrenar").textContent = textoDeError(e); return; }
   S.libros = d.libros.length;
   S.listaLibros = d.libros;
   pintarLibros();
@@ -1199,7 +1201,7 @@ async function accionBaseInicial(boton, peticion) {
     await cargarLibros();
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
   } finally {
     boton.disabled = false;
   }
@@ -1339,7 +1341,7 @@ function editarLibro(lb, li) {
       await cargarLibros();
       enfocarLibro({ id: lb.id });
     } catch (e) {
-      error.textContent = e.message;
+      error.textContent = textoDeError(e);
       campos.forEach((c) => marcarCampo(c, idError, true));
     }
   };
@@ -1366,7 +1368,7 @@ async function quitarLibro(lb, li) {
   if (!await confirmarPropio(`¿Quitar «${lb.titulo}»?`, aviso, "Quitar libro")) return;
   const posicion = [...document.querySelectorAll("#lista-libros li")].indexOf(li);
   let quitado = true;
-  try { await api(`/api/libros/${lb.id}`, { method: "DELETE" }); } catch (e) { quitado = false; window.alert(e.message); }
+  try { await api(`/api/libros/${lb.id}`, { method: "DELETE" }); } catch (e) { quitado = false; window.alert(textoDeError(e)); }
   await cargarLibros();
   if (quitado) { anunciar(`«${lb.titulo}» quitado de la biblioteca.`); enfocarLibro({ posicion: Math.max(0, posicion) }); }
   else enfocarLibro({ id: lb.id });
@@ -1428,7 +1430,7 @@ async function recalcular(todo = false) {
       const hecho = r.recalculados === 1 ? "1 libro recalculado." : `${r.recalculados} libros recalculados.`;
       vaciar($("#avisos-recalcular"), r.avisos.length ? r.avisos.map((a) => el("li", {}, a)) : [el("li", {}, hecho)]);
     }
-  } catch (e) { vaciar($("#avisos-recalcular"), el("li", {}, e.message)); }
+  } catch (e) { vaciar($("#avisos-recalcular"), el("li", {}, textoDeError(e))); }
   terminarBarraRecalculo();
   cargarLibros();
 }
@@ -1447,7 +1449,7 @@ async function anadirEjemplosIA() {
     if (r.ya_estaban.length) partes.push(r.ya_estaban.length === 1 ? "1 ya estaba en la base." : `${r.ya_estaban.length} ya estaban en la base.`);
     if (r.errores.length) partes.push(`No se han podido añadir: ${r.errores.join("; ")}`);
     estado.textContent = partes.join(" ");
-  } catch (e) { estado.textContent = e.message; }
+  } catch (e) { estado.textContent = textoDeError(e); }
   boton.disabled = false;
   cargarLibros();
 }
@@ -1476,7 +1478,7 @@ async function pegarTextoIA() {
     estado.textContent = `Añadido «${lb.titulo}» · ${lb.palabras_texto} palabras de ${lb.autor}.`;
     $("#texto-ia").value = "";
     $("#titulo-ia").value = "";
-  } catch (e) { estado.textContent = e.message; }
+  } catch (e) { estado.textContent = textoDeError(e); }
   boton.disabled = false;
   cargarLibros();
 }
@@ -1489,7 +1491,7 @@ async function entrenarDetector() {
     pintarMedicion(m);
     $("#estado-entrenar").textContent = "Detector entrenado.";
     S.servidor.detector = true;
-  } catch (e) { $("#estado-entrenar").textContent = e.message; }
+  } catch (e) { $("#estado-entrenar").textContent = textoDeError(e); }
   cargarLibros();
 }
 
@@ -1562,13 +1564,13 @@ async function cargarConfiguracion() {
     pintarEstadoClaves(cfg);
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
   }
   try {
     pintarPreferencias(await api("/api/preferencias"));
   } catch (e) {
     $("#mensaje-preferencias").className = "mensaje-claves error";
-    $("#mensaje-preferencias").textContent = e.message;
+    $("#mensaje-preferencias").textContent = textoDeError(e);
   }
 }
 
@@ -1594,7 +1596,7 @@ async function cambiarPreferencia(cambio) {
     await refrescarEstadoServidor();
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
     cargarConfiguracion();
   }
 }
@@ -1620,7 +1622,7 @@ async function quitarDeEstilo(entrada) {
     mensaje.textContent = `Quitado: ${entrada.nombre}. Volverá a marcarse en tus próximos análisis.`;
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
   }
 }
 
@@ -1656,7 +1658,7 @@ async function mostrarDocumentoLegal(clave, boton) {
     caja.focus();
   } catch (e) {
     caja.hidden = true;
-    error.textContent = e.message;
+    error.textContent = textoDeError(e);
     error.hidden = false;
   }
 }
@@ -1689,7 +1691,7 @@ async function guardarClavesFormulario(e) {
     mensaje.textContent = "Claves guardadas en este ordenador.";
   } catch (err) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = err.message;
+    mensaje.textContent = textoDeError(err);
     for (const campo of [entradaAnthropic, entradaPangram]) if (campo.value.trim()) marcarCampo(campo, "mensaje-claves", true);
   } finally {
     boton.disabled = false;
@@ -1710,7 +1712,7 @@ async function quitarClave(cual) {
     mensaje.textContent = `Clave de ${nombre} quitada.`;
   } catch (err) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = err.message;
+    mensaje.textContent = textoDeError(err);
   } finally {
     boton.disabled = false;
   }
@@ -1739,7 +1741,7 @@ async function buscarActualizacion() {
     }
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
   } finally {
     boton.disabled = false;
   }
@@ -1764,7 +1766,7 @@ async function instalarActualizacion() {
     clearInterval(S.sondeoRecalculo);
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
     boton.disabled = false;
   }
 }
@@ -1857,7 +1859,7 @@ function cargarAnexoRasgos() {
   if (anexoRasgos) return anexoRasgos;
   anexoRasgos = api("/api/rasgos").then(pintarAnexoRasgos).catch((e) => {
     anexoRasgos = null; // se vuelve a intentar al volver a la pestaña
-    vaciar($("#rasgos-cuerpo"), el("p", { class: "error", role: "alert" }, e.message));
+    vaciar($("#rasgos-cuerpo"), el("p", { class: "error", role: "alert" }, textoDeError(e)));
   });
   return anexoRasgos;
 }

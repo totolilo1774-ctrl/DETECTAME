@@ -476,7 +476,22 @@
     return Math.min(total, Math.max(limite, minimo));
   }
 
+  // --- Sin veredicto, errores, progreso y nombres de archivo ----------------------------------
+
+  /** Lo que se le dice al autor cuando algo falla. Los mensajes del servidor (llevan `estado`) y los que
+   * redacta la propia página (`paraAutor`, o un texto suelto) se enseñan tal cual; cualquier otro es un
+   * fallo interno de JavaScript, en inglés técnico, y se sustituye por uno que diga qué hacer. */
+  const MENSAJE_FALLO_INTERNO = "Algo se ha torcido por dentro de Detectame (no es culpa de tu texto). "
+    + "Vuelve a intentarlo; si se repite, cierra el programa y ábrelo otra vez.";
+  function mensajeParaAutor(e) {
+    if (typeof e === "string") return e || MENSAJE_FALLO_INTERNO;
+    if (e && (e.paraAutor || e.aviso || typeof e.estado === "number") && e.message) return e.message;
+    return MENSAJE_FALLO_INTERNO;
+  }
+  const esFalloInterno = (e) => mensajeParaAutor(e) === MENSAJE_FALLO_INTERNO && typeof e !== "string";
+
   return {
+    MENSAJE_FALLO_INTERNO, mensajeParaAutor, esFalloInterno,
     LIBROS_POR_TANDA, filtrarLibros, librosVisibles,
     MAXIMO_DESHACER, solapa, mapaPosiciones, convertirPosiciones, informeAUtf16, informeACodigos,
     parrafos, trocear, cita, listaSospechosos, objetoDe, motivoDeMarca, motivoBreve, nombreSubrayado,

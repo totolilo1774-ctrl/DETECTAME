@@ -352,3 +352,4 @@ def test_en_el_navegador_los_resultados_no_se_abren_solos():
 
 def test_en_el_rapido_la_tabla_de_capitulos_no_cuenta_hallazgos():
     assert 'inf.nivel === "rapido" ? "—" : String(c.hallazgos)' in _leer("comun.js")
+

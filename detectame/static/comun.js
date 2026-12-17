@@ -33,6 +33,7 @@ async function api(url, opciones = {}) {
   if (!respuesta.ok) {
     const error = new Error((datos && datos.error) || "El servidor no responde como debería.");
     error.estado = respuesta.status;
+    error.paraAutor = true; // redactado por el servidor: se enseña tal cual
     throw error;
   }
   return datos;
@@ -47,7 +48,22 @@ const NOMBRE_CANAL = "detectame-resultados";
 function avisoError(mensaje) {
   const e = new Error(mensaje);
   e.aviso = true;
+  e.paraAutor = true;
   return e;
+}
+
+/** Error redactado por la página para el autor: se enseña tal cual (ver `textoDeError`). */
+function errorParaAutor(mensaje) {
+  const e = new Error(mensaje);
+  e.paraAutor = true;
+  return e;
+}
+
+/** Lo que se enseña de un error. Un fallo interno de JavaScript («Cannot read properties of null…») nunca
+ * llega tal cual al autor: se cambia por un mensaje que dice qué hacer y el detalle va a la consola. */
+function textoDeError(e) {
+  if (Nucleo.esFalloInterno(e)) console.error("Detectame: fallo interno de la página", e);
+  return Nucleo.mensajeParaAutor(e);
 }
 
 // --- Accesibilidad ------------------------------------------------------------------------
@@ -282,7 +298,7 @@ function nodosEstilo(inf, obj) {
         else for (const clave of claves) await api("/api/estilo", json({ clave }));
         estado.textContent = "Hecho: dejará de marcarse en tus próximos análisis (al reanalizar). Puedes quitarlo en Ajustes, «Tu estilo».";
       } catch (e) {
-        estado.textContent = e.message;
+        estado.textContent = textoDeError(e);
         boton.disabled = false;
       }
     },
@@ -336,7 +352,7 @@ function crearBloqueHumanizador(obj, acciones) {
       await acciones.aplicar(obj.inicio, obj.fin, texto);
       estado.textContent = "";
     } catch (e) {
-      estado.textContent = e.message;
+      estado.textContent = textoDeError(e);
     } finally {
       bloquear(false);
     }
@@ -388,8 +404,8 @@ function crearBloqueHumanizador(obj, acciones) {
         estado.textContent = "";
         vaciar(lista, res.aviso ? el("p", { class: "aviso" }, res.aviso) : null, (res.alternativas || []).map(tarjeta));
       } catch (e) {
-        if (e.aviso) estado.textContent = e.message;
-        else { estado.textContent = ""; vaciar(lista, el("p", { class: "error" }, e.message)); }
+        if (e.aviso) estado.textContent = textoDeError(e);
+        else { estado.textContent = ""; vaciar(lista, el("p", { class: "error" }, textoDeError(e))); }
       } finally {
         boton.disabled = false;
       }
@@ -467,7 +483,7 @@ async function descargarPdf(inf, boton, error, para = "jurado") {
     if (!respuesta.ok) {
       let datos = null;
       try { datos = await respuesta.json(); } catch (_) { /* sin cuerpo JSON */ }
-      throw new Error((datos && datos.error) || "No se ha podido generar el PDF.");
+      throw errorParaAutor((datos && datos.error) || "No se ha podido generar el PDF.");
     }
     const blob = await respuesta.blob();
     const url = URL.createObjectURL(blob);
@@ -477,7 +493,7 @@ async function descargarPdf(inf, boton, error, para = "jurado") {
     enlace.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (e) {
-    error.textContent = e.message || "No se ha podido generar el PDF.";
+    error.textContent = textoDeError(e);
     error.hidden = false;
   } finally {
     boton.disabled = false;

@@ -497,3 +497,19 @@ test("parrafoDePosicion elige el párrafo donde cae la posición", () => {
   assert.equal(N.parrafoDePosicion([0, 10, 30], 99), 2);
   assert.equal(N.parrafoDePosicion([5, 10], 1), 0);
 });
+// --- Sin veredicto, errores, progreso y nombres de PDF -------------------------------------
+
+test("mensajeParaAutor: los del servidor y los de la página pasan; los internos de JavaScript, no", () => {
+  const delServidor = Object.assign(new Error("La clave de Anthropic no es válida."), { estado: 400 });
+  assert.equal(N.mensajeParaAutor(delServidor), "La clave de Anthropic no es válida.");
+  assert.equal(N.mensajeParaAutor(Object.assign(new Error("Hecho a mano."), { paraAutor: true })), "Hecho a mano.");
+  assert.equal(N.mensajeParaAutor("Texto propio."), "Texto propio.");
+  let interno;
+  try { null.before(); } catch (e) { interno = e; }
+  assert.equal(N.mensajeParaAutor(interno), N.MENSAJE_FALLO_INTERNO);
+  assert.equal(N.mensajeParaAutor(new TypeError("Failed to fetch")), N.MENSAJE_FALLO_INTERNO);
+  assert.equal(N.mensajeParaAutor(undefined), N.MENSAJE_FALLO_INTERNO);
+  assert.ok(N.esFalloInterno(interno));
+  assert.ok(!N.esFalloInterno(delServidor));
+  assert.match(N.MENSAJE_FALLO_INTERNO, /cierra el programa y ábrelo otra vez/);
+});

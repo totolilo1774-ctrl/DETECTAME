@@ -38,7 +38,7 @@ function pedir(tipo, datos) {
 }
 
 function rechazarPendientes(mensaje) {
-  for (const { mal } of P.pendientes.values()) mal(new Error(mensaje));
+  for (const { mal } of P.pendientes.values()) mal(errorParaAutor(mensaje));
   P.pendientes.clear();
 }
 
@@ -271,7 +271,7 @@ function atender(m) {
       if (!pendiente) break;
       P.pendientes.delete(m.n);
       if (m.ok) pendiente.ok(m.datos);
-      else pendiente.mal(m.aviso ? avisoError(m.error) : new Error(m.error));
+      else pendiente.mal(m.aviso ? avisoError(m.error) : errorParaAutor(m.error));
       break;
     }
     case "principal-lista": enviar({ tipo: "hola" }); break;
