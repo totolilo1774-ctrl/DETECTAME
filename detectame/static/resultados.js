@@ -15,6 +15,7 @@ const P = {
   aviso: null,
   claude: false,
   sinConexion: false,
+  titulo: "", // nombre del archivo analizado, para el nombre del PDF
   sospechosos: [],
   puntero: -1,
   pendientes: new Map(), // número de petición → {ok, mal}
@@ -224,6 +225,7 @@ function recibirEstado(m) {
   P.aviso = m.aviso || null;
   P.claude = Boolean(m.claude);
   P.sinConexion = Boolean(m.sinConexion);
+  P.titulo = m.titulo || "";
   $("#aviso-sin-conexion").hidden = !P.sinConexion;
   // Mismo análisis: no se rehace la lista (el foco y la posición siguen donde estaban).
   if (fragmentoIgual) return;
@@ -286,8 +288,8 @@ function atender(m) {
 function arrancar() {
   $("#boton-anterior").addEventListener("click", () => mover(-1));
   $("#boton-siguiente").addEventListener("click", () => mover(1));
-  $("#boton-pdf").addEventListener("click", () => { if (P.informe) descargarPdf(P.informe, $("#boton-pdf"), $("#error-pdf")); });
-  $("#boton-pdf-autor").addEventListener("click", () => { if (P.informe) descargarPdf(P.informe, $("#boton-pdf-autor"), $("#error-pdf"), "autor"); });
+  $("#boton-pdf").addEventListener("click", () => { if (P.informe) descargarPdf(P.informe, $("#boton-pdf"), $("#error-pdf"), "jurado", P.titulo); });
+  $("#boton-pdf-autor").addEventListener("click", () => { if (P.informe) descargarPdf(P.informe, $("#boton-pdf-autor"), $("#error-pdf"), "autor", P.titulo); });
   document.addEventListener("keydown", (e) => {
     const paso = pasoDeTecla(e); // 0 si están desactivadas (Ajustes → Teclado) o se está escribiendo
     if (paso) mover(paso);

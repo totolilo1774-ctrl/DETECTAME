@@ -148,6 +148,7 @@ async function subirArchivo(archivo) {
     $("#texto-entrada").value = r.texto;
     $("#nombre-archivo").textContent = archivo.name;
     S.archivoDocx[S.vista] = archivo.name.toLowerCase().endsWith(".docx") ? archivo : null;
+    S.nombreArchivo[S.vista] = archivo.name;
     pedirPresupuesto();
   } catch (e) {
     $("#nombre-archivo").textContent = "";
@@ -748,7 +749,7 @@ function textoNuevo() {
 async function exportarPdf(para = "jurado") {
   const inf = informe();
   if (!inf || S.vista !== "juez") return;
-  await descargarPdf(inf, $(para === "autor" ? "#boton-pdf-autor" : "#boton-pdf"), $("#error-pdf"), para);
+  await descargarPdf(inf, $(para === "autor" ? "#boton-pdf-autor" : "#boton-pdf"), $("#error-pdf"), para, S.nombreArchivo.juez);
 }
 
 async function exportarDocx() {
@@ -932,6 +933,7 @@ function publicarEstado() {
     aviso: actual ? S.avisoFragmento : null,
     claude: Boolean(S.servidor.claude),
     sinConexion: Boolean(S.servidor.sin_conexion),
+    titulo: S.nombreArchivo[vista] || "",
   });
 }
 

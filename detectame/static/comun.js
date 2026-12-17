@@ -495,8 +495,9 @@ function nodosPruebas(inf, verEnTexto) {
   return partes;
 }
 
-/** Pide el PDF del informe y lo descarga. `para`: «jurado» (el del juez) o «autor» (el informe para el autor). */
-async function descargarPdf(inf, boton, error, para = "jurado") {
+/** Pide el PDF del informe y lo descarga con un nombre útil (`Nucleo.nombrePdf`). `para`: «jurado» (el del juez)
+ * o «autor» (el informe para el autor). `titulo`: nombre del archivo analizado, si lo hay. */
+async function descargarPdf(inf, boton, error, para = "jurado", titulo = "") {
   error.hidden = true;
   error.textContent = "";
   const textoOriginal = boton.textContent;
@@ -512,7 +513,7 @@ async function descargarPdf(inf, boton, error, para = "jurado") {
     }
     const blob = await respuesta.blob();
     const url = URL.createObjectURL(blob);
-    const enlace = el("a", { href: url, download: para === "autor" ? "informe-para-el-autor.pdf" : "informe-detectame.pdf" });
+    const enlace = el("a", { href: url, download: Nucleo.nombrePdf({ titulo, texto: inf.texto, para }) });
     document.body.append(enlace);
     enlace.click();
     enlace.remove();

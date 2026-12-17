@@ -562,8 +562,27 @@
     return `Analizando… ${pct} % (parte ${hecho} de ${total}). ${aviso}`;
   }
 
+  /** Nombre del PDF: «Informe del jurado - El faro - 2026-12-17.pdf». El título sale del archivo subido
+   * (sin extensión) o, si se pegó el texto, de sus primeras palabras. Sin caracteres que Windows no admite. */
+  function nombrePdf({ titulo = "", texto = "", para = "jurado", fecha = new Date() } = {}) {
+    const limpiar = (t) => String(t || "").replace(/[\\/:*?"<>|\u0000-\u001f«»]+/g, " ").replace(/\s+/g, " ").trim();
+    let base = limpiar(String(titulo || "").replace(/\.(docx|txt|md|epub|pdf)$/i, ""));
+    if (!base) {
+      const primera = String(texto || "").split(/\n/).map((l) => l.trim()).find(Boolean) || "";
+      const palabras = limpiar(primera).split(" ").filter(Boolean);
+      base = palabras.slice(0, 6).join(" ").replace(/[.,;:¡!¿?…—–-]+$/, "");
+      if (palabras.length > 6) base += "…";
+    }
+    if (base.length > 60) base = `${base.slice(0, 59).trim()}…`;
+    const d = fecha instanceof Date ? fecha : new Date(fecha);
+    const dos = (n) => String(n).padStart(2, "0");
+    const dia = `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
+    const quien = para === "autor" ? "Informe para el autor" : "Informe del jurado";
+    return `${[quien, base, dia].filter(Boolean).join(" - ")}.pdf`;
+  }
+
   return {
-    SIN_VEREDICTO, motivoSinVeredicto, textoSinSeleccion, MENSAJE_FALLO_INTERNO, mensajeParaAutor, esFalloInterno, textoProgreso,
+    SIN_VEREDICTO, motivoSinVeredicto, textoSinSeleccion, MENSAJE_FALLO_INTERNO, mensajeParaAutor, esFalloInterno, textoProgreso, nombrePdf,
     LIBROS_POR_TANDA, filtrarLibros, librosVisibles,
     MAXIMO_DESHACER, solapa, mapaPosiciones, convertirPosiciones, informeAUtf16, informeACodigos,
     parrafos, trocear, cita, listaSospechosos, objetoDe, motivoDeMarca, motivoBreve, nombreSubrayado,

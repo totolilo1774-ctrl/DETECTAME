@@ -415,3 +415,10 @@ def test_elegir_capitulo_lleva_al_capitulo_y_no_arriba():
     assert "scrollTo({ top: 0 })" not in funcion
     assert 'cabecera.scrollIntoView({ block: "start"' in funcion and "cabecera.focus(" in funcion
     assert 'id="cabecera-capitulo" class="cabecera-capitulo" tabindex="-1"' in _leer("index.html")
+
+
+def test_los_pdf_salen_con_nombre_util():
+    comun = _leer("comun.js")
+    assert "informe-detectame.pdf" not in comun and "informe-para-el-autor.pdf" not in comun
+    assert "Nucleo.nombrePdf({ titulo, texto: inf.texto, para })" in comun
+    assert "S.nombreArchivo.juez" in _leer("app.js") and "P.titulo" in _leer("resultados.js")

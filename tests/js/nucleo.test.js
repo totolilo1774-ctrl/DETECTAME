@@ -554,3 +554,14 @@ test("el progreso no promete que se pueda cerrar y no habla de bloques", () => {
   assert.equal(N.textoProgreso(0, 3), "Analizando 3 partes… No cierres Detectame hasta que termine.");
   assert.doesNotMatch(t + N.textoProgreso(0, 3) + N.textoProgreso(0, 1), /pestaña|bloque/);
 });
+
+test("nombrePdf: título del archivo o primeras palabras, destinatario y fecha", () => {
+  const fecha = new Date(2026, 11, 17);
+  assert.equal(N.nombrePdf({ titulo: "El faro.docx", para: "autor", fecha }), "Informe para el autor - El faro - 2026-12-17.pdf");
+  assert.equal(N.nombrePdf({ titulo: "El faro.docx", fecha }), "Informe del jurado - El faro - 2026-12-17.pdf");
+  assert.equal(N.nombrePdf({ texto: "\n\nLa tarde caía sobre el pueblo como una manta vieja.", fecha }),
+    "Informe del jurado - La tarde caía sobre el pueblo… - 2026-12-17.pdf");
+  assert.equal(N.nombrePdf({ titulo: 'a/b:c*"d?.pdf', fecha }), "Informe del jurado - a b c d - 2026-12-17.pdf");
+  assert.ok(N.nombrePdf({ titulo: "x".repeat(200), fecha }).length < 100);
+  assert.equal(N.nombrePdf({ fecha }), "Informe del jurado - 2026-12-17.pdf");
+});
