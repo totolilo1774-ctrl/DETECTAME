@@ -553,8 +553,17 @@
   }
   const esFalloInterno = (e) => mensajeParaAutor(e) === MENSAJE_FALLO_INTERNO && typeof e !== "string";
 
+  /** Rótulo del progreso de un análisis. Cerrar la ventana propia apaga Detectame (y el análisis con ella),
+   * así que no se promete lo contrario. */
+  function textoProgreso(hecho, total) {
+    const aviso = "No cierres Detectame hasta que termine.";
+    if (!hecho) return `${total > 1 ? `Analizando ${total} partes…` : "Analizando…"} ${aviso}`;
+    const pct = Math.floor((100 * hecho) / Math.max(1, total));
+    return `Analizando… ${pct} % (parte ${hecho} de ${total}). ${aviso}`;
+  }
+
   return {
-    SIN_VEREDICTO, motivoSinVeredicto, textoSinSeleccion, MENSAJE_FALLO_INTERNO, mensajeParaAutor, esFalloInterno,
+    SIN_VEREDICTO, motivoSinVeredicto, textoSinSeleccion, MENSAJE_FALLO_INTERNO, mensajeParaAutor, esFalloInterno, textoProgreso,
     LIBROS_POR_TANDA, filtrarLibros, librosVisibles,
     MAXIMO_DESHACER, solapa, mapaPosiciones, convertirPosiciones, informeAUtf16, informeACodigos,
     parrafos, trocear, cita, listaSospechosos, objetoDe, motivoDeMarca, motivoBreve, nombreSubrayado,

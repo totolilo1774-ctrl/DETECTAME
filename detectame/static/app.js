@@ -18,6 +18,8 @@ const S = {
   servidor: { demo: false, claude: true, pangram: false, detector: false },
   informes: { corrector: null, juez: null },
   archivoDocx: { corrector: null, juez: null }, // último .docx subido en cada modo, para exportar con comentarios
+  nombreArchivo: { corrector: "", juez: "" }, // archivo analizado en cada modo, para el nombre del PDF
+  avisoCierre: null, // lo último que se dijo a la ventana nativa: ¿preguntar antes de cerrar?
   tareas: { corrector: null, juez: null },
   sondeos: { corrector: null, juez: null },
   sondeoRecalculo: null,
@@ -42,6 +44,32 @@ const S = {
 const { solapa, parrafos, trocear, capituloDePosicion, MAXIMO_DESHACER } = Nucleo;
 
 const clave_tarea = (modo) => `detectame.tarea.${modo}`;
+
+// --- Borrador: el texto pegado y el nivel sobreviven a una recarga ---------------------------
+// Solo el texto de la entrada y el nivel elegido; nunca las claves (esas viven en el servidor).
+const CLAVE_BORRADOR = "detectame.borrador";
+const CLAVE_NIVEL = "detectame.nivel";
+
+function guardarBorrador() {
+  const texto = $("#texto-entrada").value;
+  try {
+    if (texto.trim()) localStorage.setItem(CLAVE_BORRADOR, texto); else localStorage.removeItem(CLAVE_BORRADOR);
+  } catch (_) {
+    // Sin sitio (un texto enorme): mejor ninguno que uno viejo que no es el que está en pantalla.
+    guardar(CLAVE_BORRADOR, null);
+  }
+  guardar(CLAVE_NIVEL, nivelElegido());
+}
+
+/** Al abrir: devuelve a la entrada el último texto y el nivel (el completo, solo si está disponible). */
+function recuperarBorrador() {
+  const campo = $("#texto-entrada");
+  const texto = leer(CLAVE_BORRADOR);
+  if (texto && !campo.value) campo.value = texto;
+  const completo = document.querySelector('input[name="nivel"][value="completo"]');
+  if (leer(CLAVE_NIVEL) === "completo" && !completo.disabled) completo.checked = true;
+  if (campo.value) pedirPresupuesto();
+}
 const informe = () => S.informes[S.vista];
 
 // --- Secciones (barra lateral) -----------------------------------------------------------
@@ -99,6 +127,7 @@ let esperaPresupuesto = null;
 function pedirPresupuesto() {
   clearTimeout(esperaPresupuesto);
   esperaPresupuesto = setTimeout(async () => {
+    guardarBorrador();
     const texto = $("#texto-entrada").value;
     if (!texto.trim()) { $("#presupuesto").textContent = ""; return; }
     try {
@@ -205,7 +234,17 @@ async function lanzar(texto, nivel) {
     $("#progreso").focus();
     anunciar("Análisis en marcha.");
     sondear(modo, true);
-  } catch (e) { mostrarError(e.message); }
+  } catch (e) { mostrarError(e); }
+}
+
+/** Al volver a abrir Detectame, el análisis que estaba en marcha ya no existe: cerrar la ventana lo apaga. */
+function avisarAnalisisPerdido() {
+  const aviso = $("#aviso-entrada");
+  aviso.textContent = $("#texto-entrada").value.trim()
+    ? "El análisis que dejaste en marcha se perdió al cerrar Detectame. Tu texto sigue aquí: pulsa «Analizar» para empezarlo otra vez."
+    : "El análisis que dejaste en marcha se perdió al cerrar Detectame. Pega el texto otra vez y pulsa «Analizar».";
+  aviso.hidden = false;
+  anunciar(aviso.textContent);
 }
 
 /** `recienLanzado`: el análisis lo acaba de pedir el autor. Al retomar uno guardado al abrir el programa,
@@ -220,19 +259,21 @@ function sondear(modo, recienLanzado = false) {
       clearInterval(S.sondeos[modo]);
       S.tareas[modo] = null;
       guardar(clave_tarea(modo), null);
-      if (S.vista === modo) { pintarAnalisis(); if (e.estado !== 404) mostrarError(e.message); }
+      if (S.vista === modo) {
+        pintarAnalisis();
+        // 404: el análisis ya no existe (se cerró Detectame mientras analizaba). Se dice, en vez de callarlo.
+        if (e.estado === 404) avisarAnalisisPerdido(); else mostrarError(e);
+      }
       return;
     }
     if (t.estado === "en_curso") {
       if (S.vista === modo) {
-        ponerTexto($("#progreso-texto"), t.hecho
-          ? `Analizando: bloque ${t.hecho} de ${t.total}. Puedes cerrar la pestaña; el análisis sigue y se recupera al volver.`
-          : `Analizando ${t.total === 1 ? "1 bloque" : `${t.total} bloques`}…`);
+        ponerTexto($("#progreso-texto"), Nucleo.textoProgreso(t.hecho, t.total));
         $("#progreso-barra").max = t.total || 1;
         $("#progreso-barra").value = t.hecho;
         if (Nucleo.avanceQueAnunciar(S.anunciado[modo], t.hecho, t.total)) {
           S.anunciado[modo] = t.hecho;
-          anunciar(`Analizando: bloque ${t.hecho} de ${t.total}.`);
+          anunciar(`Analizando: parte ${t.hecho} de ${t.total}.`);
         }
       }
       return;
@@ -309,6 +350,7 @@ const ACCIONES_SIN_VEREDICTO = {
   },
   completo: () => {
     document.querySelector('input[name="nivel"][value="completo"]').checked = true;
+    guardarBorrador();
     prepararAnalisis(componerTexto(), "completo");
   },
   ajustes: () => irA("configuracion", "#clave-anthropic"),
@@ -1792,8 +1834,44 @@ async function instalarActualizacion() {
   }
 }
 
+// --- Antes de cerrar -----------------------------------------------------------------------
+
+/** ¿Se perdería algo al cerrar? Un análisis o una criba en marcha, o cambios hechos en el texto analizado
+ * (Detectame todavía no guarda la sesión al cerrar). */
+function hayTrabajoSinGuardar() {
+  const modos = ["corrector", "juez"];
+  const enMarcha = modos.some((m) => S.tareas[m] && !S.informes[m]) || LOTE_JUEZ.enCurso;
+  const cambios = S.sucio || S.pilaDeshacer.length > 0 || modos.some((m) => Object.keys(S.ediciones[m] || {}).length > 0);
+  return Boolean(enMarcha || cambios);
+}
+
+/** En la ventana propia, cerrar es apagar: se le dice a la ventana nativa si debe preguntar antes
+ * (detectame/__main__.py, `ApiVentana.aviso_al_cerrar`). Solo se llama cuando cambia. */
+async function avisarCierre() {
+  if (!enVentanaPropia()) return;
+  const valor = hayTrabajoSinGuardar();
+  if (valor === S.avisoCierre) return;
+  S.avisoCierre = valor;
+  const pv = await apiVentana();
+  if (!pv || typeof pv.aviso_al_cerrar !== "function") return;
+  try { await pv.aviso_al_cerrar(valor); } catch (_) { S.avisoCierre = null; /* se reintenta en la próxima vuelta */ }
+}
+
+/** En el navegador, el propio navegador pregunta antes de cerrar la pestaña si hay algo que perder. */
+function preguntarAlSalirDeLaPagina(e) {
+  if (enVentanaPropia() || !hayTrabajoSinGuardar()) return;
+  e.preventDefault();
+  e.returnValue = "";
+}
+
 async function salirAplicacion() {
-  if (!await confirmarPropio("¿Cerrar Detectame?", "Se cerrará la aplicación en este ordenador.", "Cerrar")) return;
+  const detalle = hayTrabajoSinGuardar()
+    ? "Hay un análisis en marcha o cambios en el texto, y Detectame todavía no los guarda al cerrar: se perderán."
+    : "Se cerrará la aplicación en este ordenador.";
+  if (!await confirmarPropio("¿Cerrar Detectame?", detalle, "Cerrar")) return;
+  S.avisoCierre = false;
+  const pv = enVentanaPropia() ? await apiVentana() : null;
+  if (pv && typeof pv.aviso_al_cerrar === "function") { try { await pv.aviso_al_cerrar(false); } catch (_) { /* da igual: se cierra */ } }
   for (const modo of ["corrector", "juez"]) clearInterval(S.sondeos[modo]);
   try { await api("/api/salir", { method: "POST" }); } catch (_) { /* el servidor puede haberse apagado ya */ }
   enviar({ tipo: "principal-cerrada", salir: true });
@@ -1951,7 +2029,12 @@ function enlazar() {
   $("#form-claves").addEventListener("submit", guardarClavesFormulario);
   $("#quitar-anthropic").addEventListener("click", () => quitarClave("anthropic"));
   $("#quitar-pangram").addEventListener("click", () => quitarClave("pangram"));
-  $("#texto-entrada").addEventListener("input", () => { limpiarError(); pedirPresupuesto(); });
+  $("#texto-entrada").addEventListener("input", () => {
+    limpiarError();
+    $("#aviso-entrada").hidden = true;
+    if (!$("#texto-entrada").value.trim()) { S.nombreArchivo[S.vista] = ""; $("#nombre-archivo").textContent = ""; }
+    pedirPresupuesto();
+  });
   const hojaEntrada = $("#texto-entrada");
   hojaEntrada.addEventListener("dragover", (e) => { e.preventDefault(); hojaEntrada.classList.add("encima"); });
   hojaEntrada.addEventListener("dragleave", () => hojaEntrada.classList.remove("encima"));
@@ -2090,6 +2173,9 @@ async function arrancar() {
   abrirCanal();
   rellenarCapas();
   await refrescarEstadoServidor();
+  recuperarBorrador();
+  setInterval(avisarCierre, 1000);
+  window.addEventListener("beforeunload", preguntarAlSalirDeLaPagina);
   for (const modo of ["corrector", "juez"]) {
     const id = leer(clave_tarea(modo));
     if (id) { S.tareas[modo] = id; sondear(modo); }

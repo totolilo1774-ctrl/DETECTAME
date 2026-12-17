@@ -547,3 +547,10 @@ test("mensajeParaAutor: los del servidor y los de la página pasan; los internos
   assert.ok(!N.esFalloInterno(delServidor));
   assert.match(N.MENSAJE_FALLO_INTERNO, /cierra el programa y ábrelo otra vez/);
 });
+
+test("el progreso no promete que se pueda cerrar y no habla de bloques", () => {
+  const t = N.textoProgreso(6, 30);
+  assert.equal(t, "Analizando… 20 % (parte 6 de 30). No cierres Detectame hasta que termine.");
+  assert.equal(N.textoProgreso(0, 3), "Analizando 3 partes… No cierres Detectame hasta que termine.");
+  assert.doesNotMatch(t + N.textoProgreso(0, 3) + N.textoProgreso(0, 1), /pestaña|bloque/);
+});

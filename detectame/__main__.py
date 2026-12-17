@@ -236,6 +236,12 @@ def _arrancar_servidor(puerto: int, entorno: Mapping[str, str] | None, sin_naveg
 ANCHO_RESULTADOS = 560
 ALTO_RESULTADOS = 860
 TITULO_RESULTADOS = "Detectame · Resultados"
+# Lo que pregunta Windows al cerrar la ventana principal con trabajo que se perdería (ver `aviso_al_cerrar`).
+PREGUNTA_AL_CERRAR = (
+    "Hay un análisis en marcha o cambios en el texto que todavía no has llevado a ningún sitio. "
+    "Si cierras Detectame ahora, se pierden. ¿Cerrar de todas formas?"
+)
+LOCALIZACION = {"global.quitConfirmation": PREGUNTA_AL_CERRAR}
 
 
 def _escala_pantalla() -> float:
@@ -266,6 +272,22 @@ class ApiVentana:
         """Asocia la ventana principal: al cerrarse, se cierra también la de resultados."""
         self._principal = principal
         principal.events.closed += self._al_cerrar_principal
+
+    def aviso_al_cerrar(self, preguntar: bool = False) -> bool:
+        """La página avisa de si hay algo que se perdería al cerrar (un análisis en marcha, cambios en el
+        texto). Con eso se enciende o se apaga `confirm_close` de la ventana principal: pywebview lo mira en
+        el momento de cerrar y, si está encendido, Windows enseña su propio diálogo («Aceptar»/«Cancelar»)
+        con `PREGUNTA_AL_CERRAR`.
+
+        Se elige así, y no el evento `closing`, porque no hay que preguntar nada a la página al cerrar: el
+        diálogo nativo sale en el hilo de la ventana, sin esperar a JavaScript (un `evaluate_js` dentro de
+        `closing` puede quedarse colgado si la página no contesta) y sin depender de que la página siga viva.
+        Si la página falla y nunca llama aquí, la ventana se cierra como siempre."""
+        principal = self._principal
+        if principal is None or self._principal_cerrada:
+            return False
+        principal.confirm_close = bool(preguntar)
+        return True
 
     def abrir_resultados(self, de: str = "") -> bool:
         """Abre la ventana de resultados, o la vuelve a enseñar si ya existe."""
@@ -390,7 +412,9 @@ def _abrir_ventana(url: str, puerto: int, entorno: Mapping[str, str] | None) -> 
     # La ventana sale al instante con un aviso; la aplicación tarda unos segundos en estar lista.
     api = ApiVentana(url)
     ventana = webview.create_window(
-        "Detectame", html=PAGINA_CARGANDO, js_api=api, width=1280, height=860, min_size=(900, 600), confirm_close=False,
+        "Detectame", html=PAGINA_CARGANDO, js_api=api, width=1280, height=860, min_size=(900, 600),
+        # Solo pregunta al cerrar cuando la página avisa de que hay algo que perder (`ApiVentana.aviso_al_cerrar`).
+        confirm_close=False, localization=LOCALIZACION,
         zoomable=True,  # Ctrl + rueda agranda el texto
     )
     api._vincular(ventana)
@@ -414,6 +438,7 @@ def _abrir_ventana(url: str, puerto: int, entorno: Mapping[str, str] | None) -> 
         # «Salir» cierra las dos ventanas. Se marca la principal como cerrada antes, para que el aviso
         # de cierre de la de resultados no intente hablar con una ventana a punto de desaparecer.
         api._al_cerrar_principal()
+        ventana.confirm_close = False  # el autor ya ha dicho que sí en «Salir»: no se pregunta otra vez
         try:
             ventana.destroy()
         except Exception:
@@ -459,6 +484,7 @@ def _solo_ventana(url: str) -> bool:
         api = ApiVentana(f"{partes.scheme}://{partes.netloc}")
         api._vincular(webview.create_window(
             "Detectame", url, js_api=api, width=1280, height=860, min_size=(900, 600), zoomable=True,
+            confirm_close=False, localization=LOCALIZACION,
         ))
         webview.start(gui="edgechromium", private_mode=False)
         return True

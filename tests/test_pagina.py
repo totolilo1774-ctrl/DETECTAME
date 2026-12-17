@@ -357,6 +357,20 @@ def test_en_el_rapido_la_tabla_de_capitulos_no_cuenta_hallazgos():
 # --- Arreglos urgentes de la revisión 3 (rama pagina-urgente) -----------------------------
 
 
+def test_ningun_error_interno_llega_tal_cual_al_autor():
+    """Los mensajes de error pasan por `textoDeError` (nucleo.js decide si son del servidor o de la página);
+    un «Cannot read properties of null…» se cambia por uno en español que dice qué hacer."""
+    for nombre in ("app.js", "resultados.js"):
+        codigo = _leer(nombre)
+        assert not re.search(r"\b(e|err)\.message\b", codigo), nombre
+    app = _leer("app.js")
+    funcion = app[app.index("function mostrarError("):app.index("function limpiarError(")]
+    assert "textoDeError(fallo)" in funcion
+    comun = _leer("comun.js")
+    assert "function textoDeError(e)" in comun and "console.error(" in comun
+    assert "error.paraAutor = true" in comun  # los del servidor sí se enseñan tal cual
+
+
 def test_sin_veredicto_se_explica_arriba_con_botones():
     comun = _leer("comun.js")
     assert "Nucleo.motivoSinVeredicto(inf, extra.estado || {})" in comun
@@ -367,3 +381,29 @@ def test_sin_veredicto_se_explica_arriba_con_botones():
     assert "acciones: ACCIONES_SIN_VEREDICTO" in app
     # La frase del lápiz rojo vive en un solo sitio, detrás de la comprobación de que sí hay cifra.
     assert "lápiz rojo" not in comun and "lápiz rojo" not in app
+
+
+def test_el_progreso_no_promete_que_se_pueda_cerrar():
+    for nombre in ("app.js", "nucleo.js", "comun.js"):
+        assert "Puedes cerrar la pestaña" not in _leer(nombre)
+    assert "Nucleo.textoProgreso(t.hecho, t.total)" in _leer("app.js")
+
+
+def test_un_analisis_perdido_al_reabrir_se_dice():
+    app = _leer("app.js")
+    assert "if (e.estado === 404) avisarAnalisisPerdido(); else mostrarError(e);" in app
+    assert '<p id="aviso-entrada" class="aviso" role="status" hidden></p>' in _leer("index.html")
+
+
+def test_la_pagina_avisa_a_la_ventana_antes_de_cerrar():
+    app = _leer("app.js")
+    assert "pv.aviso_al_cerrar(valor)" in app and "setInterval(avisarCierre, 1000)" in app
+    assert 'window.addEventListener("beforeunload", preguntarAlSalirDeLaPagina)' in app
+
+
+def test_el_borrador_se_guarda_sin_claves():
+    app = _leer("app.js")
+    funcion = app[app.index("function guardarBorrador()"):app.index("function recuperarBorrador()")]
+    assert '$("#texto-entrada").value' in funcion and "nivelElegido()" in funcion
+    assert "clave-" not in funcion and "anthropic" not in funcion.lower()
+    assert "recuperarBorrador();" in app

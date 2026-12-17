@@ -198,9 +198,57 @@ def test_cerrar_la_principal_cierra_la_de_resultados(monkeypatch):
     assert principal.scripts == []  # la principal ya no está para recibir avisos
 
 
-def test_la_api_solo_publica_abrir_resultados():
+def test_la_api_solo_publica_abrir_resultados_y_el_aviso_al_cerrar():
     publicos = [n for n in dir(lanzador.ApiVentana("http://x")) if not n.startswith("_")]
-    assert publicos == ["abrir_resultados"]
+    assert publicos == ["abrir_resultados", "aviso_al_cerrar"]
+
+
+def test_la_ventana_pregunta_al_cerrar_solo_si_la_pagina_avisa(monkeypatch):
+    webview = webview_falso(monkeypatch)
+    monkeypatch.setattr(lanzador, "_hay_webview2", lambda: True)
+    monkeypatch.setattr(lanzador, "_arrancar_servidor", lambda *a, **kw: None)
+    monkeypatch.setattr(lanzador, "_parar_servidor", lambda: None)
+    lanzador._abrir_ventana("http://127.0.0.1:8799", 8799, {})
+    (principal,) = webview.ventanas
+    # Al abrir no pregunta; el diálogo de Windows, en español.
+    assert principal.opciones["confirm_close"] is False
+    pregunta = principal.opciones["localization"]["global.quitConfirmation"]
+    assert pregunta == lanzador.PREGUNTA_AL_CERRAR and "se pierden" in pregunta and pregunta.endswith("?")
+    api = principal.js_api
+    assert api.aviso_al_cerrar(True) is True and principal.confirm_close is True
+    assert api.aviso_al_cerrar(False) is True and principal.confirm_close is False
+    principal.events.closed.set()
+    assert api.aviso_al_cerrar(True) is False  # ya cerrada: no se toca
+
+
+def test_salir_no_vuelve_a_preguntar_al_cerrar(monkeypatch):
+    webview = webview_falso(monkeypatch)
+    monkeypatch.setattr(lanzador, "_hay_webview2", lambda: True)
+    monkeypatch.setattr(lanzador, "_arrancar_servidor", lambda *a, **kw: None)
+    monkeypatch.setattr(lanzador, "_parar_servidor", lambda: None)
+    monkeypatch.setattr(lanzador, "_salud_activa", lambda puerto, timeout=0.5: True)
+    monkeypatch.setitem(lanzador._sesion, "token", "tok")
+    hilos = []
+    def start(f=None, *a, **kw):
+        webview.ventanas[0].js_api.aviso_al_cerrar(True)  # la página tenía trabajo a medias…
+        f()
+
+    monkeypatch.setattr(webview, "start", start)
+    real = lanzador.threading.Thread
+
+    class HiloInmediato(real):
+        def start(self):
+            hilos.append(self)
+            super().start()
+
+    monkeypatch.setattr(lanzador.threading, "Thread", HiloInmediato)
+    lanzador._abrir_ventana("http://127.0.0.1:8799", 8799, {})
+    for h in hilos:
+        h.join(timeout=5)
+    (principal,) = webview.ventanas
+    # …pero el autor ya ha confirmado en «Salir» (el servidor se ha apagado): se cierra sin otra pregunta.
+    assert ("destroy",) in principal.llamadas
+    assert principal.confirm_close is False
 
 
 def test_abrir_ventana_pasa_la_api_a_la_principal(monkeypatch):
