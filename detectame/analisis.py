@@ -24,7 +24,7 @@ from detectame.metricas import Coincidencia, MetricasParrafo, Rasgo, buscar_rasg
 from detectame.pangram_cliente import PangramNoDisponible, ResultadoPangram, VentanaPangram, analizar_con_pangram
 from detectame.referencia import BaseReferencia
 from detectame.textos import Tramo, contar_palabras, detectar_capitulos, encontrar_encabezados, trocear
-from detectame.veredicto import Veredicto, componer_veredicto
+from detectame.veredicto import Veredicto, componer_veredicto, motivo_no_fiable
 
 if TYPE_CHECKING:  # el SDK de Anthropic tarda segundos en importarse: solo se carga al usar Claude
     import anthropic
@@ -56,6 +56,8 @@ PRECIOS_USD_POR_MTOK = {
 EUR_POR_USD = 0.92  # cambio aproximado, fijo
 AVISO_PRESUPUESTO = "Coste aproximado: depende del texto, del tipo de cambio y de la tarifa de tu plan."
 AVISO_RAPIDO = "Análisis rápido sin detector entrenado: solo hay cifras de comparación."
+AVISO_RAPIDO_NO_FIABLE = "Análisis rápido: solo hay cifras de comparación."
+AVISO_SIN_LECTURAS_NO_FIABLE = "Sin Pangram, y Claude no pudo leer ningún bloque: solo hay cifras de comparación."
 AVISO_SIN_LECTURAS = "Sin detector entrenado ni Pangram, y Claude no pudo leer ningún bloque: solo hay cifras de comparación."
 AVISO_REENTRENO = "La base ha crecido más de un 10 % desde el último entrenamiento: conviene reentrenar el detector."
 CLAVE_ANTHROPIC_INVALIDA = "La clave de Anthropic no es válida: revísala en Ajustes."
@@ -411,6 +413,9 @@ def analizar(
         _desplazar(b)
 
     predicciones = [p for b in bloques for p in b.predicciones]
+    no_fiable = motivo_no_fiable(deps.detector.medicion, palabras) if deps.detector is not None else None
+    if no_fiable:  # sin cifra del detector: ni la del texto, ni la de los capítulos, ni la de cada fragmento
+        predicciones = []
     pangram, nota_parcial, cobertura = _pangram_global(bloques)
     lectura = _lectura_global(bloques)
     avisos = [a for b in bloques for a in b.avisos_base]
@@ -422,11 +427,14 @@ def analizar(
         avisos.append(AVISO_REENTRENO)
     sin_claude = None
     if lectura is None:
-        sin_claude = AVISO_RAPIDO if nivel == "rapido" else AVISO_SIN_LECTURAS
+        if nivel == "rapido":
+            sin_claude = AVISO_RAPIDO_NO_FIABLE if no_fiable else AVISO_RAPIDO
+        else:
+            sin_claude = AVISO_SIN_LECTURAS_NO_FIABLE if no_fiable else AVISO_SIN_LECTURAS
         lectura = LecturaVerificada(lectura_global="mixto", resumen="", hallazgos=[], descartados=0)
     veredicto = componer_veredicto(
         predicciones or None, pangram, lectura, deps.detector.medicion if deps.detector else None, nota_parcial,
-        sin_claude=sin_claude, pangram_cobertura=cobertura, palabras=palabras,
+        sin_claude=sin_claude, pangram_cobertura=cobertura, palabras=palabras, no_fiable=no_fiable,
     )
     return Informe(
         modo=modo,

@@ -5,7 +5,7 @@ from typing import Literal
 
 from detectame.claude_lector import LecturaVerificada
 from detectame.detector import Medicion, Prediccion
-from detectame.formato import pct, redondear
+from detectame.formato import num, pct, redondear
 from detectame.pangram_cliente import ResultadoPangram
 from detectame.textos import contar_palabras
 
@@ -27,6 +27,13 @@ FIABILIDAD_SIN_MEDIR = (
 )
 FIABILIDAD_SIN_CIFRA = "Este detector todavía no tiene una medición de fiabilidad."
 
+# Freno: por encima de estos límites, medidos al entrenar, el detector propio no da cifra (revisión 3, F2 y
+# F12). «15 % de IA, ± 54 puntos» no le dice nada a nadie.
+MARGEN_MAXIMO = 25.0  # puntos, para el tamaño del texto
+FALSOS_POSITIVOS_MAXIMOS = 0.10  # párrafos humanos tomados por IA en la validación
+NO_FIABLE = "Tu detector propio aún no es fiable, así que no da cifra: al ponerlo a prueba con tu biblioteca, {razones}."
+AVISO_RESPALDO_NO_FIABLE = "Veredicto orientativo de Claude y métricas. La fiabilidad es claramente menor."
+
 
 @dataclass
 class Veredicto:
@@ -44,6 +51,8 @@ class Veredicto:
     # `margen_palabras` palabras. None: sin medir (Pangram, modelo antiguo o sin datos bastantes).
     margen: float | None = None
     margen_palabras: int | None = None
+    # Por qué el detector propio no ha dado cifra aunque está entrenado (`motivo_no_fiable`).
+    detector_no_fiable: str | None = None
 
 
 def margen_para(medicion: Medicion | None, palabras: int | None) -> tuple[float | None, int | None]:
@@ -58,6 +67,23 @@ def margen_para(medicion: Medicion | None, palabras: int | None) -> tuple[float 
         if palabras is not None and tamano <= palabras:
             elegido = [tamano, puntos]
     return float(elegido[1]), int(elegido[0])
+
+
+def motivo_no_fiable(medicion: Medicion | None, palabras: int | None) -> str | None:
+    """Una frase para quien escribe si el detector no es fiable para un texto de este tamaño; None si lo es
+    (o si no se sabe: sin medición no hay con qué frenarlo, y la fiabilidad ya dice «sin medir»)."""
+    if medicion is None:
+        return None
+    razones = []
+    fp = medicion.falsos_positivos_humanos
+    if fp is not None and fp > FALSOS_POSITIVOS_MAXIMOS:
+        razones.append(f"tomó por IA {_articulo(pct(100 * fp), 'el')} de los párrafos escritos por personas")
+    margen, _ = margen_para(medicion, palabras)
+    if margen is not None and margen > MARGEN_MAXIMO:
+        razones.append(f"en 1 de cada 10 pruebas, su cifra se desvió más de {num(margen)} puntos")
+    if not razones:
+        return None
+    return NO_FIABLE.format(razones=" y, ".join(razones) if len(razones) == 2 else razones[0])
 
 
 def _entero(p: float) -> int:
@@ -119,6 +145,7 @@ def componer_veredicto(
     sin_claude: str | None = None,
     pangram_cobertura: tuple[int, int] | None = None,
     palabras: int | None = None,
+    no_fiable: str | None = None,
 ) -> Veredicto:
     """`sin_claude`: aviso que sustituye al del respaldo cuando Claude no ha leído el texto
     (análisis rápido, o todas sus lecturas fallaron); entonces no se atribuye ninguna lectura a Claude.
@@ -145,7 +172,9 @@ def componer_veredicto(
         fuente = "respaldo"
         porcentaje = None
         categoria = SIN_VEREDICTO if sin_claude else lectura.lectura_global
-        aviso = sin_claude or AVISO_RESPALDO
+        aviso = sin_claude or (f"{no_fiable} {AVISO_RESPALDO_NO_FIABLE}" if no_fiable else AVISO_RESPALDO)
+    if no_fiable and fuente == "pangram":
+        aviso = no_fiable
     if nota_parcial:
         nota = nota_parcial if nota_parcial.rstrip()[-1:] in ".…!?" else f"{nota_parcial}."
         aviso = f"{aviso} {nota}" if aviso else nota
@@ -162,4 +191,5 @@ def componer_veredicto(
         pangram_bloques=pangram_cobertura if parcial else None,
         margen=margen,
         margen_palabras=margen_palabras,
+        detector_no_fiable=no_fiable,
     )

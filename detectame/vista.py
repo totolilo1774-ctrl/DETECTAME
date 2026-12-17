@@ -130,7 +130,10 @@ def _veredicto(v: dict) -> dict:
         v["segunda_opinion_texto"] = texto
     categoria = str(v.get("categoria") or "")
     v["categoria"] = categoria
-    v["sin_veredicto_texto"] = SIN_VEREDICTO_TEXTO if categoria == SIN_VEREDICTO else None
+    if categoria == SIN_VEREDICTO:
+        v["sin_veredicto_texto"] = v.get("detector_no_fiable") or SIN_VEREDICTO_TEXTO
+    else:
+        v["sin_veredicto_texto"] = None
     lectura = str(v.get("lectura_claude") or "")
     v["lectura_claude"] = lectura
     v["lectura_claude_texto"] = LECTURAS_CLAUDE.get(lectura, f"Claude, por su parte, lo ve {lectura}.") if lectura else None

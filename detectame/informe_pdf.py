@@ -224,6 +224,7 @@ def _normalizar_veredicto(raw: Mapping) -> dict:
         "pangram_bloques": (bloques[0], bloques[1]) if bloques is not None else None,
         "margen": _a_numero_finito(raw["margen"], "margen") if raw.get("margen") is not None else None,
         "margen_palabras": _a_entero(raw["margen_palabras"], "margen_palabras") if raw.get("margen_palabras") is not None else None,
+        "detector_no_fiable": None if raw.get("detector_no_fiable") is None else str(raw["detector_no_fiable"]),
     }
     return _veredicto(crudo)
 
