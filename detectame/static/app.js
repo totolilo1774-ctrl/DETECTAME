@@ -279,7 +279,7 @@ function pintarResultado() {
   botonDeshacer.disabled = S.pilaDeshacer.length === 0;
   $("#editado").hidden = !hayEdiciones();
   pintarResumen(inf);
-  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, S.vista, S.animarAguja));
+  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, S.vista, S.animarAguja, { estado: estadoServicios(), acciones: ACCIONES_SIN_VEREDICTO }));
   S.animarAguja = false;
   const nivel = Nucleo.nivelDe(inf.veredicto);
   $("#veredicto").classList.toggle("alto", nivel === "alto");
@@ -295,12 +295,33 @@ function pintarResultado() {
   publicarEstado();
 }
 
+/** Lo que el veredicto necesita saber del programa para decir qué hacer cuando no hay cifra. */
+const estadoServicios = () => ({ claude: Boolean(S.servidor.claude), sinConexion: Boolean(S.servidor.sin_conexion) });
+
+/** Botones de «Todavía no puedo darte una cifra». */
+const ACCIONES_SIN_VEREDICTO = {
+  biblioteca: () => {
+    mostrarVista("alimentar");
+    $("#estado-base").open = true; // ahí están «Textos de IA para comparar» y el detector
+    const destino = $("#titulo-textos-ia");
+    destino.scrollIntoView({ block: "start", behavior: desplazamiento() });
+    destino.focus({ preventScroll: true });
+  },
+  completo: () => {
+    document.querySelector('input[name="nivel"][value="completo"]').checked = true;
+    prepararAnalisis(componerTexto(), "completo");
+  },
+  ajustes: () => irA("configuracion", "#clave-anthropic"),
+  reanalizar: () => prepararAnalisis(componerTexto(), informe().nivel),
+};
+
 function pintarSinSeleccion(inf) {
   vaciar($("#fragmento-cuerpo"), S.avisoFragmento
     ? el("p", { class: "aviso" }, S.avisoFragmento)
-    : el("p", { class: "tenue" }, textoSinSeleccion(inf, S.sospechosos.length > 0)));
+    : el("p", { class: "tenue" }, textoSinSeleccion(inf, S.sospechosos.length > 0, estadoServicios())));
 }
 
+/** Lleva al principio del capítulo elegido (no al principio de la página) y deja el foco en su título. */
 function irACapitulo(i) {
   S.capitulo = i;
   pintarCapitulo(i);

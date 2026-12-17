@@ -499,6 +499,40 @@ test("parrafoDePosicion elige el párrafo donde cae la posición", () => {
 });
 // --- Sin veredicto, errores, progreso y nombres de PDF -------------------------------------
 
+const sinCifra = (nivel) => ({ nivel, avisos: [], veredicto: { categoria: "sin veredicto", porcentaje_texto: null } });
+
+test("sin veredicto en el rápido: el motivo es el detector y se ofrece Biblioteca y el completo si hay clave", () => {
+  const conClave = N.motivoSinVeredicto(sinCifra("rapido"), { claude: true });
+  assert.equal(conClave.motivo, "detector");
+  assert.equal(conClave.titulo, "Todavía no puedo darte una cifra");
+  assert.match(conClave.texto, /^No es que tu texto esté limpio/);
+  assert.deepEqual(conClave.acciones, ["biblioteca", "completo"]);
+  assert.deepEqual(N.motivoSinVeredicto(sinCifra("rapido"), { claude: false }).acciones, ["biblioteca", "ajustes"]);
+  assert.deepEqual(N.motivoSinVeredicto(sinCifra("rapido"), { claude: true, sinConexion: true }).acciones, ["biblioteca"]);
+  for (const r of [conClave, N.motivoSinVeredicto(sinCifra("rapido"))]) assert.doesNotMatch(r.texto, /detector propio|bloque|capa/);
+});
+
+test("sin veredicto en el completo: Claude no pudo leer; se ofrece volver a intentarlo", () => {
+  const r = N.motivoSinVeredicto(sinCifra("completo"), { claude: true });
+  assert.equal(r.motivo, "lectura");
+  assert.deepEqual(r.acciones, ["reanalizar", "ajustes"]);
+});
+
+test("con cifra no hay motivo de sin veredicto", () => {
+  const inf = { nivel: "rapido", avisos: [], veredicto: { categoria: "sin conclusión clara", porcentaje_texto: "40 %" } };
+  assert.equal(N.motivoSinVeredicto(inf, { claude: true }), null);
+});
+
+test("el lápiz rojo solo se queda en el bote cuando de verdad se ha medido", () => {
+  const sin = N.textoSinSeleccion(sinCifra("rapido"), false);
+  assert.doesNotMatch(sin, /lápiz rojo/);
+  assert.match(sin, /Sin tu detector preparado no puedo señalar fragmentos/);
+  assert.doesNotMatch(N.textoSinSeleccion(sinCifra("completo"), false), /lápiz rojo/);
+  const medido = { nivel: "rapido", avisos: [], veredicto: { categoria: "pocas señales de IA", porcentaje_texto: "8 %" } };
+  assert.match(N.textoSinSeleccion(medido, false), /lápiz rojo se queda en el bote/);
+  assert.match(N.textoSinSeleccion(medido, true), /^Pulsa un subrayado/);
+});
+
 test("mensajeParaAutor: los del servidor y los de la página pasan; los internos de JavaScript, no", () => {
   const delServidor = Object.assign(new Error("La clave de Anthropic no es válida."), { estado: 400 });
   assert.equal(N.mensajeParaAutor(delServidor), "La clave de Anthropic no es válida.");

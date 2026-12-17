@@ -62,7 +62,7 @@ function pintarTodo() {
   }
   $("#espera").hidden = true;
   $("#contenido").hidden = false;
-  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, P.vista, P.animar));
+  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, P.vista, P.animar, { estado: { claude: P.claude, sinConexion: P.sinConexion } }));
   P.animar = false;
   $("#veredicto").classList.toggle("alto", Nucleo.nivelDe(inf.veredicto) === "alto");
   const resumen = nodosResumen(inf, (indice) => enviar({ tipo: "capitulo", vista: P.vista, generacion: P.generacion, indice }));
@@ -133,7 +133,7 @@ function pintarFragmento() {
   if (!obj) {
     const texto = P.sospechosos.length
       ? "Elige un fragmento de la lista o pulsa un subrayado del texto para ver por qué."
-      : textoSinSeleccion(inf, false);
+      : textoSinSeleccion(inf, false, { claude: P.claude, sinConexion: P.sinConexion });
     vaciar(cuerpo, P.aviso ? el("p", { class: "aviso" }, P.aviso) : el("p", { class: "tenue" }, texto));
   } else {
     const seleccion = { ...P.seleccion };

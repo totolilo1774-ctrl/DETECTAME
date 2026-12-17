@@ -129,16 +129,8 @@ function seccion(titulo, lineas, clase = null) {
   return [el("h4", {}, titulo), ...lista.map((l) => el("p", { class: clase }, l))];
 }
 
-/** Qué decir en el panel del fragmento cuando no hay nada elegido. */
-function textoSinSeleccion(inf, haySospechosos) {
-  if (haySospechosos) return "Pulsa un subrayado o un porcentaje del margen para ver por qué.";
-  const basePequena = inf.avisos.some((a) => a.startsWith("Base de referencia pequeña"));
-  if (basePequena) {
-    return "No hay ningún fragmento señalado, pero eso aún no significa nada: con la base de referencia casi vacía no hay con qué comparar. "
-      + "Añade libros en «Biblioteca» o lanza el análisis completo.";
-  }
-  return "No hay ningún fragmento señalado en este texto. El lápiz rojo se queda en el bote.";
-}
+/** Qué decir en el panel del fragmento cuando no hay nada elegido (nucleo.js). `estado`: {claude, sinConexion}. */
+const textoSinSeleccion = (inf, haySospechosos, estado = {}) => Nucleo.textoSinSeleccion(inf, haySospechosos, estado);
 
 /** Bloque del resumen del libro, o null si no hay nada que resumir. */
 function nodosResumen(inf, alElegirCapitulo) {
@@ -176,21 +168,53 @@ function nodosTipometro(valor, animar) {
     aguja);
 }
 
+/** Rótulos de los botones que acompañan a «Todavía no puedo darte una cifra». */
+const BOTONES_SIN_VEREDICTO = {
+  biblioteca: "Preparar mi detector en Biblioteca",
+  completo: "Analizar con explicaciones de Claude",
+  ajustes: "Poner la clave en Ajustes",
+  reanalizar: "Volver a intentarlo",
+};
+
+/** Aviso grande cuando no hay cifra: por qué y qué hacer, con un botón para cada camino. `acciones`: {nombre:
+ * función}; los caminos sin función (la ventana de resultados no tiene Biblioteca) no se pintan. */
+function nodosSinVeredicto(motivo, acciones = {}) {
+  const botones = motivo.acciones.filter((a) => typeof acciones[a] === "function").map((a) => el("button", {
+    type: "button", class: "boton secundario", dataset: { accion: a }, onclick: acciones[a],
+  }, BOTONES_SIN_VEREDICTO[a]));
+  return el("div", { class: "sin-veredicto", role: "note" },
+    el("p", { class: "categoria titulo-sin-veredicto" }, motivo.titulo),
+    el("p", { class: "texto-sin-veredicto" }, motivo.texto),
+    botones.length ? el("p", { class: "fila-controles acciones-sin-veredicto" }, botones) : null);
+}
+
+/** «margen sin medir» no le dice nada a un escritor: mientras no haya margen, no se dice (la explicación
+ * sigue en «Cómo se ha calculado»). */
+const margenVisible = (texto) => (texto && !/sin medir/i.test(texto) ? texto : null);
+
+/** «Fuente: detector propio» → «Fuente: tu detector». El resto de fuentes se dicen igual. */
+const nombreFuente = (t) => (t === "detector propio" ? "tu detector" : t);
+
 /** El veredicto: primero en palabras («Sin conclusión clara»…), después la cifra con su margen de error al
- * lado y el tipómetro; la fiabilidad en letra pequeña; lo demás, en notas. Todo llega redactado del servidor. */
-function nodosVeredicto(inf, vista, animar = false) {
+ * lado y el tipómetro; la fiabilidad en letra pequeña; lo demás, en notas. Todo llega redactado del servidor.
+ * Sin cifra, arriba y en grande, por qué no la hay y qué hacer (`extra.estado`: {claude, sinConexion};
+ * `extra.acciones`: funciones de los botones). */
+function nodosVeredicto(inf, vista, animar = false, extra = {}) {
   const v = inf.veredicto;
+  const sinVeredicto = Nucleo.motivoSinVeredicto(inf, extra.estado || {});
   const valor = Nucleo.valorAguja(v);
   const nivel = Nucleo.nivelDe(v);
-  const lectura = el("div", { class: `lectura-veredicto${nivel ? ` ${nivel}` : ""}` });
+  const lectura = el("div", { class: `lectura-veredicto${nivel ? ` ${nivel}` : ""}${sinVeredicto ? " sin-cifra" : ""}` });
   if (v.porcentaje_texto) {
     // append() escribe «null» si le llega un null: se filtran las piezas que no tocan.
     lectura.append(...[
       v.etiqueta ? el("p", { class: "categoria etiqueta-veredicto" }, v.etiqueta) : null,
       el("p", { class: "cifra" }, v.porcentaje_texto, el("span", { class: "de-ia" }, " de IA"),
-        v.margen_texto ? el("span", { class: "margen-cifra" }, ` ${v.margen_texto}`) : null),
+        margenVisible(v.margen_texto) ? el("span", { class: "margen-cifra" }, ` ${margenVisible(v.margen_texto)}`) : null),
       v.etiqueta ? null : el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)),
     ].filter(Boolean));
+  } else if (sinVeredicto) {
+    lectura.append(nodosSinVeredicto(sinVeredicto, extra.acciones));
   } else {
     lectura.append(el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
   }
@@ -200,10 +224,11 @@ function nodosVeredicto(inf, vista, animar = false) {
   if (v.zona_gris_nota) alertas.push(el("p", { class: "aviso zona-gris" }, v.zona_gris_nota));
   if (v.discrepancia) alertas.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
   const detalles = [];
-  if (v.fiabilidad) detalles.push(el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad del detector propio. "), v.fiabilidad));
+  if (v.fiabilidad) detalles.push(el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad de tu detector. "), v.fiabilidad));
   if (v.margen_nota) detalles.push(el("p", { class: "tenue margen-nota" }, v.margen_nota));
-  if (v.fuente_texto) detalles.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
-  if (v.sin_veredicto_texto) detalles.push(el("p", {}, v.sin_veredicto_texto));
+  if (v.fuente_texto) detalles.push(el("p", { class: "fuente" }, `Fuente: ${nombreFuente(v.fuente_texto)}`));
+  // Sin cifra, el motivo ya va arriba y en grande (y en palabras de escritor).
+  if (v.sin_veredicto_texto && !sinVeredicto) detalles.push(el("p", {}, v.sin_veredicto_texto));
   if (v.segunda_opinion_texto) detalles.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
   if (v.aviso) detalles.push(el("p", { class: "aviso" }, v.aviso));
   if (v.lectura_claude_texto) detalles.push(el("p", { class: "tenue" }, v.lectura_claude_texto));

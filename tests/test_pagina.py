@@ -92,7 +92,7 @@ def test_el_juez_lleva_el_aviso_de_uso_en_las_dos_ventanas():
 
 
 def test_veredicto_en_pantalla_rotula_la_fiabilidad():
-    assert '"Fiabilidad del detector propio. "' in _leer("comun.js")
+    assert '"Fiabilidad de tu detector. "' in _leer("comun.js")
 
 
 def test_configuracion_tiene_condiciones_y_privacidad():
@@ -353,3 +353,17 @@ def test_en_el_navegador_los_resultados_no_se_abren_solos():
 def test_en_el_rapido_la_tabla_de_capitulos_no_cuenta_hallazgos():
     assert 'inf.nivel === "rapido" ? "—" : String(c.hallazgos)' in _leer("comun.js")
 
+
+# --- Arreglos urgentes de la revisión 3 (rama pagina-urgente) -----------------------------
+
+
+def test_sin_veredicto_se_explica_arriba_con_botones():
+    comun = _leer("comun.js")
+    assert "Nucleo.motivoSinVeredicto(inf, extra.estado || {})" in comun
+    assert "nodosSinVeredicto(sinVeredicto, extra.acciones)" in comun
+    app = _leer("app.js")
+    for accion in ("biblioteca:", "completo:", "ajustes:", "reanalizar:"):
+        assert accion in app[app.index("const ACCIONES_SIN_VEREDICTO"):]
+    assert "acciones: ACCIONES_SIN_VEREDICTO" in app
+    # La frase del lápiz rojo vive en un solo sitio, detrás de la comprobación de que sí hay cifra.
+    assert "lápiz rojo" not in comun and "lápiz rojo" not in app

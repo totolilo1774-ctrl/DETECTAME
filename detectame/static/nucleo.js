@@ -478,6 +478,69 @@
 
   // --- Sin veredicto, errores, progreso y nombres de archivo ----------------------------------
 
+  /** Categoría que da el servidor cuando no hay cifra (veredicto.SIN_VEREDICTO). */
+  const SIN_VEREDICTO = "sin veredicto";
+
+  /** Por qué no hay cifra y qué hacer, en palabras de escritor; null si hay veredicto.
+   * `motivo`: «detector» (análisis rápido sin el detector preparado) o «lectura» (completo, pero Claude no
+   * pudo leer nada y tampoco hay detector ni Pangram). `acciones`: botones que ofrecer, en orden:
+   * «biblioteca» (preparar el detector), «completo» (analizar con explicaciones), «ajustes» (poner la clave)
+   * y «reanalizar» (volver a intentarlo). */
+  function motivoSinVeredicto(inf, { claude = false, sinConexion = false } = {}) {
+    const v = (inf && inf.veredicto) || {};
+    if (v.categoria !== SIN_VEREDICTO || v.porcentaje_texto) return null;
+    const completoDisponible = claude && !sinConexion;
+    if (inf.nivel === "completo") {
+      return {
+        motivo: "lectura",
+        titulo: "Esta vez no hay cifra",
+        texto: "Claude no ha podido leer el texto y tu detector todavía no está preparado, así que no tengo con qué medirlo. "
+          + "Suele ser cosa de la conexión o de la clave: vuelve a intentarlo dentro de un rato y, si se repite, revisa la clave en Ajustes.",
+        acciones: ["reanalizar", "ajustes"],
+      };
+    }
+    let siguiente;
+    let acciones;
+    if (completoDisponible) {
+      siguiente = "Tienes dos caminos: añadir en Biblioteca textos escritos por tres IA distintas (los ejemplos que trae Detectame y otros de ChatGPT y Gemini, por ejemplo) para que tu detector aprenda, "
+        + "o pedir el análisis completo, en el que Claude lee el texto y explica cada marca (cuesta unos céntimos).";
+      acciones = ["biblioteca", "completo"];
+    } else if (sinConexion) {
+      siguiente = "Añade en Biblioteca textos escritos por tres IA distintas (los ejemplos que trae Detectame y otros de ChatGPT y Gemini, por ejemplo) para que tu detector aprenda. "
+        + "El análisis completo, con Claude, está apagado porque trabajas sin conexión.";
+      acciones = ["biblioteca"];
+    } else {
+      siguiente = "Añade en Biblioteca textos escritos por tres IA distintas (los ejemplos que trae Detectame y otros de ChatGPT y Gemini, por ejemplo) para que tu detector aprenda, "
+        + "o pon tu clave de Anthropic en Ajustes y pide el análisis completo, en el que Claude lee el texto y explica cada marca.";
+      acciones = ["biblioteca", "ajustes"];
+    }
+    return {
+      motivo: "detector",
+      titulo: "Todavía no puedo darte una cifra",
+      texto: `No es que tu texto esté limpio: es que me falta aprender cómo escribe una IA. ${siguiente}`,
+      acciones,
+    };
+  }
+
+  /** Qué decir en el panel del fragmento cuando no hay nada elegido. El lápiz rojo solo se queda en el bote
+   * cuando de verdad se ha podido medir y no hay nada. */
+  function textoSinSeleccion(inf, haySospechosos, estado = {}) {
+    if (haySospechosos) return "Pulsa un subrayado o un porcentaje del margen para ver por qué.";
+    const sinVeredicto = motivoSinVeredicto(inf, estado);
+    if (sinVeredicto && sinVeredicto.motivo === "detector") {
+      return "Sin tu detector preparado no puedo señalar fragmentos con fundamento. Que no haya subrayados no quiere decir que el texto esté limpio.";
+    }
+    if (sinVeredicto) {
+      return "Como no se ha podido leer el texto, no hay fragmentos señalados. Que no haya subrayados no quiere decir que el texto esté limpio.";
+    }
+    const basePequena = ((inf && inf.avisos) || []).some((a) => a.startsWith("Base de referencia pequeña"));
+    if (basePequena) {
+      return "No hay ningún fragmento señalado, pero eso aún no significa nada: con la biblioteca casi vacía no hay con qué comparar. "
+        + "Añade libros en «Biblioteca» o lanza el análisis completo.";
+    }
+    return "No hay ningún fragmento señalado en este texto. El lápiz rojo se queda en el bote.";
+  }
+
   /** Lo que se le dice al autor cuando algo falla. Los mensajes del servidor (llevan `estado`) y los que
    * redacta la propia página (`paraAutor`, o un texto suelto) se enseñan tal cual; cualquier otro es un
    * fallo interno de JavaScript, en inglés técnico, y se sustituye por uno que diga qué hacer. */
@@ -491,7 +554,7 @@
   const esFalloInterno = (e) => mensajeParaAutor(e) === MENSAJE_FALLO_INTERNO && typeof e !== "string";
 
   return {
-    MENSAJE_FALLO_INTERNO, mensajeParaAutor, esFalloInterno,
+    SIN_VEREDICTO, motivoSinVeredicto, textoSinSeleccion, MENSAJE_FALLO_INTERNO, mensajeParaAutor, esFalloInterno,
     LIBROS_POR_TANDA, filtrarLibros, librosVisibles,
     MAXIMO_DESHACER, solapa, mapaPosiciones, convertirPosiciones, informeAUtf16, informeACodigos,
     parrafos, trocear, cita, listaSospechosos, objetoDe, motivoDeMarca, motivoBreve, nombreSubrayado,
