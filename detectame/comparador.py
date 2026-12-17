@@ -24,6 +24,10 @@ DIRECCIONES_FIJAS = {
     "longitud_media_frase": "ambos",
 }
 FACTOR_RASGO = 3.0
+# La dirección se toma de los textos de IA solo si su mediana se separa de la humana al menos esta parte
+# del rango intercuartílico humano; si no, la del diseño. Con medianas casi iguales (0,589 y 0,562) la
+# «variedad de las frases» pasaba a ser señal de IA y castigaba a Larra (revisión 3, F8).
+DIFERENCIA_MINIMA_DIRECCION = 0.25
 # Una sola aparición no es indicio: en un texto corto, cualquier giro raro supera el triple de su
 # frecuencia humana con salir una vez («sin duda alguna» en el Quijote, revisión 3, F6).
 MIN_APARICIONES_RASGO = 2
@@ -168,8 +172,10 @@ def direccion_ia(base: BaseReferencia, metrica: str) -> Literal["bajo", "alto", 
     ):
         control = base.mediana(metrica, CAPA_CONTROL)
         humana = base.mediana(metrica)
-        if control is not None and humana is not None:
-            return "bajo" if control < humana else "alto"
+        q1, q3 = base.cuantil(metrica, 0.25), base.cuantil(metrica, 0.75)
+        if control is not None and humana is not None and q1 is not None and q3 is not None:
+            if abs(control - humana) >= DIFERENCIA_MINIMA_DIRECCION * (q3 - q1) and control != humana:
+                return "bajo" if control < humana else "alto"
     return DIRECCIONES_FIJAS[metrica]
 
 

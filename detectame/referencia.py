@@ -741,6 +741,13 @@ class BaseReferencia:
             return None
         return 100.0 * (len(valores) - bisect.bisect_left(valores, valor)) / len(valores)
 
+    def cuantil(self, metrica: str, q: float, capa: str | None = None) -> float | None:
+        """El valor por debajo del cual queda la fracción `q` de los párrafos (el más cercano, sin interpolar)."""
+        valores = self._valores_ordenados(metrica, capa)
+        if not valores:
+            return None
+        return valores[min(len(valores) - 1, max(0, round(q * (len(valores) - 1))))]
+
     def mediana(self, metrica: str, capa: str | None = None) -> float | None:
         valores = self._valores_ordenados(metrica, capa)
         if not valores:

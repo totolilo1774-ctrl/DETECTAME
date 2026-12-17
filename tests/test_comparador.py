@@ -444,3 +444,21 @@ def test_una_sola_aparicion_de_un_rasgo_ausente_tampoco(base):
 def test_dos_apariciones_siguen_necesitando_el_triple(base_donde_no_solo_es_comun):
     c = [Coincidencia("no_solo_sino", Tramo(0, 7, "No solo"))] * 2  # 2 en 30.000 palabras, menos que en la base
     assert comparar([], c, cargar_rasgos(), 30_000, base_donde_no_solo_es_comun)[0] == []
+
+
+# --- Dirección desde la IA solo con una diferencia clara (revisión 3, F8) ---------------------
+
+def test_diferencia_minima_con_el_control_usa_la_direccion_fija(base_grande):
+    from detectame.comparador import direccion_ia
+    # Humanos: variación de 0,3 a 0,9 (mediana 0,6; cuartiles 0,45 y 0,75). IA: 0,63, apenas por encima.
+    _control(base_grande, {"variacion_frases": 0.63, "longitud_media_frase": 15.5})
+    assert direccion_ia(base_grande, "variacion_frases") == "bajo"
+    assert direccion_ia(base_grande, "longitud_media_frase") == "ambos"
+
+
+def test_diferencia_clara_con_el_control_fija_la_direccion(base_grande):
+    from detectame.comparador import DIFERENCIA_MINIMA_DIRECCION, direccion_ia
+    assert DIFERENCIA_MINIMA_DIRECCION == 0.25
+    _control(base_grande, {"variacion_frases": 0.7, "longitud_media_frase": 12.0})  # 0,1 > 0,3 / 4; 3 > 7,5 / 4
+    assert direccion_ia(base_grande, "variacion_frases") == "alto"
+    assert direccion_ia(base_grande, "longitud_media_frase") == "bajo"
