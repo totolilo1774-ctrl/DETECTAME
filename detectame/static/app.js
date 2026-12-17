@@ -152,7 +152,9 @@ function limpiarError() {
 function colocarConfirmacion() {
   const caja = $("#confirmar");
   if (visible($("#entrada"))) {
-    const fila = $("#boton-analizar").closest(".fila-controles");
+    // El botón vive en «.lanzar-pliego» desde la 3.2.0; se acepta también la fila antigua.
+    const boton = $("#boton-analizar");
+    const fila = boton.closest(".lanzar-pliego, .fila-controles") || boton;
     if (caja.nextElementSibling !== fila) fila.before(caja);
   } else {
     const barra = $("#resultado .barra-herramientas");
