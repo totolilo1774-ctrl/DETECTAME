@@ -11,7 +11,7 @@ import statistics
 from datetime import datetime
 from types import SimpleNamespace
 
-from detectame.detector import Contribucion, Medicion, Prediccion, _redactar
+from detectame.detector import Contribucion, Medicion, Prediccion, _redactar, _redactar_humano
 from detectame.formato import entre_comillas
 from detectame.metricas import buscar_rasgos, cargar_rasgos
 from detectame.textos import contar_palabras, dividir_en_frases, dividir_en_parrafos
@@ -195,6 +195,10 @@ class DetectorDemo:
         resultado = []
         for m in metricas:
             p = _uniformidad(m.tramo.texto)
+            if p < 0.5:  # como el detector de verdad: por debajo de la mitad, lo que lo aleja de la IA
+                contribuciones = [Contribucion("variacion_frases", "la variedad de las frases", 70.0)]
+                resultado.append(Prediccion(m.tramo, p, contribuciones, _redactar_humano(p, contribuciones)))
+                continue
             contribuciones = [
                 Contribucion("variacion_frases", "la uniformidad de las frases", 60.0),
                 Contribucion("riqueza_lexica", "la pobreza de vocabulario", 25.0),

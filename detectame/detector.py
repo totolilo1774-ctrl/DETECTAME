@@ -317,6 +317,25 @@ def _cabeza(probabilidad: float) -> str:
     return f"{num(p)} % IA."
 
 
+def _redactar_humano(probabilidad: float, contribuciones: list[Contribucion]) -> str:
+    """Por debajo del 50 %: lo que aleja el fragmento de la IA, o solo la cifra si nada lo aleja.
+    Decir aquí lo que empuja hacia la IA se leería al revés («Menos del 1 % IA. El 100 % del peso
+    viene de…», revisión 3, F10)."""
+    cabeza = _cabeza(probabilidad)
+    if not contribuciones:
+        return cabeza
+    primero, *resto = contribuciones
+    partes = [f"{primero.nombre} ({_articulo_pct(primero.peso)} del peso)"]
+    partes += [f"{c.nombre} ({_articulo_pct(c.peso)})" for c in resto]
+    lista = partes[0] if len(partes) == 1 else ", ".join(partes[:-1]) + " y " + partes[-1]
+    return f"{cabeza} Lo que más lo aleja de la IA: {lista}."
+
+
+def _articulo_pct(peso: float) -> str:
+    texto = pct(peso)
+    return texto if texto.startswith("menos") else f"el {texto}"
+
+
 def _redactar(probabilidad: float, contribuciones: list[Contribucion]) -> str:
     cabeza = _cabeza(probabilidad)
     if not contribuciones:
@@ -504,6 +523,9 @@ class Detector:
         resultado = []
         for m, p, fila, zf in zip(metricas, probabilidades, empujes, z):
             p = float(p)
+            if p < 0.5:
+                resultado.append(self._prediccion_humana(m, p, fila, zf, es_rasgo))
+                continue
             positivos = np.where(fila > 0)[0]
             total = float(fila[positivos].sum())
             orden = sorted(positivos, key=lambda j: -fila[j])[:3]
@@ -514,3 +536,18 @@ class Detector:
             contribuciones = [c for c in contribuciones if c.peso >= PESO_MIN]
             resultado.append(Prediccion(m.tramo, p, contribuciones, _redactar(p, contribuciones)))
         return resultado
+
+    def _prediccion_humana(
+        self, m: MetricasParrafo, p: float, fila: np.ndarray, zf: np.ndarray, es_rasgo: np.ndarray
+    ) -> Prediccion:
+        """Lo que aleja de la IA: solo las medidas con empuje negativo. Los rasgos de la lista no se citan
+        aquí: son giros de IA, y que su presencia o su ausencia «aleje de la IA» no es una prueba."""
+        negativos = [j for j in np.where((fila < 0) & ~es_rasgo)[0]]
+        total = float(-fila[negativos].sum()) if negativos else 0.0
+        orden = sorted(negativos, key=lambda j: fila[j])[:3]
+        contribuciones = [
+            Contribucion(self._features[j], self._nombre(self._features[j], float(zf[j]), []), 100.0 * float(-fila[j]) / total)
+            for j in orden
+        ]
+        contribuciones = [c for c in contribuciones if c.peso >= PESO_MIN]
+        return Prediccion(m.tramo, p, contribuciones, _redactar_humano(p, contribuciones))

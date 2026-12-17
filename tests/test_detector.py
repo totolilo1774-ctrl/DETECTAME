@@ -284,6 +284,7 @@ def test_sin_empuje_hacia_ia_no_hay_contribuciones(detector_entrenado):
     humano = _grupo({"variacion_frases": 0.9, "riqueza_lexica": 0.85, "inicios_repetidos": 0.0, "longitud_media_frase": 10.0})
     # Con todos los coeficientes a cero ningún rasgo empuja hacia la IA
     detector_entrenado._coef = np.zeros_like(detector_entrenado._coef)
+    detector_entrenado._intercepto = 1.0  # por encima del 50 % (por debajo se explica lo que lo aleja de la IA)
     [p] = detector_entrenado.predecir([humano], [], cargar_rasgos())
     assert p.contribuciones == []
     assert p.texto.endswith("IA. Ningún rasgo empuja hacia la IA en este fragmento.")
@@ -344,6 +345,7 @@ def test_metrica_se_nombra_por_el_signo_del_valor(detector_entrenado):
         {"variacion_frases": 0.5, "riqueza_lexica": 0.5},
     )
     # variación por encima de la media y riqueza por debajo, ambas con coeficiente negativo
+    detector_entrenado._intercepto = 1.0  # por encima del 50 %: se explica lo que empuja hacia la IA
     g = _grupo({"variacion_frases": 0.9, "riqueza_lexica": 0.3, "inicios_repetidos": 0, "longitud_media_frase": 0})
     [p] = detector_entrenado.predecir([g], [], cargar_rasgos())
     nombres = {c.clave: c.nombre for c in p.contribuciones}
@@ -560,3 +562,49 @@ def test_json_guarda_la_version_de_medida(base_sintetica, tmp_path):
     entrenar(base_sintetica, tmp_path / "modelo.joblib")
     inf = json.loads((tmp_path / "modelo.json").read_text(encoding="utf-8"))["inferencia"]
     assert inf["version_medida"] == VERSION_MEDIDA and inf["metricas"] == list(LISTA)
+
+# --- Fragmentos con poca probabilidad: lo que lo aleja de la IA (revisión 3, F10) ----------
+
+
+def test_resultado_humano_explica_lo_que_lo_aleja_de_la_ia(detector_entrenado):
+    _fijar_modelo(
+        detector_entrenado,
+        {"inicios_repetidos": 1.0, "variacion_frases": -1.0},
+        {"inicios_repetidos": 0.3, "variacion_frases": 0.5},
+    )
+    g = _grupo({"variacion_frases": 0.9, "riqueza_lexica": 0, "inicios_repetidos": 0.0, "longitud_media_frase": 0})
+    [p] = detector_entrenado.predecir([g], [], cargar_rasgos())
+    assert p.probabilidad_ia < 0.5
+    assert p.texto == (
+        "33 % IA. Lo que más lo aleja de la IA: la variedad de las frases (el 57 % del peso) "
+        "y la variedad al empezar las frases (el 43 %)."
+    )
+    assert "viene de" not in p.texto
+
+
+def test_resultado_humano_no_cita_lo_que_empuja_hacia_la_ia(detector_entrenado):
+    # El caso de la revisión: «Menos del 1 % IA. El 100 % del peso viene de la variedad al empezar las frases».
+    _fijar_modelo(detector_entrenado, {"inicios_repetidos": -1.0}, {"inicios_repetidos": 0.3})
+    detector_entrenado._intercepto = -5.0
+    g = _grupo({"variacion_frases": 0, "riqueza_lexica": 0, "inicios_repetidos": 0.0, "longitud_media_frase": 0})
+    [p] = detector_entrenado.predecir([g], [], cargar_rasgos())
+    assert p.texto == "Menos del 1 % IA."
+    assert p.contribuciones == []
+
+
+def test_resultado_humano_no_atribuye_a_un_rasgo_de_ia_lo_humano(detector_entrenado):
+    # Si el detector aprendió «cabe destacar = humano», no se dice que «cabe destacar» lo aleja de la IA.
+    _fijar_modelo(detector_entrenado, {"rasgo:cabe_destacar": -2.0})
+    cs = [Coincidencia("cabe_destacar", Tramo(5, 10, "c"))]
+    g = _grupo({"variacion_frases": 0, "riqueza_lexica": 0, "inicios_repetidos": 0, "longitud_media_frase": 0})
+    [p] = detector_entrenado.predecir([g], cs, cargar_rasgos())
+    assert p.probabilidad_ia < 0.5 and "cabe destacar" not in p.texto
+
+
+def test_detector_de_demostracion_no_se_lee_al_reves():
+    from detectame.demo import DetectorDemo
+    variado = "Sí. Luego, cuando cayó la tarde sobre el pueblo, salimos todos a la plaza a esperar. No vino nadie."
+    [p] = DetectorDemo().predecir([MetricasParrafo(Tramo(0, len(variado), variado), 20, {})], [], [])
+    assert p.probabilidad_ia < 0.5
+    assert "viene de" not in p.texto and "uniformidad" not in p.texto
+    assert "Lo que más lo aleja de la IA: la variedad de las frases" in p.texto
