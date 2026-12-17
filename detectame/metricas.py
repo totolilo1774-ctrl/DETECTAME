@@ -84,7 +84,9 @@ PALABRAS_GRAMATICALES = frozenset("""
 """.split())
 MIN_FRASES_INICIOS = 4
 MIN_FRASES_LONGITUD = 2
-_INICIO_DIALOGO = re.compile(r"[—–-]\s*\w")
+# Raya, barra horizontal, semirraya o guion, y detrás texto o el signo con que empieza la réplica:
+# «—¿Cómo?», «—¡Cierto!», «—«Vuelva…»», «—…y entonces», «― Pase», «– ¿Pase?».
+_INICIO_DIALOGO = re.compile(r"[—―–-]\s*(?:[¿¡«\"“'(…]|\.\.\.|\w)")
 
 
 @dataclass(frozen=True)
@@ -115,7 +117,7 @@ _PRIMERA_PALABRA = re.compile(r"[^\W\d_]+")
 
 
 def es_dialogo(parrafo: str) -> bool:
-    """Línea de diálogo con raya (o guion): empieza por «—», «–» o «-» seguido de texto."""
+    """Línea de diálogo con raya (o guion): empieza por «—», «―», «–» o «-» seguido de texto o de «¿», «¡», ««», «…»."""
     return _INICIO_DIALOGO.match(parrafo.lstrip()) is not None
 
 

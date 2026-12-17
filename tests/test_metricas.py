@@ -279,3 +279,35 @@ def test_metricas_parrafo_sin_detalle_sigue_funcionando():
     from detectame.textos import Tramo
     m = MetricasParrafo(Tramo(0, 1, "x"), 1, {})
     assert m.detalle is None
+
+
+@pytest.mark.parametrize("linea", [
+    "—¿Cómo?",
+    "—¡Cierto, cierto!",
+    "—«Vuelva usted mañana», me dijo.",
+    "—…y entonces se fue.",
+    "—...y entonces se fue.",
+    "— ¿Os burláis?",
+    "―Pase usted.",
+    "―¿Pase?",
+    "– Pase usted.",
+    "– ¿Pase?",
+    "-¡Vaya!",
+    "—(Calla) Ya voy.",
+    "—“Nunca”, dijo.",
+])
+def test_dialogo_que_empieza_por_signo_o_barra(linea):
+    from detectame.metricas import es_dialogo
+    assert es_dialogo(linea)
+
+
+@pytest.mark.parametrize("linea", ["- ", "—", "– ", "Una frase normal.", "¿Cómo?", "—, dijo"])
+def test_no_es_dialogo(linea):
+    from detectame.metricas import es_dialogo
+    assert not es_dialogo(linea)
+
+
+def test_preguntas_de_dialogo_no_cuentan_como_frases_cortas():
+    t = "—¿Cómo?\n\n—¿Os burláis?\n\n—¡Cierto!\n\nEl hombre cruzó la calle despacio. Luego se sentó en el banco de siempre."
+    m = _uno(t)
+    assert m.valores["longitud_media_frase"] == 7.0 and m.detalle.frases == 2
