@@ -311,3 +311,11 @@ def test_preguntas_de_dialogo_no_cuentan_como_frases_cortas():
     t = "—¿Cómo?\n\n—¿Os burláis?\n\n—¡Cierto!\n\nEl hombre cruzó la calle despacio. Luego se sentó en el banco de siempre."
     m = _uno(t)
     assert m.valores["longitud_media_frase"] == 7.0 and m.detalle.frases == 2
+
+
+def test_subrayado_del_conector_empieza_en_la_palabra():
+    from detectame.metricas import buscar_rasgos, cargar_rasgos
+    texto = "Llegó tarde a casa.\n\nAdemás, no traía el pan. Fue un día largo! Asimismo, llovía."
+    cs = [c for c in buscar_rasgos(texto, cargar_rasgos()) if c.rasgo_id == "muletillas_conectores"]
+    assert [c.tramo.texto for c in cs] == ["Además,", "Asimismo,"]
+    assert all(texto[c.tramo.inicio:c.tramo.fin] == c.tramo.texto for c in cs)

@@ -50,6 +50,16 @@ def _compilar(patron: str) -> re.Pattern:
     return re.compile(patron, re.IGNORECASE | re.MULTILINE)
 
 
+_PUNTUACION_PREVIA = frozenset(".!?…;:,")
+
+
+def _saltar_puntuacion(texto: str, ini: int, fin: int) -> int:
+    """Algunos patrones exigen el final de la frase anterior («. Además,»); el subrayado empieza en la palabra."""
+    while ini < fin and (texto[ini].isspace() or texto[ini] in _PUNTUACION_PREVIA):
+        ini += 1
+    return ini
+
+
 def buscar_rasgos(texto: str, rasgos: list[Rasgo]) -> list[Coincidencia]:
     """Una coincidencia por aparición de un rasgo, ordenadas por posición.
 
@@ -63,6 +73,7 @@ def buscar_rasgos(texto: str, rasgos: list[Rasgo]) -> list[Coincidencia]:
         )
         ultimo_fin = -1
         for ini, fin in tramos:
+            ini = _saltar_puntuacion(texto, ini, fin)
             if ini >= ultimo_fin:
                 encontradas.append(Coincidencia(r.id, Tramo(ini, fin, texto[ini:fin])))
                 ultimo_fin = fin
