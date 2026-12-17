@@ -244,15 +244,29 @@ def test_capa_vacia_no_aparece_en_el_texto(base_sin_propia):
 
 
 def test_parecido_control(base_grande):
-    _libro(base_grande, "ia_control", 5_000, valores={"variacion_frases": 0.01})
+    # Entre los textos de IA, un párrafo así es lo normal: se dice con la cifra de la IA.
+    _libro(base_grande, "ia_control", 5_000, valores={"variacion_frases": 0.0})
     [e] = comparar(metricas_uniformes(), [], [], 300, base_grande)[0]
-    assert e.parecido_control is True and e.texto.endswith(" Se parece más a la capa de IA de control que a la humana.")
+    assert e.parecido_control is True
+    assert e.texto.endswith(
+        " En cambio, en los textos de IA de tu biblioteca, todos los párrafos tienen frases de longitud tan uniforme."
+    )
+    assert "capa" not in e.texto.split("Por capas")[-1]
 
 
 def test_no_parecido_control(base_grande):
     _libro(base_grande, "ia_control", 5_000, valores={"variacion_frases": 0.9})
     [e] = comparar(metricas_uniformes(), [], [], 300, base_grande)[0]
-    assert e.parecido_control is False and "control" not in e.texto
+    assert e.parecido_control is False and "IA" not in e.texto and "control" not in e.texto
+
+
+def test_frase_larguisima_no_se_parece_a_la_ia_aunque_este_mas_cerca_de_su_mediana(base_grande):
+    # Cervantes, 95 palabras por frase: la mediana de la IA (18) está algo más cerca que la humana (15),
+    # pero ningún párrafo de IA es así; decir que «se parece más a la IA» sería falso (revisión 3, F7).
+    _libro(base_grande, "ia_control", 5_000, valores={"longitud_media_frase": 18.0})
+    [e] = comparar(_metricas(None, longitud_media_frase=95.0), [], [], 300, base_grande)[0]
+    assert e.parecido_control is False
+    assert "IA" not in e.texto and "capa" not in e.texto.replace("Por capas", "")
 
 
 def test_rasgo_habitual_en_la_base_no_es_evidencia(base_donde_no_solo_es_comun):

@@ -29,7 +29,11 @@ FACTOR_RASGO = 3.0
 MIN_APARICIONES_RASGO = 2
 
 AVISO_BASE_PEQUENA = "Base de referencia pequeña: las comparaciones aún no son fiables."
-FRASE_CONTROL = " Se parece más a la capa de IA de control que a la humana."
+# Solo se menciona la IA cuando, entre los textos de IA de la biblioteca, un párrafo así es corriente:
+# al menos 5 de cada 100 lo son, y al menos el triple que entre los humanos. Comparar con la mediana
+# no vale: las dos medianas casi coinciden y cualquier extremo «se parecía más a la IA» (revisión 3, F7).
+MIN_RARO_IA = 5.0
+FACTOR_PARECIDO_IA = 3.0
 
 NOMBRES_CAPA = {"clasicos": "clásicos", "moderna": "moderna", "propia": "tus libros", "traducida": "traducciones"}
 
@@ -195,11 +199,12 @@ def _evidencia_metrica(m: MetricasParrafo, metrica: str, base: BaseReferencia) -
     if len(partes) > 1 and raro > 0:  # con una sola capa, o si no hay ninguno, el desglose solo repetiría la cifra
         texto += f" Por capas: {', '.join(partes)}."
     parecido = None
-    mediana_ia = base.mediana(metrica, CAPA_CONTROL)
-    if mediana_ia is not None:
-        parecido = abs(valor - mediana_ia) < abs(valor - base.mediana(metrica))
+    raro_ia = (base.percentil if es_bajo else base.percentil_desde_arriba)(metrica, valor, CAPA_CONTROL)
+    if raro_ia is not None:
+        parecido = raro_ia >= MIN_RARO_IA and raro_ia >= FACTOR_PARECIDO_IA * raro
         if parecido:
-            texto += FRASE_CONTROL
+            cuantos = "todos los" if raro_ia >= 100 else _frecuencia_capa(raro_ia)
+            texto += f" En cambio, en los textos de IA de tu biblioteca, {cuantos} párrafos {plural}."
     return Evidencia(m.tramo, "metrica", metrica, valor, p, por_capa, None, None, parecido, texto)
 
 

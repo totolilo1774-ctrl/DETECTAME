@@ -992,7 +992,7 @@ def test_pegar_rechaza_con_mensaje_claro(cliente, rutas, cuerpo, fragmento):
 
 def test_linea_de_la_capa_de_ia(cliente):
     d = cliente.get("/api/libros").json()
-    assert d["linea_ia"] == ("En la capa de IA todavía no tienes textos; "
+    assert d["linea_ia"] == ("Todavía no tienes textos de IA en tu biblioteca; "
                              "para entrenar hacen falta 3 IA y 30.000 palabras.")
     from detectame.formato import num
     from detectame.textos import contar_palabras
@@ -1003,7 +1003,7 @@ def test_linea_de_la_capa_de_ia(cliente):
     total = sum(contar_palabras(t) for t, _ in textos)
     d = cliente.get("/api/libros").json()
     assert d["ia_nombres"] == ["ChatGPT", "Claude"] and d["ia_palabras"] == total
-    assert d["linea_ia"] == (f"En la capa de IA tienes textos de 2 IA (ChatGPT, Claude) y {num(total)} palabras; "
+    assert d["linea_ia"] == (f"En tu biblioteca tienes textos de 2 IA (ChatGPT, Claude) y {num(total)} palabras; "
                              "para entrenar hacen falta 3 IA y 30.000 palabras.")
 
 

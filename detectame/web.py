@@ -430,12 +430,12 @@ async def _leer_limitado(archivo: UploadFile, destino=None) -> bytes:
 
 
 def _linea_ia(nombres: list[str], palabras: int) -> str:
-    """Cuánto hay en la capa de IA y cuánto pide el entrenamiento, en una línea."""
+    """Cuántos textos de IA hay en la biblioteca y cuánto pide el entrenamiento, en una línea."""
     falta = f"para entrenar hacen falta {FUENTES_CONTROL_MIN} IA y {num(PALABRAS_CONTROL_MIN)} palabras."
     if not nombres and not palabras:
-        return f"En la capa de IA todavía no tienes textos; {falta}"
+        return f"Todavía no tienes textos de IA en tu biblioteca; {falta}"
     quienes = f" ({', '.join(nombres)})" if nombres else ""
-    return f"En la capa de IA tienes textos de {num(len(nombres))} IA{quienes} y {num(palabras)} palabras; {falta}"
+    return f"En tu biblioteca tienes textos de {num(len(nombres))} IA{quienes} y {num(palabras)} palabras; {falta}"
 
 
 def _conservar_hallazgos(texto: str, previos: list, evidencias: list, rasgos: list, modo: str) -> list:
