@@ -367,7 +367,9 @@ function pintarSinSeleccion(inf) {
 function irACapitulo(i) {
   S.capitulo = i;
   pintarCapitulo(i);
-  window.scrollTo({ top: 0 });
+  const cabecera = $("#cabecera-capitulo");
+  cabecera.scrollIntoView({ block: "start", behavior: desplazamiento() });
+  cabecera.focus({ preventScroll: true });
   publicarSeleccion();
 }
 

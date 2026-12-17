@@ -683,6 +683,7 @@ progress::-moz-progress-bar { background: var(--oro); border-radius: 999px; }
 
 .columna-texto { min-width: 0; max-width: 56rem; width: 100%; margin: 0 auto; }
 .cabecera-capitulo {
+  scroll-margin-top: var(--e-4); /* al elegir capítulo, su título no queda pegado al borde */
   color: var(--tenue); font-size: var(--t-14); margin: 0 0 .625rem; padding: 0 .25rem .375rem;
   border-bottom: 1px solid var(--borde); min-height: 1px;
 }

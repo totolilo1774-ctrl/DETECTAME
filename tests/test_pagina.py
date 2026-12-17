@@ -407,3 +407,11 @@ def test_el_borrador_se_guarda_sin_claves():
     assert '$("#texto-entrada").value' in funcion and "nivelElegido()" in funcion
     assert "clave-" not in funcion and "anthropic" not in funcion.lower()
     assert "recuperarBorrador();" in app
+
+
+def test_elegir_capitulo_lleva_al_capitulo_y_no_arriba():
+    app = _leer("app.js")
+    funcion = app[app.index("function irACapitulo("):app.index("function pintarResumen(")]
+    assert "scrollTo({ top: 0 })" not in funcion
+    assert 'cabecera.scrollIntoView({ block: "start"' in funcion and "cabecera.focus(" in funcion
+    assert 'id="cabecera-capitulo" class="cabecera-capitulo" tabindex="-1"' in _leer("index.html")
