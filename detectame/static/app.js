@@ -18,6 +18,8 @@ const S = {
   servidor: { demo: false, claude: true, pangram: false, detector: false },
   informes: { corrector: null, juez: null },
   archivoDocx: { corrector: null, juez: null }, // último .docx subido en cada modo, para exportar con comentarios
+  nombreArchivo: { corrector: "", juez: "" }, // archivo analizado en cada modo, para el nombre del PDF
+  avisoCierre: null, // lo último que se dijo a la ventana nativa: ¿preguntar antes de cerrar?
   tareas: { corrector: null, juez: null },
   sondeos: { corrector: null, juez: null },
   sondeoRecalculo: null,
@@ -42,6 +44,32 @@ const S = {
 const { solapa, parrafos, trocear, capituloDePosicion, MAXIMO_DESHACER } = Nucleo;
 
 const clave_tarea = (modo) => `detectame.tarea.${modo}`;
+
+// --- Borrador: el texto pegado y el nivel sobreviven a una recarga ---------------------------
+// Solo el texto de la entrada y el nivel elegido; nunca las claves (esas viven en el servidor).
+const CLAVE_BORRADOR = "detectame.borrador";
+const CLAVE_NIVEL = "detectame.nivel";
+
+function guardarBorrador() {
+  const texto = $("#texto-entrada").value;
+  try {
+    if (texto.trim()) localStorage.setItem(CLAVE_BORRADOR, texto); else localStorage.removeItem(CLAVE_BORRADOR);
+  } catch (_) {
+    // Sin sitio (un texto enorme): mejor ninguno que uno viejo que no es el que está en pantalla.
+    guardar(CLAVE_BORRADOR, null);
+  }
+  guardar(CLAVE_NIVEL, nivelElegido());
+}
+
+/** Al abrir: devuelve a la entrada el último texto y el nivel (el completo, solo si está disponible). */
+function recuperarBorrador() {
+  const campo = $("#texto-entrada");
+  const texto = leer(CLAVE_BORRADOR);
+  if (texto && !campo.value) campo.value = texto;
+  const completo = document.querySelector('input[name="nivel"][value="completo"]');
+  if (leer(CLAVE_NIVEL) === "completo" && !completo.disabled) completo.checked = true;
+  if (campo.value) pedirPresupuesto();
+}
 const informe = () => S.informes[S.vista];
 
 // --- Secciones (barra lateral) -----------------------------------------------------------
@@ -99,6 +127,7 @@ let esperaPresupuesto = null;
 function pedirPresupuesto() {
   clearTimeout(esperaPresupuesto);
   esperaPresupuesto = setTimeout(async () => {
+    guardarBorrador();
     const texto = $("#texto-entrada").value;
     if (!texto.trim()) { $("#presupuesto").textContent = ""; return; }
     try {
@@ -119,16 +148,19 @@ async function subirArchivo(archivo) {
     $("#texto-entrada").value = r.texto;
     $("#nombre-archivo").textContent = archivo.name;
     S.archivoDocx[S.vista] = archivo.name.toLowerCase().endsWith(".docx") ? archivo : null;
+    S.nombreArchivo[S.vista] = archivo.name;
     pedirPresupuesto();
   } catch (e) {
     $("#nombre-archivo").textContent = "";
-    mostrarError(e.message);
+    mostrarError(e);
   }
 }
 
-function mostrarError(mensaje) {
+/** `fallo`: un error (del servidor o de la página) o un texto ya redactado. Los fallos internos de JavaScript
+ * no llegan tal cual: `textoDeError` los cambia por un mensaje que dice qué hacer y deja el detalle en la consola. */
+function mostrarError(fallo) {
   const error = $("#error-entrada");
-  error.textContent = mensaje;
+  error.textContent = textoDeError(fallo);
   error.hidden = false;
   if (informe()) {
     // Reanalizar ha fallado: se vuelve a la entrada con el texto, para corregirlo.
@@ -172,7 +204,7 @@ async function prepararAnalisis(texto, nivel) {
     colocarConfirmacion();
     $("#confirmar").hidden = false;
     $("#boton-confirmar").focus();
-  } catch (e) { mostrarError(e.message); }
+  } catch (e) { mostrarError(e); }
 }
 
 /** En el navegador la ventana de resultados no se abre sola (la bloquearía el filtro de emergentes). */
@@ -203,7 +235,17 @@ async function lanzar(texto, nivel) {
     $("#progreso").focus();
     anunciar("Análisis en marcha.");
     sondear(modo, true);
-  } catch (e) { mostrarError(e.message); }
+  } catch (e) { mostrarError(e); }
+}
+
+/** Al volver a abrir Detectame, el análisis que estaba en marcha ya no existe: cerrar la ventana lo apaga. */
+function avisarAnalisisPerdido() {
+  const aviso = $("#aviso-entrada");
+  aviso.textContent = $("#texto-entrada").value.trim()
+    ? "El análisis que dejaste en marcha se perdió al cerrar Detectame. Tu texto sigue aquí: pulsa «Analizar» para empezarlo otra vez."
+    : "El análisis que dejaste en marcha se perdió al cerrar Detectame. Pega el texto otra vez y pulsa «Analizar».";
+  aviso.hidden = false;
+  anunciar(aviso.textContent);
 }
 
 /** `recienLanzado`: el análisis lo acaba de pedir el autor. Al retomar uno guardado al abrir el programa,
@@ -218,19 +260,21 @@ function sondear(modo, recienLanzado = false) {
       clearInterval(S.sondeos[modo]);
       S.tareas[modo] = null;
       guardar(clave_tarea(modo), null);
-      if (S.vista === modo) { pintarAnalisis(); if (e.estado !== 404) mostrarError(e.message); }
+      if (S.vista === modo) {
+        pintarAnalisis();
+        // 404: el análisis ya no existe (se cerró Detectame mientras analizaba). Se dice, en vez de callarlo.
+        if (e.estado === 404) avisarAnalisisPerdido(); else mostrarError(e);
+      }
       return;
     }
     if (t.estado === "en_curso") {
       if (S.vista === modo) {
-        ponerTexto($("#progreso-texto"), t.hecho
-          ? `Analizando: bloque ${t.hecho} de ${t.total}. Puedes cerrar la pestaña; el análisis sigue y se recupera al volver.`
-          : `Analizando ${t.total === 1 ? "1 bloque" : `${t.total} bloques`}…`);
+        ponerTexto($("#progreso-texto"), Nucleo.textoProgreso(t.hecho, t.total));
         $("#progreso-barra").max = t.total || 1;
         $("#progreso-barra").value = t.hecho;
         if (Nucleo.avanceQueAnunciar(S.anunciado[modo], t.hecho, t.total)) {
           S.anunciado[modo] = t.hecho;
-          anunciar(`Analizando: bloque ${t.hecho} de ${t.total}.`);
+          anunciar(`Analizando: parte ${t.hecho} de ${t.total}.`);
         }
       }
       return;
@@ -277,7 +321,7 @@ function pintarResultado() {
   botonDeshacer.disabled = S.pilaDeshacer.length === 0;
   $("#editado").hidden = !hayEdiciones();
   pintarResumen(inf);
-  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, S.vista, S.animarAguja));
+  vaciar($("#veredicto-cuerpo"), nodosVeredicto(inf, S.vista, S.animarAguja, { estado: estadoServicios(), acciones: ACCIONES_SIN_VEREDICTO }));
   S.animarAguja = false;
   const nivel = Nucleo.nivelDe(inf.veredicto);
   $("#veredicto").classList.toggle("alto", nivel === "alto");
@@ -293,16 +337,40 @@ function pintarResultado() {
   publicarEstado();
 }
 
+/** Lo que el veredicto necesita saber del programa para decir qué hacer cuando no hay cifra. */
+const estadoServicios = () => ({ claude: Boolean(S.servidor.claude), sinConexion: Boolean(S.servidor.sin_conexion) });
+
+/** Botones de «Todavía no puedo darte una cifra». */
+const ACCIONES_SIN_VEREDICTO = {
+  biblioteca: () => {
+    mostrarVista("alimentar");
+    $("#estado-base").open = true; // ahí están «Textos de IA para comparar» y el detector
+    const destino = $("#titulo-textos-ia");
+    destino.scrollIntoView({ block: "start", behavior: desplazamiento() });
+    destino.focus({ preventScroll: true });
+  },
+  completo: () => {
+    document.querySelector('input[name="nivel"][value="completo"]').checked = true;
+    guardarBorrador();
+    prepararAnalisis(componerTexto(), "completo");
+  },
+  ajustes: () => irA("configuracion", "#clave-anthropic"),
+  reanalizar: () => prepararAnalisis(componerTexto(), informe().nivel),
+};
+
 function pintarSinSeleccion(inf) {
   vaciar($("#fragmento-cuerpo"), S.avisoFragmento
     ? el("p", { class: "aviso" }, S.avisoFragmento)
-    : el("p", { class: "tenue" }, textoSinSeleccion(inf, S.sospechosos.length > 0)));
+    : el("p", { class: "tenue" }, textoSinSeleccion(inf, S.sospechosos.length > 0, estadoServicios())));
 }
 
+/** Lleva al principio del capítulo elegido (no al principio de la página) y deja el foco en su título. */
 function irACapitulo(i) {
   S.capitulo = i;
   pintarCapitulo(i);
-  window.scrollTo({ top: 0 });
+  const cabecera = $("#cabecera-capitulo");
+  cabecera.scrollIntoView({ block: "start", behavior: desplazamiento() });
+  cabecera.focus({ preventScroll: true });
   publicarSeleccion();
 }
 
@@ -360,8 +428,8 @@ function pintarCapitulo(i) {
       conMargen.add(grupo.id);
       div.append(el("button", {
         type: "button", class: `margen${clase}`, contenteditable: "false", dataset: { grupo: grupo.id },
-        "aria-label": `Detector propio: ${grupo.porcentaje_texto} de IA en este grupo de párrafos`,
-        title: "Detector propio: probabilidad de IA de este grupo de párrafos",
+        "aria-label": `Tu detector: ${grupo.porcentaje_texto} de IA en estos párrafos`,
+        title: "Tu detector: probabilidad de IA de estos párrafos",
       }, grupo.porcentaje_texto));
     }
     div.append(el("p", { class: "cuerpo" }, segmentos(inf.texto, pa, pb, marcas)));
@@ -500,7 +568,7 @@ async function recomponerCifras(inf) {
     }
     return null;
   } catch (e) {
-    return `No se han podido rehacer los porcentajes: ${e.message}`;
+    return `No se han podido rehacer los porcentajes: ${textoDeError(e)}`;
   }
 }
 
@@ -554,7 +622,7 @@ async function aplicarAlternativa(inicio, fin, textoNuevo) {
       const avisoCifras = await recomponerCifras(inf); // el tramo cambiado ya no tiene cifras propias
       if (informe() !== inf) return;
       informeCambiado(inf);
-      S.avisoFragmento = [`Cambio aplicado, pero no se pudo reanalizar el tramo: ${e.message}`, avisoCifras].filter(Boolean).join(" ");
+      S.avisoFragmento = [`Cambio aplicado, pero no se pudo reanalizar el tramo: ${textoDeError(e)}`, avisoCifras].filter(Boolean).join(" ");
       avisoFinal = "Cambio aplicado, pero no se pudo reanalizar el tramo.";
     }
     pintarResultado();
@@ -681,7 +749,7 @@ function textoNuevo() {
 async function exportarPdf(para = "jurado") {
   const inf = informe();
   if (!inf || S.vista !== "juez") return;
-  await descargarPdf(inf, $(para === "autor" ? "#boton-pdf-autor" : "#boton-pdf"), $("#error-pdf"), para);
+  await descargarPdf(inf, $(para === "autor" ? "#boton-pdf-autor" : "#boton-pdf"), $("#error-pdf"), para, S.nombreArchivo.juez);
 }
 
 async function exportarDocx() {
@@ -702,7 +770,7 @@ async function exportarDocx() {
     if (!r.ok) {
       let msg = "No se ha podido crear el archivo Word con comentarios.";
       try { const j = await r.json(); if (j && j.error) msg = j.error; } catch (_) {}
-      throw new Error(msg);
+      throw errorParaAutor(msg);
     }
     const blob = await r.blob();
     const nombre = `${archivo.name.replace(/\.docx$/i, "")}-comentarios.docx`;
@@ -711,7 +779,7 @@ async function exportarDocx() {
     a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (e) {
-    error.textContent = e.message;
+    error.textContent = textoDeError(e);
     error.hidden = false;
   } finally {
     boton.disabled = false;
@@ -785,7 +853,7 @@ async function lanzarLoteJuez(listaArchivos) {
       const r = await api("/api/juez_lote", { method: "POST", body: datos });
       LOTE_JUEZ.filas.push({ ...r, file: f });
     } catch (e) {
-      LOTE_JUEZ.filas.push({ archivo: f.name, error: e.message, porcentaje_ia: null });
+      LOTE_JUEZ.filas.push({ archivo: f.name, error: textoDeError(e), porcentaje_ia: null });
     }
     barra.value = i + 1;
     pintarTablaLoteJuez();
@@ -800,7 +868,7 @@ function exportarCsvLoteJuez() {
   const porHuella = new Map();
   for (const f of LOTE_JUEZ.filas) if (f.huella) porHuella.set(f.huella, (porHuella.get(f.huella) || 0) + 1);
   const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const cab = ["Manuscrito", "Palabras", "Veredicto", "% IA", "Margen", "Indicios / 1000 palabras", "Capítulo más alto", "Aviso"];
+  const cab = ["Manuscrito", "Palabras", "Veredicto", "% IA", "Margen", "Marcas por cada 1000 palabras", "Capítulo más alto", "Aviso"];
   const ordenadas = [...LOTE_JUEZ.filas].sort((a, b) => (b.porcentaje_ia ?? -1) - (a.porcentaje_ia ?? -1));
   const lineas = [cab.map(esc).join(";")];
   for (const f of ordenadas) {
@@ -865,6 +933,7 @@ function publicarEstado() {
     aviso: actual ? S.avisoFragmento : null,
     claude: Boolean(S.servidor.claude),
     sinConexion: Boolean(S.servidor.sin_conexion),
+    titulo: S.nombreArchivo[vista] || "",
   });
 }
 
@@ -930,7 +999,7 @@ async function responder(m) {
     const datos = m.tipo === "pedir-alternativas" ? await pedirAlternativas(obj) : await aplicarAlternativa(obj.inicio, obj.fin, m.texto);
     contestar({ ok: true, datos: datos === undefined ? null : datos });
   } catch (e) {
-    contestar({ ok: false, error: e.message, aviso: Boolean(e.aviso) });
+    contestar({ ok: false, error: textoDeError(e), aviso: Boolean(e.aviso) });
   }
 }
 
@@ -980,11 +1049,11 @@ function abrirCanal() {
 const minusculaInicial = (t) => (t && !/^\p{Lu}{2}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 const CAPAS = [
-  ["clasicos", "clásicos", "Dominio público (Galdós, Clarín, Pardo Bazán…). Solo obras anteriores a 2022."],
-  ["moderna", "moderna", "Novela publicada antes de 2022: libre de IA por fecha, porque ChatGPT salió en noviembre de 2022."],
-  ["propia", "tus libros", "Lo que has escrito tú. Admite cualquier año."],
-  ["traducida", "traducciones", "Novela traducida al español, con la traducción publicada antes de 2022. Cuenta como humana, pero aparte."],
-  ["ia_control", "IA de control", "Textos generados por IA para contrastar. En «Autor» va el modelo (ChatGPT, Gemini, Claude…); hacen falta al menos tres distintos."],
+  ["clasicos", "Clásicos", "Obras en dominio público (Galdós, Clarín, Pardo Bazán…)."],
+  ["moderna", "Novela moderna (antes de 2022)", "Novela publicada antes de 2022: libre de IA por fecha, porque ChatGPT salió en noviembre de 2022."],
+  ["propia", "Mis libros", "Lo que has escrito tú. Admite cualquier año."],
+  ["traducida", "Traducciones", "Novela traducida al español, con la traducción publicada antes de 2022. Cuenta como humana, pero aparte."],
+  ["ia_control", "Textos escritos por IA", "Textos generados por IA para contrastar. En «Autor» va el modelo (ChatGPT, Gemini, Claude…); hacen falta al menos tres distintos."],
 ];
 const nombreCapa = (id) => (CAPAS.find((c) => c[0] === id) || [id, id])[1];
 
@@ -1046,7 +1115,7 @@ async function recibirArchivos(lista) {
       datos.append("archivos", epub ? archivo : new Blob([]), nombre);
     }
     try { propuestas.push(...(await api("/api/proponer", { method: "POST", body: datos }))); } catch (e) {
-      $("#progreso-lote").textContent = e.message;
+      $("#progreso-lote").textContent = textoDeError(e);
       return;
     }
   }
@@ -1076,7 +1145,7 @@ function crearFila(p, { archivo, nombre }) {
   };
   f.titulo = el("input", { type: "text", value: p.titulo || "", "aria-label": "Título" });
   f.anio = el("input", { type: "number", value: p.anio ?? "", min: "1000", max: "2100", "aria-label": "Año" });
-  f.capa = el("select", { "aria-label": "Capa" }, el("option", { value: "" }, "Lote"), CAPAS.map(([v, n]) => el("option", { value: v }, n)));
+  f.capa = el("select", { "aria-label": "Tipo de libro" }, el("option", { value: "" }, "Lote"), CAPAS.map(([v, n]) => el("option", { value: v }, n)));
   f.capa.addEventListener("change", () => f.pistaAutor());
   f.pistaAutor();
   f.estado = el("td", { id }, p.aviso ? el("span", { class: "aviso-fila" }, p.aviso) : null);
@@ -1145,7 +1214,7 @@ const META_BASE = 200000;
 
 async function cargarLibros() {
   let d;
-  try { d = await api("/api/libros"); } catch (e) { $("#motivo-entrenar").textContent = e.message; return; }
+  try { d = await api("/api/libros"); } catch (e) { $("#motivo-entrenar").textContent = textoDeError(e); return; }
   S.libros = d.libros.length;
   S.listaLibros = d.libros;
   pintarLibros();
@@ -1199,7 +1268,7 @@ async function accionBaseInicial(boton, peticion) {
     await cargarLibros();
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
   } finally {
     boton.disabled = false;
   }
@@ -1339,7 +1408,7 @@ function editarLibro(lb, li) {
       await cargarLibros();
       enfocarLibro({ id: lb.id });
     } catch (e) {
-      error.textContent = e.message;
+      error.textContent = textoDeError(e);
       campos.forEach((c) => marcarCampo(c, idError, true));
     }
   };
@@ -1366,7 +1435,7 @@ async function quitarLibro(lb, li) {
   if (!await confirmarPropio(`¿Quitar «${lb.titulo}»?`, aviso, "Quitar libro")) return;
   const posicion = [...document.querySelectorAll("#lista-libros li")].indexOf(li);
   let quitado = true;
-  try { await api(`/api/libros/${lb.id}`, { method: "DELETE" }); } catch (e) { quitado = false; window.alert(e.message); }
+  try { await api(`/api/libros/${lb.id}`, { method: "DELETE" }); } catch (e) { quitado = false; window.alert(textoDeError(e)); }
   await cargarLibros();
   if (quitado) { anunciar(`«${lb.titulo}» quitado de la biblioteca.`); enfocarLibro({ posicion: Math.max(0, posicion) }); }
   else enfocarLibro({ id: lb.id });
@@ -1428,7 +1497,7 @@ async function recalcular(todo = false) {
       const hecho = r.recalculados === 1 ? "1 libro recalculado." : `${r.recalculados} libros recalculados.`;
       vaciar($("#avisos-recalcular"), r.avisos.length ? r.avisos.map((a) => el("li", {}, a)) : [el("li", {}, hecho)]);
     }
-  } catch (e) { vaciar($("#avisos-recalcular"), el("li", {}, e.message)); }
+  } catch (e) { vaciar($("#avisos-recalcular"), el("li", {}, textoDeError(e))); }
   terminarBarraRecalculo();
   cargarLibros();
 }
@@ -1447,7 +1516,7 @@ async function anadirEjemplosIA() {
     if (r.ya_estaban.length) partes.push(r.ya_estaban.length === 1 ? "1 ya estaba en la base." : `${r.ya_estaban.length} ya estaban en la base.`);
     if (r.errores.length) partes.push(`No se han podido añadir: ${r.errores.join("; ")}`);
     estado.textContent = partes.join(" ");
-  } catch (e) { estado.textContent = e.message; }
+  } catch (e) { estado.textContent = textoDeError(e); }
   boton.disabled = false;
   cargarLibros();
 }
@@ -1476,7 +1545,7 @@ async function pegarTextoIA() {
     estado.textContent = `Añadido «${lb.titulo}» · ${lb.palabras_texto} palabras de ${lb.autor}.`;
     $("#texto-ia").value = "";
     $("#titulo-ia").value = "";
-  } catch (e) { estado.textContent = e.message; }
+  } catch (e) { estado.textContent = textoDeError(e); }
   boton.disabled = false;
   cargarLibros();
 }
@@ -1489,7 +1558,7 @@ async function entrenarDetector() {
     pintarMedicion(m);
     $("#estado-entrenar").textContent = "Detector entrenado.";
     S.servidor.detector = true;
-  } catch (e) { $("#estado-entrenar").textContent = e.message; }
+  } catch (e) { $("#estado-entrenar").textContent = textoDeError(e); }
   cargarLibros();
 }
 
@@ -1562,13 +1631,13 @@ async function cargarConfiguracion() {
     pintarEstadoClaves(cfg);
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
   }
   try {
     pintarPreferencias(await api("/api/preferencias"));
   } catch (e) {
     $("#mensaje-preferencias").className = "mensaje-claves error";
-    $("#mensaje-preferencias").textContent = e.message;
+    $("#mensaje-preferencias").textContent = textoDeError(e);
   }
 }
 
@@ -1594,7 +1663,7 @@ async function cambiarPreferencia(cambio) {
     await refrescarEstadoServidor();
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
     cargarConfiguracion();
   }
 }
@@ -1620,7 +1689,7 @@ async function quitarDeEstilo(entrada) {
     mensaje.textContent = `Quitado: ${entrada.nombre}. Volverá a marcarse en tus próximos análisis.`;
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
   }
 }
 
@@ -1656,7 +1725,7 @@ async function mostrarDocumentoLegal(clave, boton) {
     caja.focus();
   } catch (e) {
     caja.hidden = true;
-    error.textContent = e.message;
+    error.textContent = textoDeError(e);
     error.hidden = false;
   }
 }
@@ -1689,7 +1758,7 @@ async function guardarClavesFormulario(e) {
     mensaje.textContent = "Claves guardadas en este ordenador.";
   } catch (err) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = err.message;
+    mensaje.textContent = textoDeError(err);
     for (const campo of [entradaAnthropic, entradaPangram]) if (campo.value.trim()) marcarCampo(campo, "mensaje-claves", true);
   } finally {
     boton.disabled = false;
@@ -1710,7 +1779,7 @@ async function quitarClave(cual) {
     mensaje.textContent = `Clave de ${nombre} quitada.`;
   } catch (err) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = err.message;
+    mensaje.textContent = textoDeError(err);
   } finally {
     boton.disabled = false;
   }
@@ -1739,7 +1808,7 @@ async function buscarActualizacion() {
     }
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
   } finally {
     boton.disabled = false;
   }
@@ -1764,13 +1833,49 @@ async function instalarActualizacion() {
     clearInterval(S.sondeoRecalculo);
   } catch (e) {
     mensaje.className = "mensaje-claves error";
-    mensaje.textContent = e.message;
+    mensaje.textContent = textoDeError(e);
     boton.disabled = false;
   }
 }
 
+// --- Antes de cerrar -----------------------------------------------------------------------
+
+/** ¿Se perdería algo al cerrar? Un análisis o una criba en marcha, o cambios hechos en el texto analizado
+ * (Detectame todavía no guarda la sesión al cerrar). */
+function hayTrabajoSinGuardar() {
+  const modos = ["corrector", "juez"];
+  const enMarcha = modos.some((m) => S.tareas[m] && !S.informes[m]) || LOTE_JUEZ.enCurso;
+  const cambios = S.sucio || S.pilaDeshacer.length > 0 || modos.some((m) => Object.keys(S.ediciones[m] || {}).length > 0);
+  return Boolean(enMarcha || cambios);
+}
+
+/** En la ventana propia, cerrar es apagar: se le dice a la ventana nativa si debe preguntar antes
+ * (detectame/__main__.py, `ApiVentana.aviso_al_cerrar`). Solo se llama cuando cambia. */
+async function avisarCierre() {
+  if (!enVentanaPropia()) return;
+  const valor = hayTrabajoSinGuardar();
+  if (valor === S.avisoCierre) return;
+  S.avisoCierre = valor;
+  const pv = await apiVentana();
+  if (!pv || typeof pv.aviso_al_cerrar !== "function") return;
+  try { await pv.aviso_al_cerrar(valor); } catch (_) { S.avisoCierre = null; /* se reintenta en la próxima vuelta */ }
+}
+
+/** En el navegador, el propio navegador pregunta antes de cerrar la pestaña si hay algo que perder. */
+function preguntarAlSalirDeLaPagina(e) {
+  if (enVentanaPropia() || !hayTrabajoSinGuardar()) return;
+  e.preventDefault();
+  e.returnValue = "";
+}
+
 async function salirAplicacion() {
-  if (!await confirmarPropio("¿Cerrar Detectame?", "Se cerrará la aplicación en este ordenador.", "Cerrar")) return;
+  const detalle = hayTrabajoSinGuardar()
+    ? "Hay un análisis en marcha o cambios en el texto, y Detectame todavía no los guarda al cerrar: se perderán."
+    : "Se cerrará la aplicación en este ordenador.";
+  if (!await confirmarPropio("¿Cerrar Detectame?", detalle, "Cerrar")) return;
+  S.avisoCierre = false;
+  const pv = enVentanaPropia() ? await apiVentana() : null;
+  if (pv && typeof pv.aviso_al_cerrar === "function") { try { await pv.aviso_al_cerrar(false); } catch (_) { /* da igual: se cierra */ } }
   for (const modo of ["corrector", "juez"]) clearInterval(S.sondeos[modo]);
   try { await api("/api/salir", { method: "POST" }); } catch (_) { /* el servidor puede haberse apagado ya */ }
   enviar({ tipo: "principal-cerrada", salir: true });
@@ -1857,7 +1962,7 @@ function cargarAnexoRasgos() {
   if (anexoRasgos) return anexoRasgos;
   anexoRasgos = api("/api/rasgos").then(pintarAnexoRasgos).catch((e) => {
     anexoRasgos = null; // se vuelve a intentar al volver a la pestaña
-    vaciar($("#rasgos-cuerpo"), el("p", { class: "error", role: "alert" }, e.message));
+    vaciar($("#rasgos-cuerpo"), el("p", { class: "error", role: "alert" }, textoDeError(e)));
   });
   return anexoRasgos;
 }
@@ -1928,7 +2033,12 @@ function enlazar() {
   $("#form-claves").addEventListener("submit", guardarClavesFormulario);
   $("#quitar-anthropic").addEventListener("click", () => quitarClave("anthropic"));
   $("#quitar-pangram").addEventListener("click", () => quitarClave("pangram"));
-  $("#texto-entrada").addEventListener("input", () => { limpiarError(); pedirPresupuesto(); });
+  $("#texto-entrada").addEventListener("input", () => {
+    limpiarError();
+    $("#aviso-entrada").hidden = true;
+    if (!$("#texto-entrada").value.trim()) { S.nombreArchivo[S.vista] = ""; $("#nombre-archivo").textContent = ""; }
+    pedirPresupuesto();
+  });
   const hojaEntrada = $("#texto-entrada");
   hojaEntrada.addEventListener("dragover", (e) => { e.preventDefault(); hojaEntrada.classList.add("encima"); });
   hojaEntrada.addEventListener("dragleave", () => hojaEntrada.classList.remove("encima"));
@@ -2067,6 +2177,9 @@ async function arrancar() {
   abrirCanal();
   rellenarCapas();
   await refrescarEstadoServidor();
+  recuperarBorrador();
+  setInterval(avisarCierre, 1000);
+  window.addEventListener("beforeunload", preguntarAlSalirDeLaPagina);
   for (const modo of ["corrector", "juez"]) {
     const id = leer(clave_tarea(modo));
     if (id) { S.tareas[modo] = id; sondear(modo); }

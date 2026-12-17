@@ -92,7 +92,7 @@ def test_el_juez_lleva_el_aviso_de_uso_en_las_dos_ventanas():
 
 
 def test_veredicto_en_pantalla_rotula_la_fiabilidad():
-    assert '"Fiabilidad del detector propio. "' in _leer("comun.js")
+    assert '"Fiabilidad de tu detector. "' in _leer("comun.js")
 
 
 def test_configuracion_tiene_condiciones_y_privacidad():
@@ -219,7 +219,7 @@ def test_los_campos_y_el_texto_editable_usan_colores_visibles():
 def test_avisos_del_detector_y_partes_sin_leer_en_las_dos_ventanas():
     html = _leer("index.html")
     assert '<p id="aviso-detector" class="aviso aviso-detector" hidden></p>' in html
-    assert html.index('id="aviso-detector"') > html.index('<h4 id="titulo-detector">Detector propio</h4>')
+    assert html.index('id="aviso-detector"') > html.index('<h4 id="titulo-detector">Tu detector</h4>')
     for nombre in ("index.html", "resultados.html"):
         assert 'id="fallidos" class="caja aviso-fallidos" aria-labelledby="titulo-fallidos" hidden' in _leer(nombre)
     app = _leer("app.js")
@@ -352,3 +352,86 @@ def test_en_el_navegador_los_resultados_no_se_abren_solos():
 
 def test_en_el_rapido_la_tabla_de_capitulos_no_cuenta_hallazgos():
     assert 'inf.nivel === "rapido" ? "—" : String(c.hallazgos)' in _leer("comun.js")
+
+
+# --- Arreglos urgentes de la revisión 3 (rama pagina-urgente) -----------------------------
+
+
+def test_ningun_error_interno_llega_tal_cual_al_autor():
+    """Los mensajes de error pasan por `textoDeError` (nucleo.js decide si son del servidor o de la página);
+    un «Cannot read properties of null…» se cambia por uno en español que dice qué hacer."""
+    for nombre in ("app.js", "resultados.js"):
+        codigo = _leer(nombre)
+        assert not re.search(r"\b(e|err)\.message\b", codigo), nombre
+    app = _leer("app.js")
+    funcion = app[app.index("function mostrarError("):app.index("function limpiarError(")]
+    assert "textoDeError(fallo)" in funcion
+    comun = _leer("comun.js")
+    assert "function textoDeError(e)" in comun and "console.error(" in comun
+    assert "error.paraAutor = true" in comun  # los del servidor sí se enseñan tal cual
+
+
+def test_sin_veredicto_se_explica_arriba_con_botones():
+    comun = _leer("comun.js")
+    assert "Nucleo.motivoSinVeredicto(inf, extra.estado || {})" in comun
+    assert "nodosSinVeredicto(sinVeredicto, extra.acciones)" in comun
+    app = _leer("app.js")
+    for accion in ("biblioteca:", "completo:", "ajustes:", "reanalizar:"):
+        assert accion in app[app.index("const ACCIONES_SIN_VEREDICTO"):]
+    assert "acciones: ACCIONES_SIN_VEREDICTO" in app
+    # La frase del lápiz rojo vive en un solo sitio, detrás de la comprobación de que sí hay cifra.
+    assert "lápiz rojo" not in comun and "lápiz rojo" not in app
+
+
+def test_el_progreso_no_promete_que_se_pueda_cerrar():
+    for nombre in ("app.js", "nucleo.js", "comun.js"):
+        assert "Puedes cerrar la pestaña" not in _leer(nombre)
+    assert "Nucleo.textoProgreso(t.hecho, t.total)" in _leer("app.js")
+
+
+def test_un_analisis_perdido_al_reabrir_se_dice():
+    app = _leer("app.js")
+    assert "if (e.estado === 404) avisarAnalisisPerdido(); else mostrarError(e);" in app
+    assert '<p id="aviso-entrada" class="aviso" role="status" hidden></p>' in _leer("index.html")
+
+
+def test_la_pagina_avisa_a_la_ventana_antes_de_cerrar():
+    app = _leer("app.js")
+    assert "pv.aviso_al_cerrar(valor)" in app and "setInterval(avisarCierre, 1000)" in app
+    assert 'window.addEventListener("beforeunload", preguntarAlSalirDeLaPagina)' in app
+
+
+def test_el_borrador_se_guarda_sin_claves():
+    app = _leer("app.js")
+    funcion = app[app.index("function guardarBorrador()"):app.index("function recuperarBorrador()")]
+    assert '$("#texto-entrada").value' in funcion and "nivelElegido()" in funcion
+    assert "clave-" not in funcion and "anthropic" not in funcion.lower()
+    assert "recuperarBorrador();" in app
+
+
+def test_elegir_capitulo_lleva_al_capitulo_y_no_arriba():
+    app = _leer("app.js")
+    funcion = app[app.index("function irACapitulo("):app.index("function pintarResumen(")]
+    assert "scrollTo({ top: 0 })" not in funcion
+    assert 'cabecera.scrollIntoView({ block: "start"' in funcion and "cabecera.focus(" in funcion
+    assert 'id="cabecera-capitulo" class="cabecera-capitulo" tabindex="-1"' in _leer("index.html")
+
+
+def test_los_pdf_salen_con_nombre_util():
+    comun = _leer("comun.js")
+    assert "informe-detectame.pdf" not in comun and "informe-para-el-autor.pdf" not in comun
+    assert "Nucleo.nombrePdf({ titulo, texto: inf.texto, para })" in comun
+    assert "S.nombreArchivo.juez" in _leer("app.js") and "P.titulo" in _leer("resultados.js")
+
+
+@pytest.mark.parametrize("jerga", [
+    "Indicios / 1000", "capa de IA", "Palabras por capa", "autor o capa", ">Capa<", "Detector propio", "detector propio",
+    "Qué clase de libros", "cifras sin hallazgo", "Cifras fuera de lo normal sin hallazgo",
+])
+def test_sin_jerga_visible_en_la_pagina(jerga):
+    for nombre in ("index.html", "comun.js", "app.js", "resultados.html"):
+        codigo = _leer(nombre)
+        # Solo cuenta lo que ve el autor: fuera comentarios y la comparación que traduce la fuente que manda Python.
+        codigo = re.sub(r"/\*.*?\*/|^\s*//.*$|<!--.*?-->", "", codigo, flags=re.S | re.M)
+        codigo = codigo.replace('t === "detector propio"', "")
+        assert jerga not in codigo, (nombre, jerga)

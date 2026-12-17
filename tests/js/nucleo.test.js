@@ -156,11 +156,11 @@ test("lista de sospechosos y motivo breve", () => {
   const inf = informe("Uno. Dos. Tres.", {
     marcas: [[5, 9, { solo_claude: true, rasgos: [], explicacion: "Hueco" }]], grupos: [[0, 4, 0.9], [10, 15, 0.2]],
   });
-  inf.grupos[0].texto = "Detector propio: 90 %";
+  inf.grupos[0].texto = "Tu detector: 90 %";
   const lista = N.listaSospechosos(inf);
   assert.deepEqual(lista.map((s) => s.tipo + s.id), ["g0", "m0"]); // el grupo flojo no entra
   assert.equal(N.motivoBreve(inf, lista[1]), "Solo Claude · Hueco");
-  assert.equal(N.motivoBreve(inf, lista[0]), "Detector propio: 90 %");
+  assert.equal(N.motivoBreve(inf, lista[0]), "Tu detector: 90 %");
   assert.equal(N.motivoBreve(inf, { tipo: "m", id: 7 }), "");
 });
 
@@ -462,7 +462,7 @@ test("las partes sin leer se desplazan con el cambio y siguen señalando su text
   N.sustituirTramo(inf, i, j, "diminuto");
   const f = inf.bloques_fallidos[0];
   assert.equal(inf.texto.slice(f.inicio, f.fin), antes);
-  assert.equal(N.textoFallido(f), "Bloque 2: no lo ha podido leer Claude (no hay conexión con Claude).");
+  assert.equal(N.textoFallido(f), "Parte 2: no la ha podido leer Claude (no hay conexión con Claude).");
 });
 
 test("las partes sin leer llegan en puntos de código y se pasan a UTF-16", () => {
@@ -496,4 +496,72 @@ test("parrafoDePosicion elige el párrafo donde cae la posición", () => {
   assert.equal(N.parrafoDePosicion([0, 10, 30], 12), 1);
   assert.equal(N.parrafoDePosicion([0, 10, 30], 99), 2);
   assert.equal(N.parrafoDePosicion([5, 10], 1), 0);
+});
+// --- Sin veredicto, errores, progreso y nombres de PDF -------------------------------------
+
+const sinCifra = (nivel) => ({ nivel, avisos: [], veredicto: { categoria: "sin veredicto", porcentaje_texto: null } });
+
+test("sin veredicto en el rápido: el motivo es el detector y se ofrece Biblioteca y el completo si hay clave", () => {
+  const conClave = N.motivoSinVeredicto(sinCifra("rapido"), { claude: true });
+  assert.equal(conClave.motivo, "detector");
+  assert.equal(conClave.titulo, "Todavía no puedo darte una cifra");
+  assert.match(conClave.texto, /^No es que tu texto esté limpio/);
+  assert.deepEqual(conClave.acciones, ["biblioteca", "completo"]);
+  assert.deepEqual(N.motivoSinVeredicto(sinCifra("rapido"), { claude: false }).acciones, ["biblioteca", "ajustes"]);
+  assert.deepEqual(N.motivoSinVeredicto(sinCifra("rapido"), { claude: true, sinConexion: true }).acciones, ["biblioteca"]);
+  for (const r of [conClave, N.motivoSinVeredicto(sinCifra("rapido"))]) assert.doesNotMatch(r.texto, /detector propio|bloque|capa/);
+});
+
+test("sin veredicto en el completo: Claude no pudo leer; se ofrece volver a intentarlo", () => {
+  const r = N.motivoSinVeredicto(sinCifra("completo"), { claude: true });
+  assert.equal(r.motivo, "lectura");
+  assert.deepEqual(r.acciones, ["reanalizar", "ajustes"]);
+});
+
+test("con cifra no hay motivo de sin veredicto", () => {
+  const inf = { nivel: "rapido", avisos: [], veredicto: { categoria: "sin conclusión clara", porcentaje_texto: "40 %" } };
+  assert.equal(N.motivoSinVeredicto(inf, { claude: true }), null);
+});
+
+test("el lápiz rojo solo se queda en el bote cuando de verdad se ha medido", () => {
+  const sin = N.textoSinSeleccion(sinCifra("rapido"), false);
+  assert.doesNotMatch(sin, /lápiz rojo/);
+  assert.match(sin, /Sin tu detector preparado no puedo señalar fragmentos/);
+  assert.doesNotMatch(N.textoSinSeleccion(sinCifra("completo"), false), /lápiz rojo/);
+  const medido = { nivel: "rapido", avisos: [], veredicto: { categoria: "pocas señales de IA", porcentaje_texto: "8 %" } };
+  assert.match(N.textoSinSeleccion(medido, false), /lápiz rojo se queda en el bote/);
+  assert.match(N.textoSinSeleccion(medido, true), /^Pulsa un subrayado/);
+});
+
+test("mensajeParaAutor: los del servidor y los de la página pasan; los internos de JavaScript, no", () => {
+  const delServidor = Object.assign(new Error("La clave de Anthropic no es válida."), { estado: 400 });
+  assert.equal(N.mensajeParaAutor(delServidor), "La clave de Anthropic no es válida.");
+  assert.equal(N.mensajeParaAutor(Object.assign(new Error("Hecho a mano."), { paraAutor: true })), "Hecho a mano.");
+  assert.equal(N.mensajeParaAutor("Texto propio."), "Texto propio.");
+  let interno;
+  try { null.before(); } catch (e) { interno = e; }
+  assert.equal(N.mensajeParaAutor(interno), N.MENSAJE_FALLO_INTERNO);
+  assert.equal(N.mensajeParaAutor(new TypeError("Failed to fetch")), N.MENSAJE_FALLO_INTERNO);
+  assert.equal(N.mensajeParaAutor(undefined), N.MENSAJE_FALLO_INTERNO);
+  assert.ok(N.esFalloInterno(interno));
+  assert.ok(!N.esFalloInterno(delServidor));
+  assert.match(N.MENSAJE_FALLO_INTERNO, /cierra el programa y ábrelo otra vez/);
+});
+
+test("el progreso no promete que se pueda cerrar y no habla de bloques", () => {
+  const t = N.textoProgreso(6, 30);
+  assert.equal(t, "Analizando… 20 % (parte 6 de 30). No cierres Detectame hasta que termine.");
+  assert.equal(N.textoProgreso(0, 3), "Analizando 3 partes… No cierres Detectame hasta que termine.");
+  assert.doesNotMatch(t + N.textoProgreso(0, 3) + N.textoProgreso(0, 1), /pestaña|bloque/);
+});
+
+test("nombrePdf: título del archivo o primeras palabras, destinatario y fecha", () => {
+  const fecha = new Date(2026, 11, 17);
+  assert.equal(N.nombrePdf({ titulo: "El faro.docx", para: "autor", fecha }), "Informe para el autor - El faro - 2026-12-17.pdf");
+  assert.equal(N.nombrePdf({ titulo: "El faro.docx", fecha }), "Informe del jurado - El faro - 2026-12-17.pdf");
+  assert.equal(N.nombrePdf({ texto: "\n\nLa tarde caía sobre el pueblo como una manta vieja.", fecha }),
+    "Informe del jurado - La tarde caía sobre el pueblo… - 2026-12-17.pdf");
+  assert.equal(N.nombrePdf({ titulo: 'a/b:c*"d?.pdf', fecha }), "Informe del jurado - a b c d - 2026-12-17.pdf");
+  assert.ok(N.nombrePdf({ titulo: "x".repeat(200), fecha }).length < 100);
+  assert.equal(N.nombrePdf({ fecha }), "Informe del jurado - 2026-12-17.pdf");
 });

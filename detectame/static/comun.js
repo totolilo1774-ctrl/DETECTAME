@@ -33,6 +33,7 @@ async function api(url, opciones = {}) {
   if (!respuesta.ok) {
     const error = new Error((datos && datos.error) || "El servidor no responde como debería.");
     error.estado = respuesta.status;
+    error.paraAutor = true; // redactado por el servidor: se enseña tal cual
     throw error;
   }
   return datos;
@@ -47,7 +48,22 @@ const NOMBRE_CANAL = "detectame-resultados";
 function avisoError(mensaje) {
   const e = new Error(mensaje);
   e.aviso = true;
+  e.paraAutor = true;
   return e;
+}
+
+/** Error redactado por la página para el autor: se enseña tal cual (ver `textoDeError`). */
+function errorParaAutor(mensaje) {
+  const e = new Error(mensaje);
+  e.paraAutor = true;
+  return e;
+}
+
+/** Lo que se enseña de un error. Un fallo interno de JavaScript («Cannot read properties of null…») nunca
+ * llega tal cual al autor: se cambia por un mensaje que dice qué hacer y el detalle va a la consola. */
+function textoDeError(e) {
+  if (Nucleo.esFalloInterno(e)) console.error("Detectame: fallo interno de la página", e);
+  return Nucleo.mensajeParaAutor(e);
 }
 
 // --- Accesibilidad ------------------------------------------------------------------------
@@ -113,16 +129,8 @@ function seccion(titulo, lineas, clase = null) {
   return [el("h4", {}, titulo), ...lista.map((l) => el("p", { class: clase }, l))];
 }
 
-/** Qué decir en el panel del fragmento cuando no hay nada elegido. */
-function textoSinSeleccion(inf, haySospechosos) {
-  if (haySospechosos) return "Pulsa un subrayado o un porcentaje del margen para ver por qué.";
-  const basePequena = inf.avisos.some((a) => a.startsWith("Base de referencia pequeña"));
-  if (basePequena) {
-    return "No hay ningún fragmento señalado, pero eso aún no significa nada: con la base de referencia casi vacía no hay con qué comparar. "
-      + "Añade libros en «Biblioteca» o lanza el análisis completo.";
-  }
-  return "No hay ningún fragmento señalado en este texto. El lápiz rojo se queda en el bote.";
-}
+/** Qué decir en el panel del fragmento cuando no hay nada elegido (nucleo.js). `estado`: {claude, sinConexion}. */
+const textoSinSeleccion = (inf, haySospechosos, estado = {}) => Nucleo.textoSinSeleccion(inf, haySospechosos, estado);
 
 /** Bloque del resumen del libro, o null si no hay nada que resumir. */
 function nodosResumen(inf, alElegirCapitulo) {
@@ -160,21 +168,53 @@ function nodosTipometro(valor, animar) {
     aguja);
 }
 
+/** Rótulos de los botones que acompañan a «Todavía no puedo darte una cifra». */
+const BOTONES_SIN_VEREDICTO = {
+  biblioteca: "Preparar mi detector en Biblioteca",
+  completo: "Analizar con explicaciones de Claude",
+  ajustes: "Poner la clave en Ajustes",
+  reanalizar: "Volver a intentarlo",
+};
+
+/** Aviso grande cuando no hay cifra: por qué y qué hacer, con un botón para cada camino. `acciones`: {nombre:
+ * función}; los caminos sin función (la ventana de resultados no tiene Biblioteca) no se pintan. */
+function nodosSinVeredicto(motivo, acciones = {}) {
+  const botones = motivo.acciones.filter((a) => typeof acciones[a] === "function").map((a) => el("button", {
+    type: "button", class: "boton secundario", dataset: { accion: a }, onclick: acciones[a],
+  }, BOTONES_SIN_VEREDICTO[a]));
+  return el("div", { class: "sin-veredicto", role: "note" },
+    el("p", { class: "categoria titulo-sin-veredicto" }, motivo.titulo),
+    el("p", { class: "texto-sin-veredicto" }, motivo.texto),
+    botones.length ? el("p", { class: "fila-controles acciones-sin-veredicto" }, botones) : null);
+}
+
+/** «margen sin medir» no le dice nada a un escritor: mientras no haya margen, no se dice (la explicación
+ * sigue en «Cómo se ha calculado»). */
+const margenVisible = (texto) => (texto && !/sin medir/i.test(texto) ? texto : null);
+
+/** «Fuente: detector propio» → «Fuente: tu detector». El resto de fuentes se dicen igual. */
+const nombreFuente = (t) => (t === "detector propio" ? "tu detector" : t);
+
 /** El veredicto: primero en palabras («Sin conclusión clara»…), después la cifra con su margen de error al
- * lado y el tipómetro; la fiabilidad en letra pequeña; lo demás, en notas. Todo llega redactado del servidor. */
-function nodosVeredicto(inf, vista, animar = false) {
+ * lado y el tipómetro; la fiabilidad en letra pequeña; lo demás, en notas. Todo llega redactado del servidor.
+ * Sin cifra, arriba y en grande, por qué no la hay y qué hacer (`extra.estado`: {claude, sinConexion};
+ * `extra.acciones`: funciones de los botones). */
+function nodosVeredicto(inf, vista, animar = false, extra = {}) {
   const v = inf.veredicto;
+  const sinVeredicto = Nucleo.motivoSinVeredicto(inf, extra.estado || {});
   const valor = Nucleo.valorAguja(v);
   const nivel = Nucleo.nivelDe(v);
-  const lectura = el("div", { class: `lectura-veredicto${nivel ? ` ${nivel}` : ""}` });
+  const lectura = el("div", { class: `lectura-veredicto${nivel ? ` ${nivel}` : ""}${sinVeredicto ? " sin-cifra" : ""}` });
   if (v.porcentaje_texto) {
     // append() escribe «null» si le llega un null: se filtran las piezas que no tocan.
     lectura.append(...[
       v.etiqueta ? el("p", { class: "categoria etiqueta-veredicto" }, v.etiqueta) : null,
       el("p", { class: "cifra" }, v.porcentaje_texto, el("span", { class: "de-ia" }, " de IA"),
-        v.margen_texto ? el("span", { class: "margen-cifra" }, ` ${v.margen_texto}`) : null),
+        margenVisible(v.margen_texto) ? el("span", { class: "margen-cifra" }, ` ${margenVisible(v.margen_texto)}`) : null),
       v.etiqueta ? null : el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)),
     ].filter(Boolean));
+  } else if (sinVeredicto) {
+    lectura.append(nodosSinVeredicto(sinVeredicto, extra.acciones));
   } else {
     lectura.append(el("p", { class: "categoria" }, v.categoria.charAt(0).toUpperCase() + v.categoria.slice(1)));
   }
@@ -184,10 +224,11 @@ function nodosVeredicto(inf, vista, animar = false) {
   if (v.zona_gris_nota) alertas.push(el("p", { class: "aviso zona-gris" }, v.zona_gris_nota));
   if (v.discrepancia) alertas.push(el("p", { class: "discrepancia" }, el("strong", {}, "Discrepancia. "), v.discrepancia));
   const detalles = [];
-  if (v.fiabilidad) detalles.push(el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad del detector propio. "), v.fiabilidad));
+  if (v.fiabilidad) detalles.push(el("p", { class: "fiabilidad" }, el("strong", {}, "Fiabilidad de tu detector. "), v.fiabilidad));
   if (v.margen_nota) detalles.push(el("p", { class: "tenue margen-nota" }, v.margen_nota));
-  if (v.fuente_texto) detalles.push(el("p", { class: "fuente" }, `Fuente: ${v.fuente_texto}`));
-  if (v.sin_veredicto_texto) detalles.push(el("p", {}, v.sin_veredicto_texto));
+  if (v.fuente_texto) detalles.push(el("p", { class: "fuente" }, `Fuente: ${nombreFuente(v.fuente_texto)}`));
+  // Sin cifra, el motivo ya va arriba y en grande (y en palabras de escritor).
+  if (v.sin_veredicto_texto && !sinVeredicto) detalles.push(el("p", {}, v.sin_veredicto_texto));
   if (v.segunda_opinion_texto) detalles.push(el("p", {}, `Segunda opinión. ${v.segunda_opinion_texto}`));
   if (v.aviso) detalles.push(el("p", { class: "aviso" }, v.aviso));
   if (v.lectura_claude_texto) detalles.push(el("p", { class: "tenue" }, v.lectura_claude_texto));
@@ -224,7 +265,7 @@ function nodosFallidos(inf, irA, nivel = "h3") {
       el("p", {}, Nucleo.textoFallido(f)),
       el("p", { class: "cita-fallido" }, `«${cita(inf.texto, f.inicio, f.fin, 90)}»`),
       el("button", {
-        type: "button", class: "enlace", "aria-label": `Ir al bloque ${f.bloque} en el texto`,
+        type: "button", class: "enlace", "aria-label": `Ir a la parte ${f.bloque} en el texto`,
         onclick: () => irA(f.inicio),
       }, "Ir a esta parte")))),
     el("p", { class: "tenue" }, "Para completarlo, pulsa «Reanalizar» cuando el servicio vuelva a responder."),
@@ -236,18 +277,17 @@ function nodosFragmento(inf, tipo, obj, vista, humanizador) {
   const corrector = vista === "corrector";
   const partes = [];
   if (tipo === "g") {
-    partes.push(el("p", { class: "tenue" }, "Grupo de párrafos medido por el detector propio."));
-    partes.push(seccion("Detector propio", [obj.texto], "cifra-linea"));
+    partes.push(seccion("Tu detector", [obj.texto], "cifra-linea"));
     partes.push(seccion("Cifras", obj.evidencias_texto, "cifra-linea"));
   } else {
     const etiquetas = [];
-    if (obj.solo_claude) etiquetas.push(el("span", { class: "etiqueta-marca" }, "Solo Claude: ni Pangram ni el detector lo respaldan"));
-    if (obj.tipo === "evidencia") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Cifras sin hallazgo de Claude"));
-    if (obj.opinion_del_modelo && obj.tipo === "hallazgo") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Opinión del modelo"));
+    if (obj.solo_claude) etiquetas.push(el("span", { class: "etiqueta-marca" }, "Solo lo ve Claude; las cifras no lo confirman"));
+    if (obj.tipo === "evidencia") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Cifras raras, sin comentario de Claude"));
+    if (obj.opinion_del_modelo && obj.tipo === "hallazgo") etiquetas.push(el("span", { class: "etiqueta-marca" }, "Impresión de Claude (fuera de la lista de rasgos)"));
     partes.push(etiquetas.length ? el("p", {}, etiquetas) : null);
     partes.push(el("blockquote", {}, cita(inf.texto, obj.inicio, obj.fin)));
     // Orden fijo: predicción, cifras del comparador y, después, la explicación de Claude.
-    partes.push(seccion("Detector propio", obj.predicciones_texto, "cifra-linea"));
+    partes.push(seccion("Tu detector", obj.predicciones_texto, "cifra-linea"));
     partes.push(seccion("Cifras", obj.evidencias_texto, "cifra-linea"));
     if (obj.pangram_texto) partes.push(seccion("Pangram", [`Puntuación de este tramo: ${obj.pangram_texto}`], "cifra-linea"));
     if (obj.rasgos.length) partes.push(seccion("Rasgos", [obj.rasgos.join(" · ")]));
@@ -282,7 +322,7 @@ function nodosEstilo(inf, obj) {
         else for (const clave of claves) await api("/api/estilo", json({ clave }));
         estado.textContent = "Hecho: dejará de marcarse en tus próximos análisis (al reanalizar). Puedes quitarlo en Ajustes, «Tu estilo».";
       } catch (e) {
-        estado.textContent = e.message;
+        estado.textContent = textoDeError(e);
         boton.disabled = false;
       }
     },
@@ -336,7 +376,7 @@ function crearBloqueHumanizador(obj, acciones) {
       await acciones.aplicar(obj.inicio, obj.fin, texto);
       estado.textContent = "";
     } catch (e) {
-      estado.textContent = e.message;
+      estado.textContent = textoDeError(e);
     } finally {
       bloquear(false);
     }
@@ -388,8 +428,8 @@ function crearBloqueHumanizador(obj, acciones) {
         estado.textContent = "";
         vaciar(lista, res.aviso ? el("p", { class: "aviso" }, res.aviso) : null, (res.alternativas || []).map(tarjeta));
       } catch (e) {
-        if (e.aviso) estado.textContent = e.message;
-        else { estado.textContent = ""; vaciar(lista, el("p", { class: "error" }, e.message)); }
+        if (e.aviso) estado.textContent = textoDeError(e);
+        else { estado.textContent = ""; vaciar(lista, el("p", { class: "error" }, textoDeError(e))); }
       } finally {
         boton.disabled = false;
       }
@@ -438,7 +478,7 @@ function nodosPruebas(inf, verEnTexto) {
   if (confirmadas.length) partes.push(...porCapitulo(inf, confirmadas, prueba));
   else if (!hallazgos.length && inf.grupos.some((g) => g.intensidad >= 2)) {
     const grupos = inf.grupos.filter((g) => g.intensidad >= 2);
-    partes.push(el("p", { class: "tenue" }, "Sin lectura de Claude: estos son los grupos de párrafos que el detector propio marca."));
+    partes.push(el("p", { class: "tenue" }, "Sin lectura de Claude: estos son los párrafos que marca tu detector."));
     partes.push(...porCapitulo(inf, grupos, (g) => el("li", { class: "prueba" },
       el("blockquote", {}, `«${cita(inf.texto, g.inicio, g.fin, 300)}»`),
       el("p", { class: "cifra-linea" }, g.texto),
@@ -446,16 +486,17 @@ function nodosPruebas(inf, verEnTexto) {
       el("p", {}, el("button", { type: "button", class: "enlace", onclick: () => verEnTexto("g", g.id) }, "Ver en el texto")))));
   } else partes.push(el("p", { class: "tenue" }, "Ninguna prueba confirmada en este análisis."));
   if (indicios.length) {
-    partes.push(el("h3", {}, "Indicios no confirmados por Pangram"),
-      el("p", { class: "tenue" }, "Claude los señala, pero ni Pangram ni el detector propio dan a ese tramo una puntuación de 0,5 o más."),
+    partes.push(el("h3", {}, "Indicios que solo ve Claude"),
+      el("p", { class: "tenue" }, "Ni Pangram ni tu detector los confirman."),
       ...porCapitulo(inf, indicios, prueba));
   }
   partes.push(el("p", { class: "nota-limites" }, "Ningún detector es infalible. Este informe es un indicio, no una prueba concluyente."));
   return partes;
 }
 
-/** Pide el PDF del informe y lo descarga. `para`: «jurado» (el del juez) o «autor» (el informe para el autor). */
-async function descargarPdf(inf, boton, error, para = "jurado") {
+/** Pide el PDF del informe y lo descarga con un nombre útil (`Nucleo.nombrePdf`). `para`: «jurado» (el del juez)
+ * o «autor» (el informe para el autor). `titulo`: nombre del archivo analizado, si lo hay. */
+async function descargarPdf(inf, boton, error, para = "jurado", titulo = "") {
   error.hidden = true;
   error.textContent = "";
   const textoOriginal = boton.textContent;
@@ -467,17 +508,17 @@ async function descargarPdf(inf, boton, error, para = "jurado") {
     if (!respuesta.ok) {
       let datos = null;
       try { datos = await respuesta.json(); } catch (_) { /* sin cuerpo JSON */ }
-      throw new Error((datos && datos.error) || "No se ha podido generar el PDF.");
+      throw errorParaAutor((datos && datos.error) || "No se ha podido generar el PDF.");
     }
     const blob = await respuesta.blob();
     const url = URL.createObjectURL(blob);
-    const enlace = el("a", { href: url, download: para === "autor" ? "informe-para-el-autor.pdf" : "informe-detectame.pdf" });
+    const enlace = el("a", { href: url, download: Nucleo.nombrePdf({ titulo, texto: inf.texto, para }) });
     document.body.append(enlace);
     enlace.click();
     enlace.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (e) {
-    error.textContent = e.message || "No se ha podido generar el PDF.";
+    error.textContent = textoDeError(e);
     error.hidden = false;
   } finally {
     boton.disabled = false;

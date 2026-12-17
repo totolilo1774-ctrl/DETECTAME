@@ -683,6 +683,7 @@ progress::-moz-progress-bar { background: var(--oro); border-radius: 999px; }
 
 .columna-texto { min-width: 0; max-width: 56rem; width: 100%; margin: 0 auto; }
 .cabecera-capitulo {
+  scroll-margin-top: var(--e-4); /* al elegir capítulo, su título no queda pegado al borde */
   color: var(--tenue); font-size: var(--t-14); margin: 0 0 .625rem; padding: 0 .25rem .375rem;
   border-bottom: 1px solid var(--borde); min-height: 1px;
 }
@@ -759,6 +760,15 @@ mark.m[aria-current="true"] { outline: 2px solid var(--activa); outline-offset: 
 .veredicto .cifra .de-ia { font: 400 var(--t-15)/1 var(--sans); color: var(--tenue); margin-left: .25rem; letter-spacing: 0; }
 .veredicto .cifra .margen-cifra { font: 400 var(--t-14)/1 var(--mono); color: var(--tenue); margin-left: .5rem; white-space: nowrap; letter-spacing: 0; }
 .veredicto .categoria { margin: .25rem 0 0; font-size: var(--t-15); font-weight: 500; }
+/* Sin cifra: el motivo y qué hacer, arriba y en grande (no un rótulo pequeño que parezca un aprobado). */
+.veredicto .lectura-veredicto.sin-cifra { flex: 1 1 auto; }
+.veredicto .sin-veredicto {
+  background: var(--aviso-fondo); border: 1px solid var(--hoja-borde); border-left: 3px solid var(--aviso-borde);
+  border-radius: var(--radio-capa); padding: var(--e-4) var(--e-6); max-width: 46rem;
+}
+.veredicto .sin-veredicto .titulo-sin-veredicto { margin: 0 0 var(--e-2); font: 500 var(--t-21)/1.25 var(--titulos); }
+.veredicto .sin-veredicto .texto-sin-veredicto { margin: 0; font-size: var(--t-15); line-height: 1.55; }
+.veredicto .sin-veredicto .acciones-sin-veredicto { margin: var(--e-4) 0 0; display: flex; flex-wrap: wrap; gap: var(--e-2); }
 .veredicto .etiqueta-veredicto {
   display: inline-block; margin: 0 0 .45rem; padding: .175rem .65rem;
   border-radius: 999px; font-size: var(--t-14); font-weight: 500;
