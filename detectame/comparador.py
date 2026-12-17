@@ -24,6 +24,9 @@ DIRECCIONES_FIJAS = {
     "longitud_media_frase": "ambos",
 }
 FACTOR_RASGO = 3.0
+# Una sola aparición no es indicio: en un texto corto, cualquier giro raro supera el triple de su
+# frecuencia humana con salir una vez («sin duda alguna» en el Quijote, revisión 3, F6).
+MIN_APARICIONES_RASGO = 2
 
 AVISO_BASE_PEQUENA = "Base de referencia pequeña: las comparaciones aún no son fiables."
 FRASE_CONTROL = " Se parece más a la capa de IA de control que a la humana."
@@ -208,6 +211,8 @@ def _evidencia_rasgo(
         return None
     apariciones, palabras_base = frecuencia
     n = len(coincidencias)
+    if n < MIN_APARICIONES_RASGO:
+        return None
     f_texto = n / palabras_texto * 10_000
     f_base = apariciones / palabras_base * 10_000
     veces = "una vez" if n == 1 else f"{_num(n)} veces"

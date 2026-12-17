@@ -409,3 +409,24 @@ def test_lado_alto_es_simetrico_al_bajo(base):
     vals = sorted(r[0] for r in base._con.execute("SELECT inicios_repetidos FROM parrafos"))
     assert base.percentil_desde_arriba("inicios_repetidos", vals[-1]) == pytest.approx(0.1)
     assert base.percentil("inicios_repetidos", vals[0]) == pytest.approx(0.1)
+
+
+# --- Una sola aparición no es indicio (revisión 3, F6) ---------------------------------
+
+def test_una_sola_aparicion_de_un_rasgo_raro_no_es_evidencia(base):
+    from detectame.comparador import MIN_APARICIONES_RASGO
+    assert MIN_APARICIONES_RASGO == 2
+    _libro(base, "clasicos", 2_680_000, rasgos={"afirmaciones_grandilocuentes": 19})  # «sin duda alguna»: una vez cada 141.000
+    c = [Coincidencia("afirmaciones_grandilocuentes", Tramo(0, 15, "sin duda alguna"))]
+    assert comparar([], c, cargar_rasgos(), 786, base)[0] == []
+
+
+def test_una_sola_aparicion_de_un_rasgo_ausente_tampoco(base):
+    _libro(base, "clasicos", 250_000, rasgos={"no_solo_sino": 0})
+    c = [Coincidencia("no_solo_sino", Tramo(0, 7, "No solo"))]
+    assert comparar([], c, cargar_rasgos(), 300, base)[0] == []
+
+
+def test_dos_apariciones_siguen_necesitando_el_triple(base_donde_no_solo_es_comun):
+    c = [Coincidencia("no_solo_sino", Tramo(0, 7, "No solo"))] * 2  # 2 en 30.000 palabras, menos que en la base
+    assert comparar([], c, cargar_rasgos(), 30_000, base_donde_no_solo_es_comun)[0] == []
