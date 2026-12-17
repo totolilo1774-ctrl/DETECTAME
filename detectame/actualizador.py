@@ -7,10 +7,12 @@ y actualiza encima de la instalación actual sin borrar datos ni claves.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -46,7 +48,22 @@ class InfoActualizacion:
     url_descarga: str | None = None
     nombre_archivo: str | None = None
     tamano_bytes: int = 0
+    sha256: str | None = None
     mensaje: str = ""
+
+
+class _RedirectSeguro(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _url_permitida(newurl):
+            raise ErrorActualizacion("La redirección de descarga apunta a un dominio no oficial.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER_SEGURO = urllib.request.build_opener(_RedirectSeguro())
+
+
+def _abrir_url_segura(req, timeout=TIMEOUT_RED):
+    return _OPENER_SEGURO.open(req, timeout=timeout)
 
 
 def parsear_version(texto: str) -> tuple[int, int, int] | None:
@@ -67,6 +84,8 @@ def _url_permitida(url: str) -> bool:
 
 
 def _repo_actual() -> str:
+    if getattr(sys, "frozen", False):
+        return REPO_POR_DEFECTO
     repo = os.environ.get("DETECTAME_REPO_ACTUALIZACION", "").strip()
     if repo and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         return repo
@@ -76,7 +95,7 @@ def _repo_actual() -> str:
 def comprobar_actualizacion(
     version_actual: str = __version__,
     *,
-    abrir_url=urllib.request.urlopen,
+    abrir_url=_abrir_url_segura,
 ) -> InfoActualizacion:
     """Consulta la última versión publicada en GitHub Releases."""
     url = f"https://api.github.com/repos/{_repo_actual()}/releases/latest"
@@ -123,6 +142,7 @@ def comprobar_actualizacion(
     url_exe = None
     nombre_exe = None
     tamano = 0
+    sha256 = None
     for asset in datos.get("assets") or []:
         nombre = str(asset.get("name") or "")
         enlace = str(asset.get("browser_download_url") or "")
@@ -130,6 +150,9 @@ def comprobar_actualizacion(
             url_exe = enlace
             nombre_exe = nombre
             tamano = int(asset.get("size") or 0)
+            digest = str(asset.get("digest") or "").strip().lower()
+            if digest.startswith("sha256:") and re.fullmatch(r"[0-9a-f]{64}", digest[7:]):
+                sha256 = digest[7:]
             break
 
     notas = str(datos.get("body") or "").strip()[:1200]
@@ -149,6 +172,7 @@ def comprobar_actualizacion(
         url_descarga=url_exe,
         nombre_archivo=nombre_exe,
         tamano_bytes=tamano,
+        sha256=sha256,
         mensaje=f"Hay una versión nueva disponible: Detectame {version_str}.",
     )
 
@@ -158,7 +182,8 @@ def descargar_instalador(
     nombre_archivo: str,
     *,
     carpeta: Path | None = None,
-    abrir_url=urllib.request.urlopen,
+    sha256_esperado: str | None = None,
+    abrir_url=_abrir_url_segura,
 ) -> Path:
     """Descarga y valida el instalador oficial en una carpeta temporal."""
     if not _NOMBRE_INSTALADOR.match(nombre_archivo or ""):
@@ -174,6 +199,7 @@ def descargar_instalador(
     req = urllib.request.Request(url, headers={"User-Agent": f"Detectame/{__version__}"})
     total = 0
     cabecera = b""
+    hasher = hashlib.sha256()
     try:
         with abrir_url(req, timeout=60) as resp, temporal.open("wb") as salida:
             while trozo := resp.read(65536):
@@ -184,6 +210,7 @@ def descargar_instalador(
                 total += len(trozo)
                 if total > MAX_BYTES_INSTALADOR:
                     raise ErrorActualizacion("El instalador supera el tamaño máximo permitido.")
+                hasher.update(trozo)
                 salida.write(trozo)
     except ErrorActualizacion:
         temporal.unlink(missing_ok=True)
@@ -195,6 +222,9 @@ def descargar_instalador(
     if total < 2 or cabecera != b"MZ":
         temporal.unlink(missing_ok=True)
         raise ErrorActualizacion("El archivo descargado está incompleto o dañado.")
+    if sha256_esperado and hasher.hexdigest().lower() != sha256_esperado.strip().lower():
+        temporal.unlink(missing_ok=True)
+        raise ErrorActualizacion("La verificación de integridad SHA-256 del instalador ha fallado.")
 
     temporal.replace(destino)
     return destino

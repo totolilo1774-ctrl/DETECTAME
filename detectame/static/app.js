@@ -18,6 +18,9 @@ const S = {
   servidor: { demo: false, claude: true, pangram: false, detector: false },
   informes: { corrector: null, juez: null },
   archivoDocx: { corrector: null, juez: null }, // último .docx subido en cada modo, para exportar con comentarios
+  sesionActiva: { corrector: null, juez: null }, // resumen de la sesión local guardada (id, versiones…)
+  cambiosAplicados: [], // [{original, nuevo}] aplicados en Corrector, para exportar Control de cambios en Word
+  estiloAutorCache: { texto: null, datos: null }, // caché local del informe de estilo del autor
   tareas: { corrector: null, juez: null },
   sondeos: { corrector: null, juez: null },
   sondeoRecalculo: null,
@@ -88,6 +91,7 @@ function pintarAnalisis() {
   $("#resultado").hidden = !informe();
   $("#confirmar").hidden = true;
   if (informe()) pintarResultado();
+  else if (!$("#entrada").hidden) cargarSesiones(S.vista);
   else publicarEstado();
 }
 
@@ -237,6 +241,7 @@ function sondear(modo, recienLanzado = false) {
     if (t.estado === "hecho") {
       // El servidor cuenta en puntos de código y la página en UTF-16 (ver nucleo.js).
       S.informes[modo] = Nucleo.informeAUtf16(t.informe);
+      guardarSesionActual(modo, S.informes[modo]);
       if (S.vista === modo) {
         S.capitulo = 0; S.seleccion = null; S.puntero = -1; S.avisoFragmento = null;
         S.animarAguja = true;
@@ -267,7 +272,16 @@ function pintarResultado() {
   const juez = S.vista === "juez";
   if (S.capitulo >= inf.capitulos.length) S.capitulo = 0;
   $("#hueco-pdf").hidden = !juez;
-  $("#boton-docx").hidden = !S.archivoDocx[S.vista];
+  const botonDocx = $("#boton-docx");
+  botonDocx.hidden = !S.archivoDocx[S.vista];
+  if (!juez && S.cambiosAplicados.length > 0) {
+    botonDocx.textContent = `Word con cambios y comentarios (${S.cambiosAplicados.length})`;
+  } else {
+    botonDocx.textContent = "Word con comentarios";
+  }
+  pintarBarraVersiones();
+  $("#panel-estilo-autor").hidden = juez;
+  if (!juez) cargarEstiloAutor(inf);
   $("#error-pdf").hidden = true;
   $("#error-pdf").textContent = "";
   const botonDeshacer = $("#boton-deshacer");
@@ -514,13 +528,16 @@ async function aplicarAlternativa(inicio, fin, textoNuevo) {
   let avisoFinal = null;
   try {
     // Instantánea previa (incluye ediciones de otros capítulos). La pila guarda como mucho MAXIMO_DESHACER pasos.
+    const textoOriginalTramo = inf.texto.slice(inicio, fin);
     S.pilaDeshacer = Nucleo.apilarDeshacer(S.pilaDeshacer, {
       informe: JSON.parse(JSON.stringify(inf)),
       ediciones: { ...S.ediciones.corrector },
+      cambiosAplicados: [...S.cambiosAplicados],
       capitulo: S.capitulo,
       capituloCambiado: capitulo,
       seleccion: S.seleccion ? { ...S.seleccion } : null,
     }, MAXIMO_DESHACER);
+    S.cambiosAplicados.push({ original: textoOriginalTramo, nuevo: textoNuevo });
 
     // Quita lo que pisaba el bloque, cambia el texto y desplaza lo de después (nucleo.js).
     const corte = Nucleo.sustituirTramo(inf, inicio, fin, textoNuevo);
@@ -578,6 +595,7 @@ function deshacerCambio() {
   S.pilaDeshacer.pop();
   S.informes.corrector = previo.informe;
   S.ediciones.corrector = r.ediciones;
+  S.cambiosAplicados = previo.cambiosAplicados ? [...previo.cambiosAplicados] : [];
   S.capitulo = previo.capitulo;
   S.seleccion = previo.seleccion;
   S.sucio = false;
@@ -668,7 +686,8 @@ function textoNuevo() {
   S.seleccion = null;
   S.avisoFragmento = null;
   S.ediciones[S.vista] = {};
-  if (S.vista === "corrector") S.pilaDeshacer = [];
+  S.sesionActiva[S.vista] = null;
+  if (S.vista === "corrector") { S.pilaDeshacer = []; S.cambiosAplicados = []; S.estiloAutorCache = { texto: null, datos: null }; }
   S.sucio = false;
   guardar(clave_tarea(S.vista), null);
   pintarAnalisis();
@@ -693,9 +712,11 @@ async function exportarDocx() {
   boton.textContent = "Preparando Word…";
   error.hidden = true;
   try {
+    const cambios = S.vista === "corrector" ? S.cambiosAplicados : [];
     const datos = new FormData();
     datos.append("archivo", archivo, archivo.name);
     datos.append("informe", JSON.stringify(Nucleo.informeACodigos(inf)));
+    datos.append("cambios", JSON.stringify(cambios));
     const r = await fetch("/api/exportar_docx", { method: "POST", body: datos });
     if (!r.ok) {
       let msg = "No se ha podido crear el archivo Word con comentarios.";
@@ -703,7 +724,8 @@ async function exportarDocx() {
       throw new Error(msg);
     }
     const blob = await r.blob();
-    const nombre = `${archivo.name.replace(/\.docx$/i, "")}-comentarios.docx`;
+    const sufijo = cambios.length > 0 ? "cambios" : "comentarios";
+    const nombre = `${archivo.name.replace(/\.docx$/i, "")}-${sufijo}.docx`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
@@ -715,6 +737,208 @@ async function exportarDocx() {
     boton.disabled = false;
     boton.textContent = textoOrig;
   }
+}
+
+// --- Sesiones guardadas y versiones (historial local) ------------------------------------
+
+function _fechaCorta(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  } catch (_) { return iso.slice(0, 16); }
+}
+
+async function guardarSesionActual(modo, inf, etiqueta = null) {
+  try {
+    const activa = S.sesionActiva[modo];
+    const nombreArch = ($("#nombre-archivo") && $("#nombre-archivo").textContent) || "";
+    const cuerpo = {
+      informe: Nucleo.informeACodigos(inf),
+      modo,
+      titulo: activa ? activa.titulo : (nombreArch || null),
+      etiqueta: etiqueta || (activa ? `Revisión ${activa.num_versiones + 1}` : "Análisis inicial"),
+      sesion_id: activa ? activa.id : null,
+    };
+    const res = await api("/api/sesiones", json(cuerpo));
+    S.sesionActiva[modo] = { ...res, version_activa: res.num_versiones - 1 };
+    if (S.vista === modo && informe() === inf) pintarBarraVersiones();
+  } catch (_) { /* guardar sesión nunca bloquea el flujo principal */ }
+}
+
+async function cargarSesiones(modo) {
+  const panel = $("#panel-sesiones");
+  const lista = $("#lista-sesiones");
+  if (!panel || !lista) return;
+  try {
+    const sesiones = await api(`/api/sesiones?modo=${encodeURIComponent(modo)}`);
+    if (!sesiones.length) { panel.hidden = true; vaciar(lista); return; }
+    panel.hidden = false;
+    vaciar(lista, sesiones.slice(0, 8).map((s) => {
+      const versTxt = s.num_versiones > 1 ? ` · ${s.num_versiones} versiones` : "";
+      const meta = `${_fechaCorta(s.actualizado)} · ${s.palabras} palabras · ${s.porcentaje_texto}${versTxt}`;
+      return el("li", {},
+        el("div", { class: "sesion-info" },
+          el("span", { class: "sesion-titulo" }, s.titulo),
+          el("span", { class: "sesion-meta" }, meta),
+        ),
+        el("div", { class: "sesion-acciones" },
+          el("button", { type: "button", class: "boton secundario pequeno", onclick: () => abrirSesion(s.id) }, "Abrir"),
+          el("button", { type: "button", class: "boton secundario pequeno", onclick: () => borrarSesionUI(s.id) }, "Borrar"),
+        ),
+      );
+    }));
+  } catch (_) {
+    panel.hidden = true;
+  }
+}
+
+async function abrirSesion(sid, version = null) {
+  try {
+    const qs = version !== null ? `?version=${encodeURIComponent(version)}` : "";
+    const data = await api(`/api/sesiones/${encodeURIComponent(sid)}${qs}`);
+    const modo = data.modo === "juez" ? "juez" : "corrector";
+    S.informes[modo] = Nucleo.informeAUtf16(data.informe);
+    S.sesionActiva[modo] = {
+      id: data.id,
+      titulo: data.titulo,
+      num_versiones: data.num_versiones,
+      primera_version: data.primera_version,
+      versiones: data.versiones || [],
+      version_activa: data.version_activa,
+    };
+    S.ediciones[modo] = {};
+    S.sucio = false;
+    S.capitulo = 0;
+    S.seleccion = null;
+    S.puntero = -1;
+    S.avisoFragmento = null;
+    if (modo === "corrector") { S.pilaDeshacer = []; S.cambiosAplicados = []; S.estiloAutorCache = { texto: null, datos: null }; }
+    if (S.vista !== modo) mostrarVista(modo);
+    else pintarAnalisis();
+    anunciar(`Sesión «${data.titulo}» abierta.`);
+  } catch (e) {
+    mostrarError(e.message || "No se ha podido abrir esa sesión.");
+  }
+}
+
+async function borrarSesionUI(sid) {
+  try {
+    await api(`/api/sesiones/${encodeURIComponent(sid)}`, { method: "DELETE" });
+    if (S.sesionActiva[S.vista] && S.sesionActiva[S.vista].id === sid) S.sesionActiva[S.vista] = null;
+    cargarSesiones(S.vista);
+  } catch (e) {
+    mostrarError(e.message || "No se ha podido borrar la sesión.");
+  }
+}
+
+function pintarBarraVersiones() {
+  const barra = $("#barra-versiones");
+  if (!barra) return;
+  const ses = S.sesionActiva[S.vista];
+  if (!ses || !ses.versiones || ses.versiones.length < 2) {
+    barra.hidden = true;
+    vaciar(barra);
+    return;
+  }
+  barra.hidden = false;
+  const v0 = ses.versiones[0];
+  const vUlt = ses.versiones[ses.versiones.length - 1];
+  const resumen = `Evolución: ${v0.etiqueta} (${v0.porcentaje_texto}, ${v0.marcas_n} marcas) → ${vUlt.etiqueta} (${vUlt.porcentaje_texto}, ${vUlt.marcas_n} marcas)`;
+  vaciar(barra, [
+    el("span", { class: "delta-version" }, resumen),
+    el("div", { class: "botones-version" }, ses.versiones.map((v, idx) =>
+      el("button", {
+        type: "button",
+        class: "boton secundario pequeno",
+        "aria-current": idx === ses.version_activa ? "true" : null,
+        onclick: () => abrirSesion(ses.id, idx),
+      }, `v${idx + 1}: ${v.porcentaje_texto}`),
+    )),
+  ]);
+}
+
+// --- Informe local de estilo del autor (Corrector) ---------------------------------------
+
+async function cargarEstiloAutor(inf) {
+  const cuerpo = $("#estilo-autor-cuerpo");
+  if (!cuerpo || !inf || !inf.texto) return;
+  if (S.estiloAutorCache.texto === inf.texto && S.estiloAutorCache.datos) {
+    pintarEstiloAutor(S.estiloAutorCache.datos);
+    return;
+  }
+  vaciar(cuerpo, el("p", { class: "tenue" }, "Analizando muletillas e informe de línea…"));
+  try {
+    const datos = await api("/api/estilo_autor", json({ texto: inf.texto }));
+    S.estiloAutorCache = { texto: inf.texto, datos };
+    if (informe() === inf && S.vista === "corrector") pintarEstiloAutor(datos);
+  } catch (_) {
+    vaciar(cuerpo, el("p", { class: "tenue" }, "No se ha podido calcular el informe de estilo."));
+  }
+}
+
+function _bloqueChips(titulo, contador, items, vacioTxt, abierto = false) {
+  const det = el("details", { open: abierto || null },
+    el("summary", {},
+      el("span", {}, titulo),
+      el("span", { class: "tenue" }, contador),
+    ),
+  );
+  if (!items.length) {
+    det.appendChild(el("p", { class: "tenue" }, vacioTxt));
+  } else {
+    det.appendChild(el("div", { class: "chips-estilo" }, items.map((it) =>
+      el("span", { class: "chip-estilo" }, it.texto, el("strong", {}, `×${it.veces}`)),
+    )));
+  }
+  return det;
+}
+
+function pintarEstiloAutor(d) {
+  const cuerpo = $("#estilo-autor-cuerpo");
+  if (!cuerpo) return;
+  const mul = d.muletillas || { palabras: [], expresiones: [] };
+  const lin = d.linea || {};
+  const adv = lin.adverbios_mente || { total: 0, por_mil: 0, top: [] };
+  const rell = lin.relleno || { total: 0, por_mil: 0, top: [] };
+  const etiq = lin.etiquetas_dialogo || { total: 0, por_mil: 0, top: [] };
+
+  vaciar(cuerpo, [
+    _bloqueChips(
+      "Tus muletillas (expresiones)",
+      `${mul.expresiones.length}`,
+      mul.expresiones,
+      "No destacan expresiones repetidas en este texto.",
+      true,
+    ),
+    _bloqueChips(
+      "Palabras más repetidas",
+      `${mul.palabras.length}`,
+      mul.palabras,
+      "No destacan palabras repetidas por encima de lo habitual.",
+      false,
+    ),
+    _bloqueChips(
+      "Adverbios en «-mente»",
+      `${adv.total} (${adv.por_mil}/1000)`,
+      adv.top,
+      "Sin adverbios en «-mente».",
+      false,
+    ),
+    _bloqueChips(
+      "Palabras y giros de relleno",
+      `${rell.total} (${rell.por_mil}/1000)`,
+      rell.top,
+      "Sin giros de relleno frecuentes.",
+      false,
+    ),
+    _bloqueChips(
+      "Etiquetas de diálogo cargadas",
+      `${etiq.total}`,
+      etiq.top,
+      "Sin etiquetas tipo «dijo sonriendo».",
+      false,
+    ),
+  ]);
 }
 
 // --- Modo Juez por lotes (cribado local de carpetas de manuscritos) ----------------------
@@ -797,7 +1021,11 @@ function exportarCsvLoteJuez() {
   if (!LOTE_JUEZ.filas.length) return;
   const porHuella = new Map();
   for (const f of LOTE_JUEZ.filas) if (f.huella) porHuella.set(f.huella, (porHuella.get(f.huella) || 0) + 1);
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const esc = (v) => {
+    const s = String(v ?? "").replace(/[\r\n]+/g, " ");
+    const seguro = /^[=+\-@\t]/.test(s.trimStart()) ? `'${s}` : s;
+    return `"${seguro.replace(/"/g, '""')}"`;
+  };
   const cab = ["Manuscrito", "Palabras", "Veredicto", "% IA", "Margen", "Indicios / 1000 palabras", "Capítulo más alto", "Aviso"];
   const ordenadas = [...LOTE_JUEZ.filas].sort((a, b) => (b.porcentaje_ia ?? -1) - (a.porcentaje_ia ?? -1));
   const lineas = [cab.map(esc).join(";")];

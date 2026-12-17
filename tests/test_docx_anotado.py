@@ -107,3 +107,21 @@ def test_endpoint_exportar_docx(rutas):
         data={"informe": json.dumps(inf)},
     )
     assert r_mal.status_code == 422
+
+
+def test_anotar_docx_con_control_de_cambios_conserva_formato():
+    original = _crear_docx_con_formato()
+    cambios = [{"original": "Cabe destacar que en última instancia", "nuevo": "Conviene decir que al final"}]
+    salida, _ = anotar_docx(original, _informe_con_marcas(), cambios=cambios)
+
+    with zipfile.ZipFile(io.BytesIO(salida)) as z:
+        doc_xml = z.read("word/document.xml").decode("utf-8")
+        assert "<w:del " in doc_xml
+        assert "<w:ins " in doc_xml
+        assert "Cabe destacar que en última instancia" in doc_xml
+        assert "Conviene decir que al final" in doc_xml
+        assert 'w:author="Detectame"' in doc_xml
+
+    doc = docx.Document(io.BytesIO(salida))
+    # El primer párrafo con cursiva permanece intacto
+    assert any(r.italic and r.text == "lentitud perezosa" for r in doc.paragraphs[0].runs)

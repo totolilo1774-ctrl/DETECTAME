@@ -50,6 +50,8 @@ from detectame.config import (
 )
 from detectame.detector import FUENTES_CONTROL_MIN, PALABRAS_CONTROL_MIN, Detector, Medicion, entrenar, puede_entrenar
 from detectame.docx_anotado import anotar_docx
+from detectame.estilo_autor import analizar_estilo_autor
+from detectame.evaluacion import PAGINA_PRUEBA_CADUCADA, evaluar_prueba
 from detectame.formato import num
 from detectame.humanizador import proponer as proponer_alternativas
 from detectame.legal import DOCUMENTOS as DOCUMENTOS_LEGALES, DocumentoNoEncontrado, documento as documento_legal
@@ -66,6 +68,7 @@ from detectame.referencia import (
     BaseReferencia, Libro, LibroRechazado, _desde_nombre, es_de_serie, proponer_metadatos, resumen_base_inicial,
 )
 from detectame.rutas import carpeta_datos, ruta_biblioteca, ruta_paquete
+from detectame.sesiones import borrar_sesion, cargar_sesion, guardar_sesion, listar_sesiones
 from detectame.textos import Tramo, contar_palabras, leer_archivo, trocear
 from detectame.vista import fecha_texto, recomponer, vista_bloque, vista_informe, vista_presupuesto
 
@@ -375,6 +378,18 @@ class PeticionConfiguracion(BaseModel):
     pangram: str | None = None
 
 
+class PeticionEstiloAutor(BaseModel):
+    texto: str
+
+
+class PeticionGuardarSesion(BaseModel):
+    informe: dict[str, Any]
+    modo: str = "corrector"
+    titulo: str | None = None
+    etiqueta: str | None = None
+    sesion_id: str | None = None
+
+
 _servidor_activo: Any = None
 
 
@@ -581,14 +596,22 @@ def crear_app(
             if longitud is None and request.headers.get("transfer-encoding"):
                 # Troceada y sin tamaño: el tope de LIMITE_PETICION no se podría comprobar antes de leerla.
                 return JSONResponse({"error": SIN_LONGITUD}, status_code=411)
-            if longitud and longitud.isdigit() and int(longitud) > LIMITE_PETICION:
-                return JSONResponse({"error": _demasiado_grande()}, status_code=413)
+            if longitud is not None:
+                if not longitud.isdigit():
+                    return JSONResponse({"error": "Cabecera Content-Length no válida."}, status_code=400)
+                if int(longitud) > LIMITE_PETICION:
+                    return JSONResponse({"error": _demasiado_grande()}, status_code=413)
         ruta = request.url.path
         protegida = ruta in ("/", "/resultados") or (ruta.startswith("/api/") and ruta not in _SIN_TOKEN)
         if protegida and not _con_permiso(request):
             if ruta.startswith("/api/"):
                 return JSONResponse({"error": SIN_PERMISO}, status_code=401)
             return HTMLResponse(PAGINA_SIN_PERMISO, status_code=401)
+        est_prueba = evaluar_prueba(rutas.datos)
+        if est_prueba.caducada and ruta != "/api/salud":
+            if ruta.startswith("/api/"):
+                return JSONResponse({"error": "Tu semana de prueba de Detectame ha terminado."}, status_code=403)
+            return HTMLResponse(PAGINA_PRUEBA_CADUCADA, status_code=200)
         try:
             return await siguiente(request)
         except Exception:
@@ -645,7 +668,16 @@ def crear_app(
 
     @app.get("/api/salud")
     def salud():
-        return {"ok": True, "version": __version__}
+        est_prueba = evaluar_prueba(rutas.datos)
+        res: dict[str, Any] = {"ok": True, "version": __version__}
+        if est_prueba.es_prueba:
+            res["prueba"] = {
+                "es_prueba": True,
+                "caducada": est_prueba.caducada,
+                "dias_restantes": est_prueba.dias_restantes,
+                "dias_totales": est_prueba.dias_totales,
+            }
+        return res
 
     @app.get("/api/rasgos")
     def rasgos_de_ia():
@@ -828,7 +860,12 @@ def crear_app(
         if not info.hay_actualizacion or not info.url_descarga or not info.nombre_archivo:
             raise _Error(info.mensaje or f"Detectame ya está en la última versión ({__version__}).", 409)
         try:
-            ruta = await run_in_threadpool(descargar_instalador, info.url_descarga, info.nombre_archivo)
+            ruta = await run_in_threadpool(
+                descargar_instalador,
+                info.url_descarga,
+                info.nombre_archivo,
+                sha256_esperado=info.sha256,
+            )
         except ErrorActualizacion as e:
             raise _Error(str(e), 502)
         exe_local = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Detectame" / "Detectame.exe"
@@ -966,8 +1003,12 @@ def crear_app(
         )
 
     @app.post("/api/exportar_docx")
-    async def exportar_docx(archivo: UploadFile = File(...), informe: str = Form(...)):
-        """Devuelve una copia del .docx original con cada señal añadida como comentario de Word."""
+    async def exportar_docx(
+        archivo: UploadFile = File(...),
+        informe: str = Form(...),
+        cambios: str = Form("[]"),
+    ):
+        """Devuelve una copia del .docx original con comentarios al margen y control de cambios opcional."""
         nombre_orig = Path(archivo.filename or "manuscrito.docx").name
         if Path(nombre_orig).suffix.lower() != ".docx":
             raise _Error("Para exportar con comentarios hace falta un archivo .docx.")
@@ -976,6 +1017,12 @@ def crear_app(
             inf = json.loads(informe)
         except ValueError:
             raise _Error("El informe enviado no es válido.")
+        try:
+            lista_cambios = json.loads(cambios) if cambios else []
+            if not isinstance(lista_cambios, list):
+                raise ValueError
+        except ValueError:
+            raise _Error("La lista de cambios enviados no es válida.")
         if not isinstance(inf, dict) or not isinstance(inf.get("texto"), str):
             raise _Error("El informe no es válido: falta el texto.")
         _comprobar_texto(inf["texto"])
@@ -984,19 +1031,70 @@ def crear_app(
         except ValueError as e:
             raise _Error(str(e))
         try:
-            salida, _ = await run_in_threadpool(anotar_docx, datos, inf)
+            salida, _ = await run_in_threadpool(anotar_docx, datos, inf, lista_cambios)
         except ValueError as e:
             raise _Error(str(e))
         except Exception:
             log.exception("No se ha podido generar el Word con comentarios")
             raise _Error("No se ha podido generar el Word con comentarios.", 500)
         base_segura = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(nombre_orig).stem).strip("-") or "manuscrito"
-        nombre_salida = f"{base_segura}-comentarios.docx"
+        sufijo = "cambios" if lista_cambios else "comentarios"
+        nombre_salida = f"{base_segura}-{sufijo}.docx"
         return Response(
             salida,
             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             headers={"Content-Disposition": f'attachment; filename="{nombre_salida}"'},
         )
+
+    @app.post("/api/estilo_autor")
+    async def estilo_autor_endpoint(p: PeticionEstiloAutor):
+        """Informe local de estilo del autor: muletillas propias e informe de línea (sin afectar a la IA)."""
+        _comprobar_texto(p.texto)
+        return await run_in_threadpool(analizar_estilo_autor, p.texto)
+
+    @app.get("/api/sesiones")
+    def api_listar_sesiones(modo: str | None = None):
+        if modo is not None and modo not in MODOS:
+            raise _Error("Modo de sesión no válido.")
+        return listar_sesiones(rutas.datos, modo=modo)
+
+    @app.post("/api/sesiones")
+    async def api_guardar_sesion(p: PeticionGuardarSesion):
+        texto = p.informe.get("texto")
+        if not isinstance(texto, str):
+            raise _Error("El informe no es válido: falta el texto.")
+        _comprobar_texto(texto)
+        try:
+            return await run_in_threadpool(
+                guardar_sesion,
+                rutas.datos,
+                informe=p.informe,
+                modo=p.modo,
+                titulo=p.titulo,
+                etiqueta=p.etiqueta,
+                sesion_id=p.sesion_id,
+            )
+        except ValueError as e:
+            raise _Error(str(e))
+
+    @app.get("/api/sesiones/{sesion_id}")
+    def api_cargar_sesion(sesion_id: str, version: int | None = None):
+        try:
+            return cargar_sesion(rutas.datos, sesion_id, version=version)
+        except FileNotFoundError as e:
+            raise _Error(str(e), 404)
+        except ValueError as e:
+            raise _Error(str(e))
+
+    @app.delete("/api/sesiones/{sesion_id}", status_code=204)
+    def api_borrar_sesion(sesion_id: str):
+        try:
+            existia = borrar_sesion(rutas.datos, sesion_id)
+        except ValueError as e:
+            raise _Error(str(e))
+        if not existia:
+            raise _Error("Esa sesión ya no existe.", 404)
+        return Response(status_code=204)
 
     @app.post("/api/juez_lote")
     async def juez_lote_uno(archivo: UploadFile = File(...)):
@@ -1005,8 +1103,11 @@ def crear_app(
         datos = await _leer_limitado(archivo)
         try:
             texto = await run_in_threadpool(leer_archivo, nombre, datos)
-        except Exception as e:
+        except ValueError as e:
             raise _Error(f"No he podido leer {nombre}: {e}")
+        except Exception:
+            log.exception("Error inesperado leyendo %s en /api/juez_lote", nombre)
+            raise _Error(f"No he podido leer {nombre}.")
         _comprobar_texto(texto)
 
         def ejecutar() -> dict:

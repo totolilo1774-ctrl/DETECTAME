@@ -1211,3 +1211,31 @@ mark.m[aria-current="true"] { outline: 2px solid var(--activa); outline-offset: 
 }
 .base-inicial h3 { margin-top: 0; font: 500 var(--t-17)/1.25 var(--titulos); }
 .panel-trabajo select { display: block; margin: .25rem 0 .5rem; }
+
+/* Sesiones guardadas y versiones */
+.panel-sesiones { margin-top: 1.25rem; }
+.cabecera-sesiones { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; margin-bottom: .75rem; }
+.cabecera-sesiones h3 { margin: 0; font: 500 var(--t-17)/1.25 var(--titulos); }
+.lista-sesiones { list-style: none; margin: 0; padding: 0; }
+.lista-sesiones li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding: .55rem 0; border-bottom: 1px solid var(--borde); }
+.lista-sesiones li:last-child { border-bottom: 0; }
+.sesion-info { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.sesion-titulo { font-weight: 500; }
+.sesion-meta { font-size: var(--t-13); color: var(--tenue); }
+.sesion-acciones { display: flex; gap: .4rem; flex-shrink: 0; }
+.barra-versiones { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; padding: .75rem 1rem; }
+.barra-versiones .delta-version { font-size: var(--t-14); }
+.barra-versiones .botones-version { display: flex; flex-wrap: wrap; gap: .35rem; }
+.barra-versiones button[aria-current="true"] { border-color: var(--oro); background: var(--acento-suave); }
+
+/* Estilo del autor (Corrector) */
+.panel-estilo-autor { margin-top: 1rem; }
+.panel-estilo-autor h3 { margin: 0 0 .25rem; font: 500 var(--t-17)/1.25 var(--titulos); }
+.nota-estilo-autor { margin: 0 0 .75rem; font-size: var(--t-13); }
+.panel-estilo-autor details { border-top: 1px solid var(--borde); padding: .5rem 0; }
+.panel-estilo-autor details:first-child { border-top: 0; padding-top: 0; }
+.panel-estilo-autor summary { cursor: pointer; font-weight: 500; font-size: var(--t-14); display: flex; justify-content: space-between; gap: .5rem; }
+.chips-estilo { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+.chip-estilo { font-size: var(--t-13); padding: .2rem .55rem; border-radius: var(--radio-control); border: 1px solid var(--borde); background: var(--fondo); color: inherit; cursor: default; }
+.chip-estilo strong { color: var(--oro); font-weight: 600; margin-left: .25rem; }
+

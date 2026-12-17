@@ -157,6 +157,13 @@
         <button type="button" id="boton-cancelar" class="boton secundario">Cancelar</button>
       </div>
       <p id="error-entrada" class="error" role="alert" hidden></p>
+      <section id="panel-sesiones" class="caja panel-sesiones" aria-labelledby="titulo-sesiones" hidden>
+        <div class="cabecera-sesiones">
+          <h3 id="titulo-sesiones">Sesiones guardadas en este ordenador</h3>
+          <span class="tenue">Retoma un capítulo donde lo dejaste o compara versiones.</span>
+        </div>
+        <ul id="lista-sesiones" class="lista-sesiones"></ul>
+      </section>
     </div>
 
     <div id="progreso" class="progreso" tabindex="-1" hidden>
@@ -181,6 +188,7 @@
       <p id="editado" class="aviso" hidden>Has cambiado el texto. Pulsa «Reanalizar» para actualizar las marcas.</p>
       <p id="error-pdf" class="error" role="alert" hidden></p>
 
+      <section id="barra-versiones" class="caja barra-versiones" aria-label="Versiones de esta sesión" hidden></section>
       <section id="resumen-libro" class="caja resumen-libro" aria-label="Resumen" hidden></section>
       <div class="rejilla">
         <nav id="indice" class="indice" aria-label="Capítulos" hidden>
@@ -215,6 +223,11 @@
           <section id="fragmento" class="caja fragmento" aria-labelledby="titulo-fragmento" tabindex="-1">
             <h3 id="titulo-fragmento">Fragmento</h3>
             <div id="fragmento-cuerpo"><p class="tenue">Pulsa un subrayado o un porcentaje del margen para ver por qué.</p></div>
+          </section>
+          <section id="panel-estilo-autor" class="caja panel-estilo-autor" aria-labelledby="titulo-estilo-autor" hidden>
+            <h3 id="titulo-estilo-autor">Estilo del autor</h3>
+            <p class="tenue nota-estilo-autor">Muletillas e informe de línea (100 % local). No afecta al porcentaje de IA.</p>
+            <div id="estilo-autor-cuerpo"></div>
           </section>
         </aside>
       </div>
