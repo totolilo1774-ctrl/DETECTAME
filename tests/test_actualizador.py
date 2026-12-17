@@ -92,7 +92,7 @@ def test_api_actualizacion_respeta_sin_conexion_y_permite_instalar(rutas, monkey
     )
     lanzados = []
     monkeypatch.setattr("detectame.web.comprobar_actualizacion", lambda: falsa)
-    monkeypatch.setattr("detectame.web.descargar_instalador", lambda u, n: tmp_path / n)
+    monkeypatch.setattr("detectame.web.descargar_instalador", lambda u, n, **_kw: tmp_path / n)
     monkeypatch.setattr("detectame.web.lanzar_instalador_actualizacion", lambda r, e=None: lanzados.append(r))
     monkeypatch.setattr("detectame.web._apagar", lambda: None)
 

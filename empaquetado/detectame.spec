@@ -64,6 +64,8 @@ datas = [
     (str(RAIZ / "docs" / "legal" / "privacidad.md"), "detectame/textos_legales"),
     (str(RAIZ / "THIRD-PARTY-NOTICES.txt"), "detectame/textos_legales"),
 ]
+if (RAIZ / "detectame" / "_evaluacion.json").exists():
+    datas.append((str(RAIZ / "detectame" / "_evaluacion.json"), "detectame"))
 
 a = Analysis(
     [str(RAIZ / "empaquetado" / "lanzador.py")],

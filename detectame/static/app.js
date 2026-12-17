@@ -867,7 +867,11 @@ function exportarCsvLoteJuez() {
   if (!LOTE_JUEZ.filas.length) return;
   const porHuella = new Map();
   for (const f of LOTE_JUEZ.filas) if (f.huella) porHuella.set(f.huella, (porHuella.get(f.huella) || 0) + 1);
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const esc = (v) => {
+    const s = String(v ?? "").replace(/[\r\n]+/g, " ");
+    const seguro = /^[=+\-@\t]/.test(s.trimStart()) ? `'${s}` : s;
+    return `"${seguro.replace(/"/g, '""')}"`;
+  };
   const cab = ["Manuscrito", "Palabras", "Veredicto", "% IA", "Margen", "Marcas por cada 1000 palabras", "Capítulo más alto", "Aviso"];
   const ordenadas = [...LOTE_JUEZ.filas].sort((a, b) => (b.porcentaje_ia ?? -1) - (a.porcentaje_ia ?? -1));
   const lineas = [cab.map(esc).join(";")];
