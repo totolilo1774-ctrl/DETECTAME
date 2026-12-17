@@ -473,3 +473,20 @@ def test_clave_de_pangram_invalida_se_explica_en_espanol():
         analizar_con_pangram("hola " * 100, cliente)
     assert "Invalid" not in str(error.value) and "401" not in str(error.value)
     assert "clave de Pangram no es válida" in str(error.value) and "Ajustes" in str(error.value)
+
+
+# --- Textos cortos (revisión 3, F17) ---------------------------------------------------------
+
+def test_texto_de_menos_de_300_palabras_avisa_que_las_cifras_dicen_poco():
+    texto = parrafos(n=2, palabras=60)
+    inf = analizar(texto, "juez", deps_falsas(texto), nivel="rapido")
+    assert inf.avisos[0] == (
+        "Texto corto (120 palabras): con menos de 300 palabras, las cifras de este análisis dicen poco. "
+        "Tómalas como una pista, no como una conclusión."
+    )
+
+
+def test_texto_de_300_palabras_o_mas_no_lleva_el_aviso():
+    texto = parrafos(n=5, palabras=60)
+    inf = analizar(texto, "juez", deps_falsas(texto), nivel="rapido")
+    assert not any(a.startswith("Texto corto") for a in inf.avisos)

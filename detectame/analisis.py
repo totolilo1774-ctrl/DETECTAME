@@ -20,6 +20,7 @@ from detectame.claude_lector import HallazgoVerificado, LecturaFallida, LecturaV
 from detectame.comparador import Evidencia, comparar
 from detectame.config import Ajustes
 from detectame.detector import Detector, Prediccion
+from detectame.formato import num
 from detectame.metricas import Coincidencia, MetricasParrafo, Rasgo, buscar_rasgos, calcular_metricas
 from detectame.pangram_cliente import PangramNoDisponible, ResultadoPangram, VentanaPangram, analizar_con_pangram
 from detectame.referencia import BaseReferencia
@@ -32,6 +33,11 @@ if TYPE_CHECKING:  # el SDK de Anthropic tarda segundos en importarse: solo se c
 log = logging.getLogger(__name__)
 
 PALABRAS_MINIMAS = 80
+PALABRAS_AVISO_CORTO = 300  # por debajo, el margen ni siquiera se ha podido medir (el menor es de 500)
+AVISO_TEXTO_CORTO = (
+    "Texto corto ({palabras} palabras): con menos de {minimo} palabras, las cifras de este análisis dicen poco. "
+    "Tómalas como una pista, no como una conclusión."
+)
 PALABRAS_INICIO_BLOQUE = 6
 MOTIVO_INTERNO = "error interno del programa (los detalles quedan en el archivo detectame.log)"
 AVISO_BLOQUE_CLAUDE = (
@@ -418,7 +424,10 @@ def analizar(
         predicciones = []
     pangram, nota_parcial, cobertura = _pangram_global(bloques)
     lectura = _lectura_global(bloques)
-    avisos = [a for b in bloques for a in b.avisos_base]
+    avisos = []
+    if palabras < PALABRAS_AVISO_CORTO:
+        avisos.append(AVISO_TEXTO_CORTO.format(palabras=num(palabras), minimo=num(PALABRAS_AVISO_CORTO)))
+    avisos += [a for b in bloques for a in b.avisos_base]
     if pangram is None:  # el error de Pangram solo se avisa si no analizó ningún bloque
         avisos += [b.pangram_error for b in bloques]
     avisos += [b.aviso_pangram for b in bloques]
