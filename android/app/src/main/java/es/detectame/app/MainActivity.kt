@@ -209,6 +209,12 @@ private fun DetectameApp(
     }
     var librosPropios by remember { mutableStateOf(MotorDetectame.cargarLibrosPropios(context)) }
     var pestana by remember { mutableIntStateOf(0) }
+    var mostrarPortada by remember { mutableStateOf(true) }
+
+    fun cambiarSinConexion(nuevo: Boolean) {
+        sinConexion = nuevo
+        prefs.edit().putBoolean("sin_conexion", nuevo).apply()
+    }
 
     fun alternarMiEstilo(rasgoId: String) {
         val nuevo = if (rasgoId in miEstilo) miEstilo - rasgoId else miEstilo + rasgoId
@@ -227,6 +233,18 @@ private fun DetectameApp(
     )
 
     MaterialTheme(colorScheme = esquema) {
+        if (mostrarPortada) {
+            PantallaPortada(
+                estadoPrueba = estadoPrueba,
+                sinConexion = sinConexion,
+                onAlternarConexion = { cambiarSinConexion(!sinConexion) },
+                onElegirPestana = { idx ->
+                    pestana = idx
+                    mostrarPortada = false
+                },
+            )
+            return@MaterialTheme
+        }
         Scaffold(
             containerColor = FondoMesa,
             bottomBar = {
@@ -285,6 +303,47 @@ private fun DetectameApp(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(BarraOscura)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = { mostrarPortada = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text("← Inicio", color = TextoTenue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Surface(
+                        color = if (sinConexion) AmbarFondo else PliegoFondo,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, if (sinConexion) Ambar else BordeSutil),
+                        modifier = Modifier.clickable { cambiarSinConexion(!sinConexion) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (sinConexion) Ambar else Esmeralda),
+                            )
+                            Text(
+                                if (sinConexion) "Sin conexión" else "En línea",
+                                color = if (sinConexion) Ambar else Marfil,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = BordeSutil)
                 if (sinConexion) {
                     Box(
                         modifier = Modifier
@@ -356,6 +415,182 @@ private fun DetectameApp(
                             AlmacenSeguro.guardarClave(context, it)
                         },
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PantallaPortada(
+    estadoPrueba: AlmacenSeguro.EstadoPrueba,
+    sinConexion: Boolean,
+    onAlternarConexion: () -> Unit,
+    onElegirPestana: (Int) -> Unit,
+) {
+    Scaffold(containerColor = FondoMesa) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(FondoMesa)
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_brand),
+                        contentDescription = "Detectame",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                    )
+                    Column {
+                        Text("Detectame", color = Marfil, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("v${BuildConfig.VERSION_NAME}", color = TextoTenue, fontSize = 11.sp)
+                    }
+                }
+                Surface(
+                    color = if (sinConexion) AmbarFondo else PliegoFondo,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, if (sinConexion) Ambar else BordeSutil),
+                    modifier = Modifier.clickable { onAlternarConexion() },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (sinConexion) Ambar else Esmeralda),
+                        )
+                        Text(
+                            if (sinConexion) "Sin conexión" else "En línea",
+                            color = if (sinConexion) Ambar else Marfil,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+
+            if (estadoPrueba.esPrueba) {
+                Surface(
+                    color = OroSuave,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, OroViejo),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val txtDias = if (estadoPrueba.diasRestantes == 1) "Último día de prueba" else "Quedan ${estadoPrueba.diasRestantes} días de prueba"
+                    Text(
+                        "Edición de prueba (100 % funcional) · $txtDias",
+                        color = OroViejo,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "¿Qué quieres hacer hoy?",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 26.sp,
+                    color = Marfil,
+                )
+                Text(
+                    "Elige tu mesa de trabajo. Todo el análisis funciona en local y sin conexión.",
+                    color = TextoTenue,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+            }
+
+            Surface(
+                color = PliegoFondo,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BordeSutil),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onElegirPestana(0) },
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(OroViejo))
+                        Text("Para tu propio texto", color = OroViejo, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Corrector", fontFamily = FontFamily.Serif, fontSize = 22.sp, color = Marfil)
+                    Text(
+                        "Revisa tu manuscrito, localiza pasajes que suenan mecánicos, detecta tus muletillas y copia consultas listas para tu IA sin claves API.",
+                        color = TextoTenue,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                    Button(
+                        onClick = { onElegirPestana(0) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Marfil, contentColor = FondoMesa),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        Text("Entrar en Corrector", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Surface(
+                color = PliegoFondo,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BordeSutil),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onElegirPestana(1) },
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Marfil))
+                        Text("Para textos ajenos o concursos", color = TextoTenue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Juez", fontFamily = FontFamily.Serif, fontSize = 22.sp, color = Marfil)
+                    Text(
+                        "Emite un dictamen de autoría con margen de error, analiza lotes de varios archivos a la vez y exporta actas en PDF o CSV.",
+                        color = TextoTenue,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                    OutlinedButton(
+                        onClick = { onElegirPestana(1) },
+                        border = BorderStroke(1.dp, Marfil),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        Text("Entrar en Juez", color = Marfil, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TextButton(onClick = { onElegirPestana(2) }) {
+                    Text("Ver rasgos", color = TextoTenue, fontSize = 13.sp)
+                }
+                TextButton(onClick = { onElegirPestana(3) }) {
+                    Text("Ajustes y actualizaciones", color = TextoTenue, fontSize = 13.sp)
                 }
             }
         }
@@ -1413,6 +1648,28 @@ private fun PantallaAnalisis(
                                         ) {
                                             Text("Esto es mi estilo", color = TextoTenue, fontSize = 12.sp)
                                         }
+                                        Button(
+                                            onClick = {
+                                                val consulta = buildString {
+                                                    appendLine("Eres editor literario de $variedadDescripcion. Reescribe este pasaje para que suene más natural y humano, manteniendo mi voz y sentido original.")
+                                                    appendLine()
+                                                    appendLine("Motivo señalado: ${m.rasgoNombre}. ${m.explicacion}")
+                                                    appendLine()
+                                                    appendLine("Pasaje:")
+                                                    appendLine("«${m.cita}»")
+                                                    appendLine()
+                                                    append("Dame 3 propuestas breves y distintas, sin clichés ni florituras.")
+                                                }
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("Consulta Detectame", consulta))
+                                                Toast.makeText(context, "Consulta copiada. Pégala en Claude, ChatGPT o Gemini.", Toast.LENGTH_LONG).show()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Marfil, contentColor = FondoMesa),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        ) {
+                                            Text("Copiar consulta para tu IA (sin API)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
                                         if (!sinConexion && claveClaude.isNotBlank()) {
                                             OutlinedButton(
                                                 onClick = {
@@ -1436,16 +1693,36 @@ private fun PantallaAnalisis(
                                                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = OroViejo)
                                                     Spacer(Modifier.width(6.dp))
                                                 }
-                                                Text("Propuestas de reescritura", color = Marfil, fontSize = 12.sp)
+                                                Text("Propuestas aquí (API)", color = Marfil, fontSize = 12.sp)
                                             }
                                         }
                                     }
                                 }
                                 if (modo == "corrector") {
-                                    if (sinConexion) {
-                                        Text("Sin conexión: propuestas de reescritura desactivadas.", color = TextoTenue, fontSize = 12.sp)
-                                    } else if (claveClaude.isBlank()) {
-                                        Text("Pon tu clave de Anthropic en Ajustes para pedir propuestas de reescritura.", color = TextoTenue, fontSize = 12.sp)
+                                    if (!sinConexion) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            listOf(
+                                                "Abrir Claude ↗" to "https://claude.ai/new",
+                                                "Abrir ChatGPT ↗" to "https://chatgpt.com/",
+                                                "Abrir Gemini ↗" to "https://gemini.google.com/app",
+                                            ).forEach { (etiqueta, url) ->
+                                                TextButton(
+                                                    onClick = {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text(etiqueta, color = OroViejo, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Text("Sin conexión: puedes copiar la consulta y pegarla cuando te conectes.", color = TextoTenue, fontSize = 12.sp)
                                     }
                                     if (errorPropuestas != null) {
                                         Text(errorPropuestas!!, color = LacreRojo, fontSize = 12.sp)
