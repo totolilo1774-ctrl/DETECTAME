@@ -376,3 +376,36 @@ def test_desde_el_texto_real_no_cuenta_articulos(base_grande):
     t = "La casa era vieja. La puerta crujía. La luz no llegaba. La calle dormía. La noche caía."
     ev = comparar(calcular_metricas(t, 1000), [], [], 300, base_grande)[0]
     assert not [e for e in ev if e.clave == "inicios_repetidos"]
+
+
+# --- Empates en el lado alto (revisión 3, F11) -----------------------------------------
+
+def _con_empate_arriba(base, valor=0.5, empatados=3):
+    """1000 párrafos humanos; los `empatados` más altos de inicios_repetidos valen exactamente `valor`."""
+    _libro(base, "clasicos", 250_000, n_parrafos=1000)
+    with base._con:
+        base._con.execute(
+            "UPDATE parrafos SET inicios_repetidos = ? WHERE id IN "
+            "(SELECT id FROM parrafos ORDER BY inicios_repetidos DESC LIMIT ?)", (valor, empatados),
+        )
+    base._cache.clear()
+
+
+def test_empates_cuentan_en_el_lado_alto(base):
+    _con_empate_arriba(base)
+    [e] = comparar(_metricas(None, inicios_repetidos=0.5), [], [], 300, base)[0]
+    assert e.texto.endswith("En tu base, solo 3 de cada 1000 párrafos humanos lo hacen tanto.")
+
+
+def test_empates_en_el_lado_alto_pueden_quitar_la_rareza(base):
+    _con_empate_arriba(base, empatados=20)  # 2 %: ya no es del 1 % más raro
+    assert comparar(_metricas(None, inicios_repetidos=0.5), [], [], 300, base)[0] == []
+
+
+def test_lado_alto_es_simetrico_al_bajo(base):
+    _libro(base, "clasicos", 250_000, n_parrafos=1000)
+    assert base.percentil_desde_arriba("inicios_repetidos", 1e9) == 0.0
+    assert base.percentil_desde_arriba("inicios_repetidos", -1e9) == 100.0
+    vals = sorted(r[0] for r in base._con.execute("SELECT inicios_repetidos FROM parrafos"))
+    assert base.percentil_desde_arriba("inicios_repetidos", vals[-1]) == pytest.approx(0.1)
+    assert base.percentil("inicios_repetidos", vals[0]) == pytest.approx(0.1)

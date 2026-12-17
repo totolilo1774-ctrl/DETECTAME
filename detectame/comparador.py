@@ -174,16 +174,18 @@ def _evidencia_metrica(m: MetricasParrafo, metrica: str, base: BaseReferencia) -
     if p is None:
         return None
     direccion = direccion_ia(base, metrica)
+    # Cada lado cuenta los empates: «igual o menor» abajo, «igual o mayor» arriba.
+    arriba = base.percentil_desde_arriba(metrica, valor)
     es_bajo = p <= UMBRAL_PERCENTIL and direccion in ("bajo", "ambos")
-    es_alto = p >= 100 - UMBRAL_PERCENTIL and direccion in ("alto", "ambos")
+    es_alto = not es_bajo and arriba <= UMBRAL_PERCENTIL and direccion in ("alto", "ambos")
     if not (es_bajo or es_alto):
         return None
     por_capa = {c: base.percentil(metrica, valor, c) for c in CAPAS_HUMANAS}
-    raro = p if es_bajo else 100 - p
+    raro = p if es_bajo else arriba
     singular, plural = _COLAS[metrica][0 if es_bajo else 1]
     texto = f"{_descripcion(metrica, valor, es_bajo, m.detalle)} {_cola(raro, singular, plural)}"
     partes = [
-        f"{NOMBRES_CAPA[c]} {_frecuencia_capa(pc if es_bajo else 100 - pc)}"
+        f"{NOMBRES_CAPA[c]} {_frecuencia_capa(pc if es_bajo else base.percentil_desde_arriba(metrica, valor, c))}"
         for c in CAPAS_HUMANAS
         if (pc := por_capa[c]) is not None
     ]

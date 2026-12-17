@@ -733,6 +733,14 @@ class BaseReferencia:
             return None
         return 100.0 * bisect.bisect_right(valores, valor) / len(valores)
 
+    def percentil_desde_arriba(self, metrica: str, valor: float, capa: str | None = None) -> float | None:
+        """Porcentaje de párrafos con un valor igual o mayor: el lado alto, con los empates, como `percentil`
+        cuenta los iguales en el lado bajo."""
+        valores = self._valores_ordenados(metrica, capa)
+        if not valores:
+            return None
+        return 100.0 * (len(valores) - bisect.bisect_left(valores, valor)) / len(valores)
+
     def mediana(self, metrica: str, capa: str | None = None) -> float | None:
         valores = self._valores_ordenados(metrica, capa)
         if not valores:
