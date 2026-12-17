@@ -71,13 +71,15 @@ function mostrarVista(vista, recordar = true) {
     $("#titulo-analisis").textContent = TITULOS_ANALISIS[vista][0];
     $("#subtitulo-analisis").textContent = TITULOS_ANALISIS[vista][1];
   }
+  $("#vista-portada").hidden = vista !== "portada";
   $("#vista-analisis").hidden = !esAnalisis;
   $("#vista-rasgos").hidden = vista !== "rasgos";
   $("#vista-alimentar").hidden = vista !== "alimentar";
   $("#vista-configuracion").hidden = vista !== "configuracion";
   $("#aviso-uso-juez").hidden = vista !== "juez";
-  if (recordar) guardar("detectame.vista", vista);
+  if (recordar && vista !== "portada") guardar("detectame.vista", vista);
   if (esAnalisis) R.vista = vista;
+  if (vista === "portada") return;
   if (vista === "alimentar") { cargarLibros(); if (!S.sondeoRecalculo) seguirRecalculo(); }
   else if (vista === "configuracion") cargarConfiguracion();
   else if (vista === "rasgos") cargarAnexoRasgos();
@@ -2231,6 +2233,12 @@ function enlazar() {
   $("#boton-reanalizar").addEventListener("click", () => prepararAnalisis(componerTexto(), informe().nivel));
   $("#boton-deshacer").addEventListener("click", deshacerCambio);
   $("#boton-nuevo").addEventListener("click", textoNuevo);
+  $("#boton-inicio").addEventListener("click", () => mostrarVista("portada", false));
+  $("#entrar-corrector").addEventListener("click", () => mostrarVista("corrector"));
+  $("#entrar-juez").addEventListener("click", () => mostrarVista("juez"));
+  $("#portada-biblioteca").addEventListener("click", () => mostrarVista("alimentar"));
+  $("#portada-rasgos").addEventListener("click", () => mostrarVista("rasgos"));
+  $("#portada-ajustes").addEventListener("click", () => mostrarVista("configuracion"));
   $("#boton-docx").addEventListener("click", exportarDocx);
   $("#tab-juez-uno").addEventListener("click", () => { S.subJuez = "uno"; pintarAnalisis(); });
   $("#tab-juez-lote").addEventListener("click", () => { S.subJuez = "lote"; pintarAnalisis(); });
@@ -2370,8 +2378,9 @@ async function arrancar() {
   }
   // La primera vez se abre en el corrector con la bienvenida (antes se abría en las claves).
   await contarLibros();
-  const vista = leer("detectame.vista");
-  mostrarVista(!verBienvenida() && ["corrector", "juez", "rasgos", "alimentar", "configuracion"].includes(vista) ? vista : "corrector", false);
+  // Si hay un análisis en curso, volvemos a su vista; si no, abrimos siempre la pantalla de entrada.
+  const enCurso = S.tareas.corrector ? "corrector" : (S.tareas.juez ? "juez" : null);
+  mostrarVista(enCurso || "portada", false);
 }
 
 arrancar();

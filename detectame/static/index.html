@@ -11,8 +11,10 @@
 <body>
 <header class="barra-superior">
   <h1 class="marca-app">
-    <img class="logo" src="/static/icono.png" alt="" width="28" height="28">
-    <span class="marca-nombre">DETECTAME</span>
+    <button type="button" id="boton-inicio" class="boton-marca" title="Volver a la pantalla de entrada">
+      <img class="logo" src="/static/icono.png" alt="" width="28" height="28">
+      <span class="marca-nombre">DETECTAME</span>
+    </button>
   </h1>
   <nav class="pestanas pestanas-modos" role="tablist" aria-label="Secciones" aria-orientation="horizontal">
     <div class="selector-hardware">
@@ -53,6 +55,52 @@
   <p id="aviso-sin-conexion" class="aviso" hidden>Trabajas sin conexión: ningún texto sale del ordenador. Solo está disponible el análisis rápido.</p>
   <!-- Avisos para lectores de pantalla (inicio y fin del análisis, fragmento elegido…): siempre en la página. -->
   <p id="anuncio" class="solo-lector" role="status" aria-live="polite"></p>
+
+  <!-- ===================== Pantalla de entrada (portada) ===================== -->
+  <section id="vista-portada" class="vista-portada" aria-labelledby="titulo-portada">
+    <div class="portada-cabecera">
+      <img class="portada-icono" src="/static/icono.png" alt="" width="64" height="64">
+      <h2 id="titulo-portada" class="portada-titulo">Detectame</h2>
+      <p class="portada-subtitulo">Mesa de edición y dictamen editorial 100 % en tu ordenador. Elige cómo quieres trabajar hoy.</p>
+    </div>
+    <div class="portada-tarjetas">
+      <article class="tarjeta-modo tarjeta-corrector">
+        <div class="tarjeta-modo-top">
+          <span class="punto-naranja" aria-hidden="true"></span>
+          <span class="etiqueta-modo">Para tus propios textos</span>
+        </div>
+        <h3>Corrector</h3>
+        <p>Pule tu novela sin perder tu voz: revisa pasajes que suenan mecánicos, localiza tus muletillas repetidas, adverbios y diálogos, y vuelve a Word con Control de cambios.</p>
+        <ul class="lista-modo">
+          <li>Sin veredictos de tribunal</li>
+          <li>Informe de estilo propio y consulta a tu IA sin API</li>
+          <li>Exportación a Word (.docx) con cambios marcados</li>
+        </ul>
+        <button type="button" id="entrar-corrector" class="boton">Entrar al Corrector</button>
+      </article>
+      <article class="tarjeta-modo tarjeta-juez">
+        <div class="tarjeta-modo-top">
+          <span class="punto-neutro" aria-hidden="true"></span>
+          <span class="etiqueta-modo">Para textos ajenos y concursos</span>
+        </div>
+        <h3>Juez</h3>
+        <p>Mesa de dictamen en solo lectura: evalúa un manuscrito individual o criba una carpeta entera de convocatoria con cifras verificables frente a literatura humana.</p>
+        <ul class="lista-modo">
+          <li>Solo lectura estricta con margen de error real</li>
+          <li>Cribado por lotes con aviso de manuscritos repetidos</li>
+          <li>Acta PDF para jurado, informe neutro y tabla CSV</li>
+        </ul>
+        <button type="button" id="entrar-juez" class="boton secundario">Entrar al Juez</button>
+      </article>
+    </div>
+    <div class="portada-pie">
+      <button type="button" id="portada-biblioteca" class="enlace">Gestionar biblioteca humana</button>
+      <span class="tenue" aria-hidden="true">·</span>
+      <button type="button" id="portada-rasgos" class="enlace">Ver rasgos de IA</button>
+      <span class="tenue" aria-hidden="true">·</span>
+      <button type="button" id="portada-ajustes" class="enlace">Ajustes y actualizaciones</button>
+    </div>
+  </section>
 
   <!-- ===================== Análisis (corrector y juez) ===================== -->
   <section id="vista-analisis" role="tabpanel" aria-labelledby="tab-corrector">

@@ -1255,4 +1255,33 @@ mark.m[aria-current="true"] { outline: 2px solid var(--activa); outline-offset: 
 .metrica-editor .etiqueta { font: 500 .78rem/1.1 var(--sans); letter-spacing: .02em; color: var(--tenue); }
 @media (max-width: 640px) { .resumen-corrector { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
+/* Pantalla de entrada (portada Estudio Braun) */
+.boton-marca {
+  display: inline-flex; align-items: center; gap: .625rem;
+  background: none; border: 0; padding: .2rem .4rem; margin: -.2rem -.4rem;
+  color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; border-radius: .45rem;
+}
+.boton-marca:hover { background: var(--control-encima); }
+.vista-portada { max-width: 62rem; margin: 1.5rem auto 0; }
+.portada-cabecera { text-align: center; margin-bottom: 2.25rem; }
+.portada-icono { width: 4rem; height: 4rem; border-radius: 1rem; margin-bottom: .9rem; border: 1px solid var(--hoja-borde); }
+.portada-titulo { margin: 0; font: 600 2.25rem/1.1 var(--sans); letter-spacing: -.03em; color: var(--texto); }
+.portada-subtitulo { margin: .6rem auto 0; max-width: 34rem; color: var(--tenue); font-size: var(--t-15); line-height: 1.55; }
+.portada-tarjetas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.tarjeta-modo {
+  display: flex; flex-direction: column; padding: 1.75rem 2rem;
+  background: var(--superficie); border: 1px solid var(--hoja-borde); border-radius: var(--radio-pliego);
+}
+.tarjeta-modo-top { display: flex; align-items: center; gap: .45rem; margin-bottom: .75rem; }
+.punto-naranja { width: 8px; height: 8px; border-radius: 999px; background: var(--oro); flex: none; }
+.punto-neutro { width: 8px; height: 8px; border-radius: 999px; background: var(--texto); flex: none; }
+.etiqueta-modo { font-size: var(--t-13); font-weight: 500; color: var(--tenue); }
+.tarjeta-modo h3 { margin: 0 0 .5rem; font: 600 1.45rem/1.15 var(--sans); letter-spacing: -.02em; }
+.tarjeta-modo p { margin: 0 0 1rem; color: var(--tenue); font-size: var(--t-14); line-height: 1.55; }
+.lista-modo { margin: 0 0 1.5rem; padding-left: 1.15rem; color: var(--texto); font-size: var(--t-14); line-height: 1.6; }
+.tarjeta-modo .boton { margin-top: auto; align-self: flex-start; }
+.portada-pie { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--borde); }
+@media (max-width: 760px) { .portada-tarjetas { grid-template-columns: 1fr; } }
+
+
 
